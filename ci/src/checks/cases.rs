@@ -582,7 +582,7 @@ pub(super) fn prepare(
             && (!suite.golden() || full || entry.body == Body::Omitted)
         {
             let source = Arc::new(Sources::plan(
-                entry.dir,
+                &entry,
                 ordinal,
                 hosts.as_ref().map_or(
                     usize::from(suite == Suite::Dynamic && entry.body != Body::Omitted),

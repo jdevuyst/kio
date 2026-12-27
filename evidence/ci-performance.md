@@ -11,6 +11,8 @@ measurement's source commit, exact toolchain, full invocation or raw-log
 location. An omitted identifier or setting remains unrecorded; it must not be
 inferred from the current checkout. Claims apply to the stated experiment and
 assumptions, not to an unspecified current toolchain or whole-gate comparison.
+Links to retired shell scripts show the versions shipped with Kio 0.3.5.
+Individual measurements may refer to earlier revisions.
 
 ## Scheduling mixed compiler cases
 
@@ -568,7 +570,7 @@ clients. It produced the same output and ran zero vs two compiler commands.
 This comparison measures the cold pair's repeated compilation and the
 separate warm-client tradeoff. It gives no whole-gate timing estimate.
 
-The [emissions orchestrator](../ci/checks/orchestrators/emissions-tests.sh)
+The [emissions orchestrator](https://github.com/jdevuyst/kio/blob/c2f43327c737bd25c4ddeb94bfc50ebd2bf1ca9a/ci/checks/orchestrators/emissions-tests.sh)
 owns the temporary cache directory. Native clients retain their distinct test
 invocations, including the stage-owner case's separate rejection check.
 Independent test runners retain their own cache policy.
@@ -937,7 +939,7 @@ The original one-case discharge used exact base `34b723e3939db0bf17d46c0864b9a16
 
 ## Phase-local dynamic-Prime driver preparation
 
-Source: [ci/checks/orchestrators/golden-tests.sh](../ci/checks/orchestrators/golden-tests.sh).
+Source: [ci/checks/orchestrators/golden-tests.sh](https://github.com/jdevuyst/kio/blob/c2f43327c737bd25c4ddeb94bfc50ebd2bf1ca9a/ci/checks/orchestrators/golden-tests.sh).
 
 A retained ordinary-gate trace
   measured 265.75 seconds of FIFO compiler-admission wait for this preparation
@@ -952,7 +954,7 @@ A retained ordinary-gate trace
 
 ## Case-marker shell directory extraction inside shared discovery
 
-Source: [ci/run-tests.sh](../ci/run-tests.sh).
+Source: [ci/run-tests.sh](https://github.com/jdevuyst/kio/blob/c2f43327c737bd25c4ddeb94bfc50ebd2bf1ca9a/ci/run-tests.sh).
 
 Recorded result: on exact base `feab3d91bc26e2dc7b0282510f76abc2418e3fb5`
   and the natural 1,218-case golden tree, four matched samples per arm in
@@ -968,7 +970,7 @@ Recorded result: on exact base `feab3d91bc26e2dc7b0282510f76abc2418e3fb5`
 
 ## Batched Prime-marker source discovery
 
-Source: [ci/checks/per-case/prime-marker.sh](../ci/checks/per-case/prime-marker.sh).
+Source: [ci/checks/per-case/prime-marker.sh](https://github.com/jdevuyst/kio/blob/c2f43327c737bd25c4ddeb94bfc50ebd2bf1ca9a/ci/checks/per-case/prime-marker.sh).
 
 The discovery-only comparison uses the workdirs
   of `exec_dict_fold_list_interop`, `root_module_header_minimal` and
@@ -986,7 +988,7 @@ The discovery-only comparison uses the workdirs
 
 ## Package-only optimization of CI compiler snapshots
 
-Source: [ci/checks/orchestrators/lib/common.sh](../ci/checks/orchestrators/lib/common.sh).
+Source: [ci/checks/orchestrators/lib/common.sh](https://github.com/jdevuyst/kio/blob/c2f43327c737bd25c4ddeb94bfc50ebd2bf1ca9a/ci/checks/orchestrators/lib/common.sh).
 
 Initial opt0→opt1 discharge: on source
   `1d2f3f1a0378da6d84b23fca3abf38e62a5b05dd`, one ordered
@@ -1247,7 +1249,7 @@ for admission.
 The golden orchestrator builds a marker cohort before Cargo when an explicit
 named policy needs membership validation. It lists matching `expected.exit`
 files with one POSIX `find` and removes the known suffix in the shell.
-[Golden orchestrator](../ci/checks/orchestrators/golden-tests.sh)
+[Golden orchestrator](https://github.com/jdevuyst/kio/blob/c2f43327c737bd25c4ddeb94bfc50ebd2bf1ca9a/ci/checks/orchestrators/golden-tests.sh)
 
 The comparison ran the public orchestrator over the same 1,780 Linux golden
 cases and stopped at its first Cargo request. Each policy had one warm-up

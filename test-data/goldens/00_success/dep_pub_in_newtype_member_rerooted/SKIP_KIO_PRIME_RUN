@@ -1,0 +1,2 @@
+In the dependency, `roundtrip` leaves the type argument of `Box.get` implicit.
+Kio′ requires explicit type arguments.

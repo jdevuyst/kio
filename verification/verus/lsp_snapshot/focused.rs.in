@@ -1,0 +1,39 @@
+use std::collections::BTreeMap;
+use vstd::prelude::*;
+use vstd::std_specs::btree::{btree_map_wf, group_btree_axioms};
+
+verus! {
+broadcast use group_btree_axioms;
+
+type Uri = u64;
+type Path = u64;
+type SnapshotId = u64;
+
+struct OpenDocument { version: i32 }
+impl OpenDocument {
+    VERSION_GETTER
+}
+
+struct Snapshot { id: SnapshotId, versions: BTreeMap<Uri, i32> }
+impl Snapshot {
+    spec fn id_model(&self) -> SnapshotId { self.id }
+
+    ID_GETTER
+
+    #[verifier::external_body]
+    COVERS
+}
+
+struct FocusedAnalysisState { file_path: &'static Path, freshness_watermark: SnapshotId }
+struct ServerState {
+    documents: BTreeMap<Uri, OpenDocument>,
+    focused_by_uri: BTreeMap<Uri, FocusedAnalysisState>,
+}
+impl ServerState {
+    DOCUMENT
+
+    FOCUS
+}
+
+fn main() {}
+}

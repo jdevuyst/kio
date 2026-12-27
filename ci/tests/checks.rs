@@ -1066,6 +1066,9 @@ fn host_scripts_run_unchanged_for_the_requested_host_but_not_compile_only() {
 test -f "$KIO_BIN"
 test -f "$KIO_RUNNER"
 test -f "$KIO_ENCODE_PRIME"
+test -f "$KIO_CASE_TOOL"
+if "$KIO_CASE_TOOL" unknown 2>"$TMPDIR/rejection"; then exit 1; fi
+grep -q 'unknown case tool' "$TMPDIR/rejection"
 test -d "$TMPDIR"
 test "$("$KIO_BIN" --version)" = compiler-probe
 test "$(kio-prime --version)" = prime-probe
@@ -1195,6 +1198,97 @@ printf 'private\n' > generated
     assert!(String::from_utf8_lossy(&out.stderr).contains("completed kio test"));
     put("run.sh", &format!("{script}if invalid\n"));
     assert!(p.test(&["preview", "--impls=js", id], 2).contains("run.sh"));
+}
+
+#[test]
+fn scratchpad_path_is_read_only_from_every_checkout() {
+    let p = Project::new();
+    let path = |dir: &std::path::Path| {
+        let result = p
+            .command(env!("CARGO_BIN_EXE_kio-ci"))
+            .current_dir(dir)
+            .args(["scratchpad", "path"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(result.stderr.is_empty());
+        let line = result.stdout.strip_suffix(b"\n").expect("one path");
+        let printed = PathBuf::from(std::str::from_utf8(line).unwrap());
+        assert!(printed.is_absolute());
+        assert_eq!(printed.file_name().unwrap(), "scratchpad");
+        assert_eq!(
+            printed.parent().unwrap().canonicalize().unwrap(),
+            p.0.canonicalize().unwrap()
+        );
+    };
+    // This also checks an empty repository before its first commit.
+    path(&p.0);
+    p.git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "test",
+    ]);
+    p.git(&["worktree", "add", "--quiet", "--detach", "linked space"]);
+    let subdir = p.0.join("linked space/inner");
+    fs::create_dir(&subdir).unwrap();
+    path(&subdir);
+    assert!(!p.0.join("scratchpad").exists());
+    assert!(!p.0.join("linked space/scratchpad").exists());
+    p.put("scratchpad/keep", "owned by the user");
+    path(&subdir);
+    assert_eq!(
+        fs::read_to_string(p.0.join("scratchpad/keep")).unwrap(),
+        "owned by the user"
+    );
+    for args in [vec!["--help"], vec!["path", "-h"]] {
+        assert!(
+            p.invoke("scratchpad", &args, 0)
+                .contains("kio-ci scratchpad path")
+        );
+    }
+    for args in [vec![], vec!["paths"], vec!["path", "extra"]] {
+        p.invoke("scratchpad", &args, 2);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn scratchpad_path_preserves_native_bytes_in_a_pipe() {
+    use std::os::unix::ffi::OsStrExt;
+    let outer = Project::new();
+    let nested = outer.0.join("raw-\n-folder");
+    fs::create_dir(&nested).unwrap();
+    assert!(
+        outer
+            .command("git")
+            .args(["init", "-q"])
+            .current_dir(&nested)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let result = outer
+        .command(env!("CARGO_BIN_EXE_kio-ci"))
+        .current_dir(&nested)
+        .args(["scratchpad", "path"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let mut expected = nested
+        .canonicalize()
+        .unwrap()
+        .join("scratchpad")
+        .as_os_str()
+        .as_bytes()
+        .to_vec();
+    expected.push(b'\n');
+    assert_eq!(result.stdout, expected);
 }
 
 #[test]
@@ -2043,6 +2137,50 @@ fn reports_are_explicit_and_keep_single_and_bulk_exit_semantics() {
         "{output}"
     );
     assert!(!runs.exists());
+}
+
+#[test]
+fn checkout_commands_use_their_own_debug_builds() {
+    let p = Project::new();
+    let commands = p.0.join("tools/commands");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("tools/commands");
+    fs::create_dir_all(&commands).unwrap();
+    for (tool, project) in [("kio", "kio-rs"), ("kio-ci", "ci")] {
+        let name = if cfg!(windows) {
+            format!("{tool}.cmd")
+        } else {
+            tool.to_owned()
+        };
+        let launcher = commands.join(&name);
+        fs::copy(source.join(name), &launcher).unwrap();
+        let run = || {
+            Command::new(&launcher)
+                .current_dir(&commands)
+                .arg("--help")
+                .output()
+                .unwrap()
+        };
+        let missing = run();
+        assert_eq!(missing.status.code(), Some(127), "{missing:?}");
+        assert!(String::from_utf8_lossy(&missing.stderr).contains(&format!("Missing {tool} ")));
+
+        // This binary handles --help under either name. kio-ci itself
+        // switches to the compiler proxy when invoked as kio.
+        let bin = p.0.join(project).join("target/debug");
+        fs::create_dir_all(&bin).unwrap();
+        let destination = bin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
+        let host = std::path::Path::new(env!("CARGO_BIN_EXE_accept-container"));
+        if fs::hard_link(host, &destination).is_err() {
+            fs::copy(host, &destination).unwrap();
+        }
+        let built = run();
+        assert!(built.status.success(), "{built:?}");
+        assert!(String::from_utf8_lossy(&built.stdout).contains("Usage: accept-container"));
+        fs::remove_file(destination).unwrap();
+    }
 }
 
 #[cfg(unix)]
@@ -3590,7 +3728,7 @@ esac
     assert_eq!(calls.lines().filter(|l| *l == "run").count(), 1, "{calls}");
     for (status, want) in [
         ("0", 0),
-        ("11", 0),
+        ("11", 1),
         ("60", 1),
         ("1", 1),
         ("2", 1),
@@ -3777,6 +3915,35 @@ fn source_updates_share_formatting_marker_and_dependency_rules() {
         b"unchanged"
     );
     fs::remove_file(&log).unwrap();
+
+    // An expected syntax error in a.kio must not hide its sibling.
+    let broken = "goldens/11_parse_error/broken";
+    let root = format!("test-data/{broken}");
+    p.put(&format!("{root}/expected.exit"), "11\n");
+    p.put(&format!("{root}/expected.stdout"), "");
+    p.put(&format!("{root}/expected.stderr.ignore"), "");
+    p.put(&format!("{root}/run.check-only"), "");
+    p.put(&format!("{root}/workdir/a.kio"), "malformed");
+    p.put(&format!("{root}/workdir/b.kio"), "uncanonical");
+    run(&[broken], 0);
+    assert_eq!(
+        fs::read_to_string(p.0.join(format!("{root}/workdir/b.kio"))).unwrap(),
+        "formatted"
+    );
+
+    // The host program can return 11 too. Its source must parse.
+    let runtime = "goldens/90_runtime_exit/broken";
+    let root = format!("test-data/{runtime}");
+    p.put(&format!("{root}/expected.exit"), "11\n");
+    p.put(&format!("{root}/expected.stdout"), "");
+    p.put(&format!("{root}/expected.stderr.ignore"), "");
+    p.put(&format!("{root}/run.args"), "");
+    p.put(
+        &format!("{root}/workdir/demo.pkg.kio"),
+        "build {\n target js {\n }\n}\n",
+    );
+    p.put(&format!("{root}/workdir/a.kio"), "malformed");
+    assert!(run(&[runtime], 2).contains("kio fmt workdir failed"));
 
     for name in ["a consumer", "z producer", "omit1", "omit2"] {
         p.put(&format!("test-data/{name}/workdir/demo.pkg.kio"), "");
@@ -4231,7 +4398,7 @@ fn linters_get_distinct_paths_and_release_checks_survive_a_tool_failure() {
         "actionlint",
         "zizmor",
         "node",
-        "yamllint",
+        "ryl",
         "shellcheck",
         "markdownlint-cli2",
     ] {
@@ -4292,7 +4459,10 @@ if test "$name" = node && test "$1" = ci/infra/release-container.cjs; then exit 
         calls("node"),
         "ci/infra/release-container.cjs\nselftest\nci/infra/release-container-selftest.cjs\nci/infra/release-credentials-inventory.cjs\nci/infra/release-credentials-selftest.cjs\nci/infra/release-workflow-selftest.cjs\nci/infra/contrib-run-selftest.cjs\nci/infra/pr-policy-selftest.cjs\n"
     );
-    assert_eq!(calls("yamllint"), ".github\n");
+    assert_eq!(
+        calls("ryl"),
+        "check\n--offline\n--no-cache\n-c\n.ryl.toml\n.github\n"
+    );
     run("repo-lint/markdown-lint", 0);
     assert_eq!(
         calls("markdownlint-cli2"),

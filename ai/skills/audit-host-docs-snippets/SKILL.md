@@ -123,7 +123,10 @@ syntax-only grep to prove the call graph.
 The check skips an optional page's validation when its host toolchain is absent
 (mirroring CI's implementation-shard model) while still building the Kio package.
 Confirm missing always-on tools (js / ts / python / rust), including Pyright,
-fail before expensive builds, and optional skips print loudly. Neither syntax
+fail before expensive builds, and optional skips print loudly. Exercise
+both the guide and its controls from a minimal setup. Preview must work.
+A noninteractive run missing required tools must give the install command
+before scheduling any check. Neither syntax
 success nor a missing checker may be credited as facade type validation.
 
 ## How to report

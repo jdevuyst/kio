@@ -133,7 +133,7 @@ fn library(report: &Report) -> Result<(), String> {
     for (bin, aside) in &saved {
         fs::rename(bin, aside).map_err(io)?
     }
-    let mut clean = report.cargo("llvm-cov");
+    let mut clean = report.command(report.helper.scheduled(&report.launcher));
     clean
         .env("CARGO_LLVM_COV_TARGET_DIR", &report.target)
         .args(["clean", "--profraw-only"]);
@@ -256,6 +256,11 @@ mod tests {
         let names = BTreeSet::from(["a".to_owned(), "b".to_owned()]);
         let valid = "PASS goldens/a: ok\nPASS goldens/b: ok\n";
         assert!(verify("goldens", &names, valid).is_ok());
+        let progress =
+            "60s elapsed  1/2 done  1 active  0 queued  3s since progress  longest goldens/b (20s)";
+        let log = format!("{progress}\n{valid}");
+        assert!(verify("goldens", &names, &log).is_ok());
+        assert!(verify("goldens", &names, &log.replace("PASS goldens/b: ok", "")).is_err());
         assert!(verify("goldens", &names, &valid.replace('b', "a")).is_err());
         assert!(verify("goldens", &names, &valid.replace("PASS", "FAIL")).is_err());
         let pocs = valid.replace("goldens", "poc");

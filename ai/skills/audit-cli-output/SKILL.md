@@ -150,7 +150,11 @@ confuse local data with caches or ignore platform-specific overrides.
 For each command with `--linger`, compare independent and shared results
 on identical saved inputs, including edits, dependency failures, warnings,
 selectors, stale package caches and concurrent clients. Check the proof
-index for equivalence of all observable results. Verify that prompt state
+index for the scope of equivalence. Compare ordinary output and exit status
+separately from transient progress and timing reports. For cold, reused
+and failing checks, verify that timings cover only the current request and
+that collecting them leaves evaluations and reuse decisions unchanged.
+Verify that prompt state
 survives an idle timeout and stays private. Use the [session traces](../../topics/local-performance.md)
 to distinguish reuse from coincidentally equal output.
 

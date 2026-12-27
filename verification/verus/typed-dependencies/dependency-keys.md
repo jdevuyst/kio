@@ -49,7 +49,7 @@ signature renderer preserving every relevant declaration field.
 
 ## The worklist and its two clients
 
-[The driver](check.py) extracts `transitive_same_package_deps` from Rust.
+[The driver](check.rs) extracts `transitive_same_package_deps` from Rust.
 It removes only test instrumentation, expands singleton construction to
 one insertion, exposes the nonempty stack before a pop and traverses
 each borrowed vector by increasing index. The last failed pop on an

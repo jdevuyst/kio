@@ -82,7 +82,7 @@ that need a source location run afresh. Equal keys therefore supply the
 same fixed inputs and the map equality used by the proof. The command
 restores source order independently of worker completion order.
 
-[The compiler comparison](check_equiv.py) changes a private function
+[The compiler comparison](../frontends/equiv.rs) changes a private function
 behind a renamed import, a qualified reference and a returned closure.
 It compares both fresh and cached output and status, checks the actual
 hits, and retains a control where a parameter hides the imported name.

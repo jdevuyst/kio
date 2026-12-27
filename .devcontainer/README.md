@@ -19,18 +19,21 @@ performs the install).
 
 `devcontainer.json` sets `KIO_BIN` to `kio-rs/target/debug/kio`, and the
 vscode-kio extension resolves its server as `kio.server.path` → `KIO_BIN`
-→ `PATH`. So the server is a binary the container names explicitly rather
-than whatever `PATH` happens to find first — `target/release` is ahead of
-`target/debug` on `PATH`, and `target/` is git-ignored, so an artifact from
-any past build outlives every `git pull` and would shadow the current one
-indefinitely. `refresh-kio.sh` builds that exact path on every attach;
-cargo rebuilds only when the sources moved, so a warm container pays
-nothing.
+→ `PATH`. The lifecycle hooks run `refresh-kio.sh` on every attach so
+Cargo can refresh the compiler after a pull and reuse unchanged builds.
+Set `kio.server.path` to use a different server.
 
-Debug rather than release: a debug rebuild after a pull costs seconds
-against a release rebuild's minutes, and that cost would land on every
-attach. A developer who wants a release server points `kio.server.path` at
-one.
+After you pull changes to the toolchain pins, the attach hook can fail
+to activate the checkout's tools. From the repository root inside the
+container, run `sh .devcontainer/update-content.sh` to install the
+minimal toolchain and rebuild `kio`. Then reconnect.
+
+Interactive terminals opened in the checkout put `kio-rs/target/debug`
+and `ci/target/debug` first on `PATH`. This gives you the editor’s `kio`
+and the checkout’s `kio-ci` even if an older release build is present.
+The container activates these paths at shell startup. Open a new terminal
+in the corresponding checkout when switching worktrees. For the optional
+local shell hook, see [the installation guide](../INSTALL.md#checkout-commands-in-your-terminal).
 
 On Linux, `kio-ci test run devcontainer-lifecycle` runs `post-attach.sh`
 against a real VS Code Server and asserts the extension lands; it points
@@ -92,8 +95,8 @@ checkout commits, baked and installed payload hashes, editor provenance,
 timings, cgroup resource observations and the final container state.
 The check removes only its labelled containers and retains its private
 checkout and receipt for inspection. Cold creation fetches dependencies
-and builds tests in five Rust workspaces, so reserve disk and memory for
-those artifacts before launch. CPU and memory limits are experimental
+and builds the checkout’s `kio-ci` and `kio` binaries. Reserve disk and memory
+for those builds before launch. CPU and memory limits are experimental
 inputs, not asserted minimum requirements. A SIGKILL without resource
 evidence is not classified as OOM.
 
@@ -126,14 +129,15 @@ flows: publish workflow rebuilds the image → next Codespaces
 prebuild pulls the new `:latest` and re-runs the lifecycle scripts
 on top of it. One Dockerfile build per change, not two.
 
-The image builds the launcher and installs `--minimal` as `vscode`. The editor
-hooks use the same profile. It includes Node.js, TypeScript, Python, Rust
-and the development helpers for checks outside `verify-proofs`. The image
-also carries the pre-built editor extension.
+The image installs `--minimal` as `vscode` and includes the prebuilt editor
+extension. The hooks prepare the checkout’s launcher and compiler so you
+can start editing. Rust test binaries build when you run their tests.
 
-For the proof tools, run `ci/target/debug/kio-ci toolchain install --core`.
-To run the other checks with the available backends, use
-`ci/target/debug/kio-ci test run --exclude=verify-proofs`.
+The minimal profile includes Node.js, TypeScript, Rust and development
+helpers. To add the browser for website tests, run
+`ci/target/debug/kio-ci toolchain install js --helpers=http:kio-firefox`.
+Before a standard test run, use `ci/target/debug/kio-ci toolchain install --core`
+to add Firefox, Python, the Python type checkers and the proof tools.
 
 Add Go, Java, Swift or Haskell from the checkout root as needed.
 For example, to install Go and check the selected compiler, run
@@ -155,11 +159,11 @@ selection takes precedence, including in child shells. Setup uses the
 checkout's pins and leaves the user's global mise and Cargo configuration
 alone.
 
-The Codespaces snapshot adds the repo cloned and the lifecycle scripts
-already run (`cargo fetch` done, `npm ci` done, the extension installed
-into the editor from the baked `.vsix`), so a Codespace boots in seconds
-instead of waiting on the cold `on-create.sh` / `update-content.sh`
-walk.
+A Codespaces prebuild fetches Rust dependencies, installs the npm
+dependencies and builds `kio-ci` and `kio` from the checkout. The first
+run of a Rust test compiles its test binary. When the editor attaches,
+`post-attach.sh` refreshes the compiler and installs the extension from
+the image.
 
 Why bake the `.vsix` into the image rather than build it in the
 Codespaces prebuild? `vsce package` (the extension packager) hangs

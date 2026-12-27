@@ -84,7 +84,9 @@ action and approval of the exact text, including titles. A workflow must not
 turn discussion of a possible post or approval of a draft into permission to
 publish it. One clearly stated approval can cover both requirements. An approved
 issue or PR does not authorize a follow-up comment; a finding or general request
-to track work supplies neither missing approval.
+to track work supplies neither missing approval. Include
+[release notices and checklist edits](../publish-release/SKILL.md#release-issue-updates)
+when checking a bundled approval.
 
 `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/*`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/workflows/pr-auto-close.yml`, `.github/workflows/pr-policy-check.yml`, `.github/workflows/contrib-run.yml`, and `test-data/contrib/README.md` form a single policy mirror set — see [`ai/topics/contributing.md`](../../topics/contributing.md) for the canonical statement of what propagates between them. Read all seven and check:
 
@@ -96,7 +98,7 @@ to track work supplies neither missing approval.
 - The contrib-lane naming scheme (`<github-username>-<issue#>`) and case contract agree across `test-data/contrib/README.md`, `CONTRIBUTING.md`, the "Contribute an example program or library" issue template, and the contract validation in `ci/src/corpus/contrib.rs`.
 - `pr-policy-check.yml` and `pr-auto-close.yml` encode the same _keep-open_ decision — contrib path prefix; a linked issue **or** a follow-up to a case dir already on base; or the `accepting prs` label. The **follow-up exemption in particular must match**, or a valid follow-up passes policy-check yet gets auto-closed (that exact mismatch was a real bug). `pr-policy-check.yml` additionally enforces owner-only follow-ups (dir owner == PR author); `pr-auto-close.yml` deliberately does not gate on ownership (a non-owner follow-up gets a failing check but isn't spam, so it stays open). The file-level contract subset `pr-policy-check.yml` validates matches what `ci/src/corpus/contrib.rs` enforces.
 - The **execution-file rule** (exactly one of `run.args` / `run.sh` / `run.test-only`, no other `*.sh`) and the **file allowlist** agree across `ci/src/corpus/contrib.rs`, `pr-policy-check.yml`'s `ALLOWED_FILES`, and `Mode::read` in `ci/src/corpus.rs`. The **`test-contrib` run flow** is consistent: `pr-policy-check.yml` strips `test-contrib` on `synchronize` and warns on a `run.sh` / `KNOWN_FAILING` case; `contrib-run.yml` fires only on the `test-contrib` label, re-checks the label-adder's write permission, **requires the PR to already carry the `contrib case` label** (so it runs only what `pr-policy-check` validated, not merely what a maintainer clicked), **re-asserts that every changed file is under `test-data/contrib/`** at the run SHA (it builds `kio-ci` from the PR checkout, so a non-lane-confined PR must never reach the run steps), and checks out the approved head SHA. Label names are identical across the workflows. **Dropping either the `contrib case` gate or the confinement re-check is a security finding, not mere drift** — the runner would then execute attacker-controlled repo scripts under the base-repo token.
-- **`pr-policy-check.yml` accepts every valid case** — it must not reject a case the corpus considers valid. Cross-check its rules against the live corpus and the canonical validator: every top-level filename that appears in any `test-data/contrib/*/` case is in `pr-policy-check.yml`'s `ALLOWED_FILES`; every contract clause `ci/src/corpus/contrib.rs` enforces (exec-file set, `KNOWN_FAILING`, library-`equiv`, empty `expected.stdout` for a `run.test-only` library, stderr policy, `<pkg>.pkg.kio`, owner naming) has a matching clause in `pr-policy-check.yml`, and vice-versa. A clause or allowed file added to the corpus/validator but missing from the PR check would false-reject a valid contributor PR — a finding. This is the freshness guard for the PR-checking script.
+- **`pr-policy-check.yml` accepts every valid case** — it must not reject a case the corpus considers valid. Cross-check its rules against the live corpus and the canonical validator: every top-level filename that appears in any `test-data/contrib/*/` case is in `pr-policy-check.yml`'s `ALLOWED_FILES`; every contract clause `ci/src/corpus/contrib.rs` enforces (exec-file set, `KNOWN_FAILING`, library-`equiv`, empty `expected.stdout` for a `run.test-only` library, stderr policy, `<pkg>.pkg.kio`, owner naming) has a matching clause in `pr-policy-check.yml`, and vice-versa. A clause or allowed file added to the corpus/validator but missing from the PR check would false-reject a valid contributor PR — a finding. For each marker required to be empty, verify that both the workflow self-test and the native validator exercise empty and nonempty files.
 - **Least privilege on the `pull_request_target` workflows.** `pr-policy-check.yml`, `pr-auto-close.yml`, and `contrib-run.yml` run with the base-repo token against untrusted fork PRs, so each `permissions:` block must grant only what the workflow's API calls actually use. Cross-check the declared scopes against the `github.rest.*` / `github.graphql` calls: label and comment mutations go through the **issues** API (`issues: write`), `pulls.listFiles` / `getContent` need only **read**, and `pulls.update` (the close) needs `pull-requests: write`. A `write` scope with no corresponding write call is over-broad — flag it (e.g. a policy-check that only labels/comments should declare `pull-requests: read`). The check is bidirectional: a call whose scope is **not** granted is under-privileged and 403s at runtime — e.g. reading a PR's labels via `issues.listLabelsOnIssue` needs `issues: read`, whereas `pulls.get` returns the same labels inline under `pull-requests: read`; prefer the latter so a runner that touches no issues can hold no `issues` scope. Also confirm each such workflow's checkout, if any, uses `persist-credentials: false` and no `actions/checkout` runs before the confinement gate.
 
 ## 3. CODEOWNERS
@@ -124,6 +126,12 @@ each hosted job uses the same profile a contributor can run locally.
 Compare every workflow with the inventory in ai/topics/repo-layout.md and confirm
 its actual purpose, triggers and lifecycle. Flag unlisted workflows and temporary
 recovery machinery retained after its stated purpose has ended.
+
+Check the link workflow’s current report against the checkout. Verify local
+links in root Markdown, specs, documentation and evidence, including links to
+tools that have moved. For a historical result, point readers to the source
+that was measured when known. Label any reference snapshot used instead.
+Leave the automated alert’s lifecycle to the workflow.
 
 ### Publication dependencies and artifact identity
 
@@ -272,7 +280,10 @@ recovery machinery retained after its stated purpose has ended.
 
 ## 6. Linter configs
 
-`.markdownlint.json` and `.yamllint` live at the repo root (ai/topics/repo-layout.md names them). Confirm they exist and are consumed: `repo-lint/markdown-lint` uses `.markdownlint.json` and `repo-lint/github-lint` uses `.yamllint`.
+Check that `repo-lint/markdown-lint` uses `.markdownlint.json` and that
+`repo-lint/github-lint` runs `ryl check` offline with `.ryl.toml` over the
+whole `.github` tree. Verify that a duplicate key fails and that Actions
+triggers using `on` pass. Check the inventory in `ai/topics/repo-layout.md`.
 
 ## How to report
 

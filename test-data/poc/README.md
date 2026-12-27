@@ -86,11 +86,11 @@ declarations and `rehost` express the same boundary.
 
 ## Module documentation
 
-Every root-package POC library `*.kio` file is copyable library source. It must have module-level `///` docs immediately above the `module` directive, and every exported top-level declaration must have attached `///` docs: `pub fn`, `pub type`, `pub literal`, `pub newtype`, `pub labels`, `pub op`, `pub varop`, and `pub macro`.
+Every root-package POC library `*.kio` file is copyable library source. It must have module-level `///` docs immediately above the `mod` directive, and every exported top-level declaration must have attached `///` docs: `pub fn`, `pub type`, `pub lit`, `pub op`, `pub op_var`, `pub op_macro`, and `pub macro`. Include pure functions and members of recursive groups.
 
 Demo modules, host adapters, materialized dependency roots, and `testapi` modules are not part of the root library documentation requirement. A demo may still document its public entry points, but the required adopter-grade `///` surface is the root package's own library surface.
 
-Private helpers do not need `///`. If a declaration is not worth documenting for copyable library users, do not make it `pub` unless another module genuinely needs it across the module boundary. Public constructors and projectors declared inside a documented `newtype` are covered by the `newtype` docs unless they carry extra semantics that need their own explanation.
+Private helpers do not need `///`. If a declaration is not worth documenting for copyable library users, do not make it `pub` unless another module genuinely needs it across the module boundary. Public constructors and projectors declared inside a documented nominal type are covered by the type docs unless they carry extra semantics that need their own explanation.
 
 ## Running
 

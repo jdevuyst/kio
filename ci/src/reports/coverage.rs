@@ -9,7 +9,7 @@ mod normalizer;
 use crate::{
     exec::schedule_root,
     scratch,
-    toolchain::{Environment, verified::cargo_helper},
+    toolchain::verified::{CargoHelper, cargo_helper},
 };
 pub(crate) use instrument::{Instrument, clear};
 use kio_ci_scheduler::Work;
@@ -47,7 +47,7 @@ struct Report<'a> {
     output: PathBuf,
     target: PathBuf,
     build: Build,
-    rust: Environment,
+    helper: CargoHelper,
     launcher: PathBuf,
 }
 
@@ -56,7 +56,7 @@ impl<'a> Report<'a> {
         if root.to_string_lossy().contains(['%', '\n', '\r']) {
             return Err("unsupported coverage path".into());
         }
-        let rust = cargo_helper(root, "cargo-llvm-cov")?;
+        let helper = cargo_helper(root, "cargo-llvm-cov")?;
         let launcher = env::current_exe().map_err(io)?;
         let output = scratch::new_report(root, name)?;
         eprintln!("{name} evidence: {}", output.display());
@@ -67,7 +67,7 @@ impl<'a> Report<'a> {
             output,
             target,
             build,
-            rust,
+            helper,
             launcher,
         })
     }
@@ -90,18 +90,15 @@ impl<'a> Report<'a> {
             .join(format!("{name}{}", env::consts::EXE_SUFFIX))
     }
 
-    fn cargo(&self, subcommand: &str) -> Command {
-        let mut cmd = Command::new(&self.launcher);
-        self.rust.apply(&mut cmd);
+    fn command(&self, mut cmd: Command) -> Command {
         instrument::clear(&mut cmd);
         cmd.current_dir(self.root.join("kio-rs"))
-            .args(["exec", "cargo", subcommand])
             .env("CARGO_TARGET_DIR", &self.target);
         cmd
     }
 
     fn llvm(&self) -> Command {
-        let mut cmd = self.cargo("llvm-cov");
+        let mut cmd = self.command(self.helper.scheduled(&self.launcher));
         cmd.args(self.build.options());
         cmd
     }
@@ -118,8 +115,10 @@ impl<'a> Report<'a> {
     }
 
     fn compile(&self, flags: &Instrument, subcommand: &str) -> Command {
-        let mut cmd = self.cargo(subcommand);
-        cmd.args(self.build.options());
+        let mut cmd = self.command(Command::new(&self.launcher));
+        self.helper.rust.apply(&mut cmd);
+        cmd.args(["exec", "cargo", subcommand])
+            .args(self.build.options());
         flags.apply(&mut cmd);
         cmd
     }
@@ -168,7 +167,7 @@ impl<'a> Report<'a> {
         let mut cmd = Command::new(&self.launcher);
         instrument::clear(&mut cmd);
         cmd.current_dir(self.root)
-            .args(["test", "run", "--no-history", "--no-live"])
+            .args(["test", "run", "--no-history"])
             .env_remove("KIO_RUNNER")
             .env("KIO_BIN", self.binary("kio"))
             .env("LLVM_PROFILE_FILE", profile(&self.target, prefix));

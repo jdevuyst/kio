@@ -36,6 +36,11 @@ pub struct Entry<'a> {
 }
 
 impl Entry<'_> {
+    /// A host program can return the same status as a compiler diagnostic.
+    pub(crate) fn compiler_failure(&self) -> Option<u8> {
+        (self.case.status != 0 && self.bucket() != super::RUNTIME_EXIT).then_some(self.case.status)
+    }
+
     /// Flat corpora share a single bucket. Deeper names are grouped
     /// under their first component, including nested case directories.
     pub fn bucket(&self) -> &str {

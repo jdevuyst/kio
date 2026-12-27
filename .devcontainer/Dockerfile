@@ -112,6 +112,7 @@ COPY .devcontainer/activate.sh activate.sh
 USER vscode
 ARG TARGETARCH
 RUN --mount=type=bind,source=ci,target=/tmp/kio-ci-src \
+    --mount=type=cache,id=kio-vscode-cache-$TARGETARCH,target=/home/vscode/.cache,uid=1000,gid=1000,sharing=locked \
     --mount=type=cache,id=kio-cargo-vscode-$TARGETARCH,target=/usr/local/cargo/registry,uid=1000,gid=1000,sharing=locked \
     --mount=type=secret,id=github_token,uid=1000,required=false \
     set -eu; \

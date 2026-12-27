@@ -6,7 +6,7 @@ use crate::{
     exec::schedule_root,
     scratch::Scratch,
     toolchain::{
-        CATALOG, Environment,
+        CATALOG, Environment, Installation,
         local::Search,
         store,
         verified::{self, Helper},
@@ -194,10 +194,13 @@ fn exercise(
     Ok(())
 }
 
-pub(in crate::checks) fn check(root: &Path) -> Verdict {
-    let work = Work::acquire(&schedule_root(root)?)?;
-    let scratch = Scratch::create(root)?;
-    let dir = scratch.work();
+pub(in crate::checks) struct Setup {
+    tool: Installation,
+    pin: String,
+    floor: &'static [u32],
+}
+
+pub(in crate::checks) fn prepare(root: &Path) -> Result<Setup, String> {
     let host = CATALOG.get("python").ok_or("missing Python target")?;
     let support = host
         .baselines
@@ -206,16 +209,31 @@ pub(in crate::checks) fn check(root: &Path) -> Verdict {
         .ok_or("missing Python v3_10 baseline for stub layout")?
         .execution
         .host_tool();
-    let tool = Search::from_system(&store::resolve(root)?)
-        .discover_with("python", Some(Helper::Mypy))?
+    let pin = verified::mypy_version(root)?;
+    let local = Search::from_system(&store::resolve(root)?)
+        .python_stubs(&pin)?
         .into_iter()
         .filter(|t| support.accepts(&t.version))
-        .max_by(|a, b| a.version.cmp(&b.version))
-        .ok_or("Python stub layout requires Python, Pyright, Node and mypy")?;
-    let pin = verified::mypy_version(root)?;
+        .max_by(|a, b| a.version.cmp(&b.version));
+    let tool = match local {
+        Some(tool) => tool,
+        None => verified::Pin::for_check(root, host, support, Some(Helper::Mypy))?,
+    };
+    Ok(Setup {
+        tool,
+        pin,
+        floor: support.floor.line,
+    })
+}
+
+pub(in crate::checks) fn check(root: &Path, setup: &Setup) -> Verdict {
+    let work = Work::acquire(&schedule_root(root)?)?;
+    let scratch = Scratch::create(root)?;
+    let dir = scratch.work();
+    let Setup { tool, pin, floor } = setup;
     example(&dir).map_err(|e| format!("creating Python layout: {e}"))?;
-    let stubs = Stubs::prepare(&dir, &dir.join("out/src/alpha"), support.floor.line)?;
-    let [major, minor, ..] = support.floor.line else {
+    let stubs = Stubs::prepare(&dir, &dir.join("out/src/alpha"), floor)?;
+    let [major, minor, ..] = *floor else {
         return Err("missing Python version".into());
     };
     exercise(
@@ -223,7 +241,7 @@ pub(in crate::checks) fn check(root: &Path) -> Verdict {
         &dir,
         tool.environment(),
         &format!("{major}.{minor}"),
-        &pin,
+        pin,
         &stubs,
     )?;
     Ok(format!(

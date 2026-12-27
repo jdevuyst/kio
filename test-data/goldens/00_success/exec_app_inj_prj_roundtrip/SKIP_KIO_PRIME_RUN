@@ -1,0 +1,2 @@
+`main` leaves the type argument of `roundtrip` implicit.
+Kio′ requires explicit type arguments.

@@ -48,6 +48,7 @@ website/.vitepress/public/wasm/
 website/.vitepress/public/blog/
 website/.vitepress/public/history-assets/
 kio-repl-wasm/target/
+/verification/target/
 
 # Keep scratch created by older CI versions out of the index.
 /target/

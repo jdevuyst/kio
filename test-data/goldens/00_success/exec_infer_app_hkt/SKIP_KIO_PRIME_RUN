@@ -1,0 +1,2 @@
+`main` leaves the type arguments of `peel` implicit.
+Kio′ requires explicit type arguments.

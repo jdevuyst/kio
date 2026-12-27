@@ -54,7 +54,7 @@ does not establish the correctness of the purity analysis itself.
 
 ## Checking correspondence
 
-[The comparison](check_enrichment.py) compiles the actual `scoped_to`
+[The comparison](../native/solver.rs) compiles the actual `scoped_to`
 method with standard ordered maps and distinct row numbers as values.
 It checks both row identities and key retention. It varies all three
 tables across 256 masks and eight consumer paths, including prefixes,

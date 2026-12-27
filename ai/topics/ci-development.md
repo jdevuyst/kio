@@ -78,14 +78,29 @@ Use `kio-ci test run host-docs-snippets/HOST` for a single host guide.
 Exercise all eight pages when changing extraction or compiler admission.
 Keep the contacts package separate, compare its source to the shared
 fixture and run the displayed client against its own generated files.
-Verify that a changed example or missing required tool fails. Check the
-reported coverage separately for pages with optional tools.
+Verify that a changed example fails. Resolve required host tools and
+helpers before scheduling a guide, its controls or the Python stub check.
+Reuse the selected installation in the worker. If no local tool qualifies,
+use the same verified installation offer as the other required checks.
+Check the reported coverage separately for pages with optional tools.
 
-When adding a check that needs managed tools, register its selection with
-the planner. Use the shared toolchain installer and recheck the selection
-after installation. Never download or install a tool in a test worker.
-Test a missing store and a declined prompt. Preview, redirected streams
-and CI must never start installation. Preserve optional host discovery.
+Decide which tools belong in each setup profile separately from which
+checks belong in a standard run. Keep a tool used only by a specialized
+check out of minimal setup when contributors can add it on demand. Include
+its system dependencies in that decision. Moving a tool out of a profile
+must not silently drop the check. Document how to run a smaller selection
+and what it omits.
+
+When adding a check or changing a tool's installation profile, trace every
+use, including subprocesses. Register required managed tools with the
+planner. Before scheduling, verify the managed tools required by the
+selected checks. If any are missing, show the exact install command. In an
+interactive terminal, offer to install them and default to no. On refusal,
+with any stream redirected or in CI, fail before starting any checks.
+After consent, use the shared installer, verify again and pass the verified
+environment to the workers. Keep prompts and tool installation out of
+workers and previews. Preserve optional host discovery. Exercise the
+missing-tool cases in the [installation audit](../skills/audit-install/SKILL.md).
 
 For `kio-ci test run verify-proofs`, pass the retained `kio` and `kio-prime`
 binaries from the same build to the standalone verification suite. Keep
@@ -339,7 +354,7 @@ check the release version, independent tool pins and dual licensing.
 Keep the [shared manifest list](../../ci/src/checks/repo/manifests.rs)
 in step with the [versioning audit](../skills/audit-versioning/SKILL.md).
 Check the owning package fields, every local entry in each Cargo lockfile,
-both the header and root package of each npm lockfile, and the presence
+the name and version in each npm lockfile header and root package, and the presence
 of every tracked package outside the fixture exclusions.
 
 Run `kio-ci test run repo-lint/golden-reference-deps` to check tracked
@@ -352,7 +367,7 @@ Use the [external linters](../../ci/README.md#select-repository-checks)
 from the pinned environment. Keep Markdown globs literal, pass each
 script path as one argument and bound ShellCheck batches for Windows.
 Apply actionlint and zizmor to hand-written workflows. The generated
-`release.yml` still goes through yamllint and its dedicated release
+`release.yml` still goes through ryl and its dedicated release
 checks. A workflow finding must not skip the release or contribution policy self-tests.
 Exercise the actual workflow scripts with the offline GitHub fixtures in
 `ci/infra/contrib-run-selftest.cjs` and `ci/infra/pr-policy-selftest.cjs`.
@@ -500,6 +515,11 @@ budget. Preserve raw outcomes and distinguish an inconclusive sample
 from a successful measurement. Keep host-specific timings in local
 evidence.
 
+For coverage reports, check that progress remains visible in the
+[logs](../../ci/README.md#check-the-optional-reports) while cases run.
+Verify that both readers still require every selected result when
+progress lines mention the same checks.
+
 Use the [reporting audit](../skills/audit-reports/SKILL.md) to choose a
 budget and interpret results. After building the [native executable](#verify-standalone-commands),
 inspect the available reports and exercise their harnesses.
@@ -510,6 +530,13 @@ ci/target/debug/kio-ci report run fuzz --help
 ci/target/debug/kio-ci report run mutation --scope-self-test
 ci/target/debug/kio-ci test run smoke-reports
 ```
+
+Exercise the [optional helpers](../../ci/README.md#check-the-optional-reports)
+with another plugin of the same name in `CARGO_HOME/bin`. Verify the actual
+executable and its Cargo command. Preserve Cargo configuration, compiler
+wrappers and scheduler admission. In a clean setup check that only an explicit
+coverage installation adds Rust's LLVM tools. With a missing component or
+executable, verification and reporting must fail without trying to install it.
 
 A single report receives its arguments unchanged and returns its own
 status. Keep relative evidence paths relative to the caller. A finding
@@ -785,6 +812,12 @@ case. Keep its temporary directory separate and set `TMPDIR`, `TEMP` and
 `TMP` for the script and child tools. Use `KIO_TEST_ROOT` to locate
 shared read-only inputs. Leave cleanup to the runner after child processes
 finish. A case must not install cleanup traps or assume it runs in the checkout.
+
+For scripted language-server clients and native documentation or emission
+checks, use the [case tools](../../ci/src/proxy/fixture.rs) through
+`"$KIO_CASE_TOOL"`. Keep the scenario explicit in the script. Pass paths
+and expectations as arguments. Preserve the boundary between golden and
+emission cases. Exercise a failing input for each new kind of observation.
 
 For loader scripts, pass the path of the generated Kio′ package to
 `"$KIO_ENCODE_PRIME"`. The runner supplies this private executable

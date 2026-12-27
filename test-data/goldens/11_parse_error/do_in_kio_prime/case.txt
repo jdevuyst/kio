@@ -1,9 +1,3 @@
-Kio' source rejects a `do!` trailing-block elaborator call as a
-surface-form-not-in-Kio' parse error. The `kio-prime` binary is the kio-rs sibling
-of `kio` — same crate, different bin — so it lives next to
-`$KIO_BIN`. We invoke it directly to assert the rejection
-behavior, independently of which kio impl drives the case.
-
-Other impls' kio-prime equivalents (when they exist) would be
-named similarly under each impl's tree, but for the kio-rs
-corpus we test the kio-rs `kio-prime` binary.
+The Kio′ compiler rejects a `do` call with a trailing block before it looks
+up the macro. The full parser accepts the same input. Invoke `kio-prime`
+directly so the test reaches the restriction on trailing blocks.

@@ -12,7 +12,7 @@ mod page;
 use super::{Snapshot, Verdict, check};
 use crate::{
     exec::schedule_root,
-    toolchain::{CATALOG, Environment, local::Search, store},
+    toolchain::{CATALOG, Environment, Installation, local::Search, store, verified::Pin},
 };
 use kio_ci_scheduler::Work;
 use page::Page;
@@ -149,10 +149,34 @@ fn expect(out: &Output, expected: &str) -> Result<()> {
     Ok(())
 }
 
+struct Selection {
+    baseline: &'static str,
+    tool: Option<Installation>,
+}
+
+#[derive(Default)]
+pub(in crate::checks) struct Tools(std::collections::BTreeMap<&'static str, Selection>);
+
+impl Tools {
+    pub(in crate::checks) fn prepare(&mut self, root: &Path, lang: &'static str) -> Result<()> {
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.0.entry(lang) {
+            let search = Search::from_system(&store::resolve(root)?);
+            slot.insert(select_tool(&search, lang, |host, range| {
+                Pin::for_check(root, host, range, None)
+            })?);
+        }
+        Ok(())
+    }
+}
+
 fn select_tool(
     search: &Search,
     lang: &'static str,
-) -> Result<(&'static str, Option<crate::toolchain::Installation>)> {
+    required_tool: impl FnOnce(
+        &crate::toolchain::Host,
+        &crate::toolchain::Support,
+    ) -> Result<Installation>,
+) -> Result<Selection> {
     let host = CATALOG
         .get(lang)
         .ok_or_else(|| format!("unknown host {lang}"))?;
@@ -161,28 +185,33 @@ fn select_tool(
             "select the documented generation baseline for {lang}"
         ));
     };
-    let tool = search
+    let mut tool = search
         .guide(lang)?
         .into_iter()
         .filter(|t| baseline.execution.host_tool().accepts(&t.version))
         .max_by(|a, b| a.version.cmp(&b.version));
     let required = matches!(lang, "js" | "ts" | "rust" | "python");
     if required && tool.is_none() {
-        return Err(format!(
-            "no compatible {lang} toolchain with the required helpers for {}",
-            baseline.name
-        ));
+        tool = Some(required_tool(host, baseline.execution.host_tool())?);
     }
 
-    Ok((baseline.name, tool))
+    Ok(Selection {
+        baseline: baseline.name,
+        tool,
+    })
 }
 
-pub(in crate::checks) fn guide(root: &Path, tools: &Snapshot, lang: &'static str) -> Verdict {
+pub(in crate::checks) fn guide(
+    root: &Path,
+    tools: &Snapshot,
+    lang: &'static str,
+    selected: &Tools,
+) -> Verdict {
     let work = Work::acquire(&schedule_root(root)?)?;
     let text = read(&root.join(format!("docs/hosts/{lang}.md")))?;
     let shared = read(&root.join("ci/fixtures/host-docs/contacts.kio"))?;
     let page = Page::parse(&text, lang, &shared)?;
-    let (baseline, tool) = select_tool(&Search::from_system(&store::resolve(root)?), lang)?;
+    let Selection { baseline, tool } = &selected.0[lang];
     let dir = tools.directory().join(format!("guide-{lang}"));
     let package = dir.join("greeter");
     for (file, body) in &page.files {
@@ -229,11 +258,11 @@ mod tests {
     fn missing_core_tools_fail_and_optional_pages_still_build() {
         let empty = Search::from_directories(vec![]);
         for h in CATALOG.hosts() {
-            let result = select_tool(&empty, h.name);
+            let result = select_tool(&empty, h.name, |_, _| Err("missing tools".into()));
             if matches!(h.name, "rust" | "python" | "js" | "ts") {
                 assert!(result.is_err(), "{}", h.name);
             } else {
-                assert!(result.unwrap().1.is_none());
+                assert!(result.unwrap().tool.is_none());
             }
         }
     }

@@ -7,10 +7,9 @@ It justifies dropping the complete right-tail value from an immediate
 The [arm-order argument](argument.md#preserving-arm-order) relates the
 recovered sequence of handlers to the original injection path.
 
-Run `check.sh` with `VERUS` pointing to the project-pinned verifier and
-`TMPDIR` set to a writable temporary directory. The subject uses Python 3 and
-creates its verification inputs in temporary storage. It compiles no
-repository Cargo target.
+Run `sh verification/verus/check.sh either-tail-capture` from the repository
+root with [the pinned tools](../../README.md). The Rust driver writes proof
+inputs to a temporary directory.
 
 ## Mechanically checked claims
 

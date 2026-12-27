@@ -8,24 +8,4 @@ cd "$scratch/workdir"
 cd out/go
 export GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off GOTELEMETRY=off CGO_ENABLED=0
 go doc -all . > "$scratch/public.txt"
-python3 - "$scratch/public.txt" <<'PY'
-from pathlib import Path
-import re
-import sys
-
-documentation = Path(sys.argv[1]).read_text()
-
-def check(constructor, expected):
-    declaration = re.search(r"^func " + constructor + r"\[(\w+) [^,]+, (\w+) [^\]]+\]\(value (.+)\) \w+\[[^\]]+\]$", documentation, re.MULTILINE)
-    assert declaration, constructor
-    first, second, payload = declaration.groups()
-    desired = expected.format(t=first, i=second)
-    assert payload == desired, f"{constructor} takes {payload}; expected {desired}"
-
-check("NewReplyPair", "Pair[{i}, {t}]")
-check("NewNestedPair", "Pair[{i}, Product[{t}, {t}]]")
-check("NewCapturedPair", "Pair[{i}, func() func({t}) func(Value) {t}]")
-check("NewPhantomMarked", "Marked[Unit, {i}, {t}]")
-check("NewPassResultPair", "Pair[{i}, Prepared[{t}]]")
-print("ok")
-PY
+"${KIO_CASE_TOOL:?}" inspect go-generic-sum-payloads "$scratch/public.txt"

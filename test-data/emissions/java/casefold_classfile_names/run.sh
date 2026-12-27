@@ -9,39 +9,5 @@ cd "$scratch/workdir"
 mkdir "$scratch/java-tmp"
 javac -J-Djava.io.tmpdir="$scratch/java-tmp" -d "$scratch/classes" out/java/portable_names/*.java
 
-python3 - "$scratch/classes" <<'PY'
-from pathlib import Path
-import sys
-
-root = Path(sys.argv[1])
-classes = sorted(root.rglob("*.class"))
-assert classes, "native compiler produced no classfiles"
-physical = {}
-for path in classes:
-    relative = path.relative_to(root).as_posix()
-    key = relative.casefold()
-    assert key not in physical, (physical.get(key), relative)
-    physical[key] = relative
-    if path.name.startswith("Shapes$"):
-        assert len(path.name.encode("ascii")) <= 255, path.name
-    if path.name.startswith("PortableNames$"):
-        assert len(path.name.encode("ascii")) <= 255, path.name
-expected = {
-    "Shapes$Api$Types_.class",
-    "Shapes$Api$Types$Token.class",
-    "Shapes$Api$FooBar__.class",
-    "Shapes$Api$Foobar___.class",
-    "Shapes$Api$FooBar$Token.class",
-    "Shapes$Api$Foobar_$Token.class",
-    "Shapes$Api$KiomoduleTypes.class",
-    "Shapes$Api$KiotypeShapes.class",
-    "Shapes$Api$KionominalHost.class",
-    "PortableNames$Api$FooBar.class",
-    "PortableNames$Api$Foobar_.class",
-}
-actual = {path.name for path in classes}
-expected.add("PortableNames$" + "A" * 80 + ".class")
-expected.add("Shapes$" + "A" * 80 + "$Token.class")
-assert expected <= actual, ("missing public classfiles", sorted(expected - actual))
-PY
+"${KIO_CASE_TOOL:?}" inspect java-classfile-identities "$scratch/classes"
 printf 'Java classfile identities remain distinct under case folding\n'

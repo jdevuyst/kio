@@ -10,7 +10,7 @@ The [CLI contract](../../../specs/cli.md#kio-repl-selector) concerns the last
 successful check. The [shared commands](../../../kio-rs/src/repl_core/commands.rs)
 run in the terminal and browser. The file watcher belongs to the terminal.
 [Lean](Repl.lean) specifies the operations below. The
-[Verus check](../../verus/repl/check.py) extracts decisions from Rust.
+[Verus check](../../verus/repl/check.rs) extracts decisions from Rust.
 The connections through parsing, collection traversal, elaboration and
 the shared evaluator are written arguments.
 

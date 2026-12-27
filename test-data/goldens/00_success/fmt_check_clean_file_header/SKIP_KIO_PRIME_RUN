@@ -1,0 +1,2 @@
+`pick` leaves the type argument of `keep` implicit in `lib/detail.kio`.
+Kio′ requires explicit type arguments.

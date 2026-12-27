@@ -1,7 +1,7 @@
 //! Build separately so a failed compiler can never count as a fuzz finding.
 use crate::{
     exec::schedule_root,
-    toolchain::{Environment, verified::cargo_helper},
+    toolchain::verified::{CargoHelper, cargo_helper},
 };
 use kio_ci_scheduler::Work;
 use std::{
@@ -80,7 +80,7 @@ pub(super) fn run(root: &Path, args: &[OsString]) -> Result<i32, String> {
 }
 
 pub(crate) struct Targets {
-    rust: Environment,
+    helper: CargoHelper,
     names: Vec<String>,
     workspace: PathBuf,
     launcher: PathBuf,
@@ -88,11 +88,8 @@ pub(crate) struct Targets {
 
 impl Targets {
     fn cargo(&self, action: &str) -> Command {
-        let mut command = Command::new(&self.launcher);
-        self.rust.apply(&mut command);
-        command
-            .current_dir(&self.workspace)
-            .args(["exec", "cargo", "fuzz", action]);
+        let mut command = self.helper.scheduled(&self.launcher);
+        command.current_dir(&self.workspace).arg(action);
         command
     }
 }
@@ -111,13 +108,13 @@ fn checked(work: &Work, command: Command) -> Result<String, String> {
 }
 
 pub(crate) fn list(root: &Path, work: &Work) -> Result<Targets, String> {
-    let mut rust = cargo_helper(root, "cargo-fuzz")?;
-    rust.variables.insert("RUSTC_BOOTSTRAP".into(), None);
+    let mut helper = cargo_helper(root, "cargo-fuzz")?;
+    helper.rust.variables.insert("RUSTC_BOOTSTRAP".into(), None);
     let mut targets = Targets {
         workspace: root.join("kio-rs"),
         launcher: env::current_exe().map_err(|e| e.to_string())?,
         names: vec![],
-        rust,
+        helper,
     };
     let names = checked(work, targets.cargo("list"))?;
     for name in names.split_whitespace() {
@@ -135,7 +132,7 @@ pub(crate) fn list(root: &Path, work: &Work) -> Result<Targets, String> {
 fn campaign(root: &Path, opts: Options) -> Result<(), String> {
     let work = Work::acquire(&schedule_root(root)?)?;
     let mut targets = list(root, &work)?;
-    let mut rustc = targets.rust.command();
+    let mut rustc = targets.helper.rust.command();
     rustc.arg("-vV");
     let version = checked(&work, rustc)?;
     let host = version
@@ -174,7 +171,7 @@ fn campaign(root: &Path, opts: Options) -> Result<(), String> {
     let evidence = crate::scratch::new_report(root, "fuzz")?;
     for name in targets.names {
         let mut cmd = Command::new(release.join(format!("{name}{}", env::consts::EXE_SUFFIX)));
-        targets.rust.apply(&mut cmd);
+        targets.helper.rust.apply(&mut cmd);
         work.children().prepare(&mut cmd)?;
         run_target(
             &targets.workspace.join("fuzz"),

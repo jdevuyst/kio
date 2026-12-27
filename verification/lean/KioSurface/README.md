@@ -140,7 +140,7 @@ authenticates the returned relations and prepares their adoption.
 also cover producer and residual-binder behavior outside this model.
 
 [Fixed Lean examples](MacroExamples.lean) and
-[paired Kio implementations](check_macros.py) cover explicit and contextual
+[paired Kio implementations](../frontends/macros.rs) cover explicit and contextual
 headers, a header determined by a callback returning Unit, a missing head, a known head selecting a different quotation,
 reversed equations, discarded callback bodies, and incorrectly typed
 quotations. For each accepted source example, the standalone compiler checks
@@ -220,7 +220,7 @@ from the body checker and can also accept the type of a quoted invocation
 as a candidate. The generic solver takes the
 resulting grounded equation as an input. It does not prove which production
 handles carry that producer or when an arbitrary retained producer is ready.
-[The paired Kio examples](check_pairs.py) exercise the independent and linked slots and the
+[The paired Kio examples](../frontends/macros.rs) exercise the independent and linked slots and the
 actual package emitted by the compiler. With an explicitly known first slot
 and an open second slot, the implementations also extract the first or the
 second child from the real product view. Viewing the first succeeds. Viewing

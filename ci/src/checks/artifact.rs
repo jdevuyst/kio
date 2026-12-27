@@ -3,7 +3,7 @@
 mod python;
 use crate::toolchain::Environment;
 use kio_ci_scheduler::Work;
-pub(super) use python::{Stubs, checker as python_checker, layout::check as python_layout};
+pub(super) use python::{Stubs, checker as python_checker, layout as python_layout};
 use std::{
     fs, io,
     path::{Path, PathBuf},

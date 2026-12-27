@@ -17,13 +17,15 @@ const policy = new AsyncFunction('github', 'context', 'core', source);
 
 async function check({ name, dir, followUp, rejected, library = false,
   entryMode = '100644', ancestorMode = '040000', truncatedAt, missing = false,
-  warningFixture = false, markerSize }) {
+  warningFixture = false, sizes = {} }) {
   const casePath = `test-data/contrib/${dir}`;
   const topLevelFiles = [
     'README.md', library ? 'run.test-only' : 'run.args', 'expected.stdout',
     'expected.exit', 'expected.stderr'
   ];
-  if (markerSize !== undefined) topLevelFiles.push('KNOWN_FAILING');
+  for (const marker of ['KNOWN_FAILING', 'IS_KIO_PRIME']) {
+    if (marker in sizes) topLevelFiles.push(marker);
+  }
   if (warningFixture) topLevelFiles.push('expected.warnings.json');
   const added = [], removed = [], failures = [], comments = [];
   const context = {
@@ -116,7 +118,7 @@ async function check({ name, dir, followUp, rejected, library = false,
               mode: args.tree_sha === 'contrib' ? ancestorMode : '040000' }]
               : topLevelFiles
                 .map(path => ({ path, type: path === 'README.md' && entryMode === '160000' ? 'commit' : 'blob',
-                  size: path === 'KNOWN_FAILING' ? markerSize : 0,
+                  size: sizes[path] ?? 0,
                   mode: path === 'README.md' ? entryMode : '100644', sha: path }))
                 .concat({ path: 'workdir', type: 'tree', mode: '040000', sha: 'tree' });
             assert(child || args.tree_sha === 'case', 'unexpected tree request');
@@ -145,7 +147,7 @@ async function check({ name, dir, followUp, rejected, library = false,
   assert.equal(failures.length, rejected ? 1 : 0, `${name}: policy verdict`);
   assert.deepEqual(added, rejected ? [] : ['contrib case'], `${name}: added labels`);
   assert.deepEqual(removed, rejected ? ['contrib case'] : [], `${name}: removed labels`);
-  assert.equal(comments.length, rejected || markerSize !== undefined ? 1 : 0, `${name}: feedback comments`);
+  assert.equal(comments.length, rejected || 'KNOWN_FAILING' in sizes ? 1 : 0, `${name}: feedback comments`);
 }
 
 (async () => {
@@ -157,8 +159,11 @@ async function check({ name, dir, followUp, rejected, library = false,
     { name: 'lowercase follow-up / no linked issue', dir: 'alice-42', followUp: true, rejected: false },
     { name: 'wrong-owner follow-up', dir: 'bob-42', followUp: true, rejected: true },
     { name: 'regular executable file', dir: 'alice-42', entryMode: '100755', rejected: false },
-    { name: 'marked reproducer', dir: 'alice-42', markerSize: 0, rejected: false },
-    { name: 'nonempty marker', dir: 'alice-42', markerSize: 1, rejected: true },
+    { name: 'marked reproducer', dir: 'alice-42', sizes: { KNOWN_FAILING: 0 }, rejected: false },
+    { name: 'nonempty marker', dir: 'alice-42', sizes: { KNOWN_FAILING: 1 }, rejected: true },
+    { name: 'Prime marker', dir: 'alice-42', sizes: { IS_KIO_PRIME: 0 }, rejected: false },
+    { name: 'nonempty Prime marker', dir: 'alice-42', sizes: { IS_KIO_PRIME: 1 }, rejected: true },
+    { name: 'nonempty library marker', dir: 'alice-42', library: true, sizes: { 'run.test-only': 1 }, rejected: true },
     { name: 'regular library', dir: 'alice-42', library: true, rejected: false },
     { name: 'regular warning fixture', dir: 'alice-42', warningFixture: true, rejected: false },
     { name: 'top-level gitlink new case', dir: 'alice-42', entryMode: '160000', rejected: true },

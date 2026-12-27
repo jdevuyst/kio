@@ -37,8 +37,8 @@ Test-install installs all supported tools twice in a new KIO_TOOLCHAINS_ROOT.
 Provide absolute paths for the new store and the receipt directory.
 Select languages with a comma-separated list, --supported-set or --portability-set.
 Install requires an explicit selection and verifies the selected tools.
-  --minimal         Development languages and helpers without proof tools
-  --core            The same tools plus Lean and Verus on Linux and macOS
+  --minimal         Editor tools without Python, Firefox or proof tools
+  --core            Add Python, Firefox, Lean and Verus on Linux and macOS
   --helpers=ID,...  Include named development or optional mise helpers
 Choose one profile alone or add it to a development selection.
 For example, --core --supported-set includes every supported language on this OS.
@@ -68,6 +68,9 @@ fn plan(recipe: super::recipe::Recipe, pins: &[Pin]) {
     }
     for tool in &recipe.helpers {
         println!("Helper: {}", tool.spec());
+        if let Some(component) = tool.llvm_component() {
+            println!("Rust component: {component}");
+        }
     }
     if !recipe.prerequisites.is_empty() {
         println!("System prerequisites (apt, installing requires administrator access):");

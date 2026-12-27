@@ -741,14 +741,15 @@ def _host_fn(tag, operation, kind, carrier):
         return lambda n: sys.exit(max(0, min(125, int(n))))
     if tag == "read-ascii-line":
         def read_line():
-            line = sys.stdin.readline()
-            if line == "":
+            line = sys.stdin.buffer.readline()
+            if not line:
                 return _sum(1, None)
-            line = line.rstrip("\n").rstrip("\r")
+            if line.endswith(b"\n"):
+                line = line[:-1].removesuffix(b"\r")
             if not line.isascii():
                 print("read_ascii_line: non-ASCII input", file=sys.stderr)
                 sys.exit(1)
-            return _sum(0, line)
+            return _sum(0, line.decode("ascii"))
         return read_line
     if tag == "loop":
         def loop(step, state):

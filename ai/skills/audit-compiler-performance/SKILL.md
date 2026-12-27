@@ -68,6 +68,12 @@ git grep -nE 'retain_cargo_output|kio-corpus-tools' -- \
   ci/src/checks/hygiene ai/topics/implementation.md
 ```
 
+For saved files, compare fresh and reused analysis after edits and failed
+reloads. For live REPL feedback, trace the draft, scope and result through
+a replacement edit and Enter. Verify cancelled work cannot replace newer
+feedback. Check that unchanged work is reused where safe and a replacement
+browser worker reuses the compiled module without sharing mutable state.
+
 Also inspect backend preparation, emitted runtime/conversion owners and measured
 `ARTIFACT_SHAPE` guards: keyword searches alone miss statement lowering,
 allocation avoidance and generated-code sharing.

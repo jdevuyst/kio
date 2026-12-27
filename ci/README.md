@@ -23,6 +23,11 @@ The retained logs give the output of each check.
 See the [CI design](DESIGN.md) for the principles behind these checks
 and the [testing guide](../TESTING.md) for the coverage each change needs.
 
+Use `kio-ci scratchpad path` from any worktree to find the shared
+`scratchpad/` in the primary checkout. The command prints its absolute
+path even if the directory does not exist. It creates nothing. Reports
+and temporary test output stay in the checkout where you ran the command.
+
 ## Select repository checks
 
 After [building the launcher](#run-a-standalone-tool), list the native
@@ -41,7 +46,7 @@ Exclusions apply to whole checks or groups. Each appears in the report.
 For `repo-lint/markdown-lint` put `markdownlint-cli2` on the path.
 `repo-lint/sh-lint` uses ShellCheck for scripts under `.devcontainer/`,
 `ci/` and `test-data/`. `repo-lint/github-lint` needs actionlint, zizmor,
-yamllint, ShellCheck and Node.js. It checks the workflows and runs the
+ryl, ShellCheck and Node.js. It checks the workflows and runs the
 release automation self-tests without publishing anything.
 
 `repo-lint/emissions-corpus` checks the layout of every backend bucket,
@@ -89,8 +94,14 @@ ci/target/debug/kio-ci test run hygiene/kio-ci hygiene/kio-ci-scheduler-rs
 
 The last command checks the launcher and the scheduler separately, both
 with locked dependencies. `hygiene/kio-test-runner-rs` lints and tests
-each runner feature on its own. `hygiene/kio-repl-wasm` also builds the
+each runner feature on its own. Select `hygiene/kio-test-runner-rs/common`
+to lint every runner and run the tests that need no Python interpreter.
+The `hygiene/kio-test-runner-rs/python` check runs the Python backend tests
+with a verified interpreter. Both checks run by default.
+`hygiene/kio-repl-wasm` also builds the
 WebAssembly target and runs the library tests with wasm-pack and Node.
+`hygiene/verification` checks formatting, lints and tests for the Rust
+verification drivers. Run `verify-proofs` to check the proofs themselves.
 `hygiene/kio-rs` runs the JavaScript value tests, checks compiler baselines,
 runs the all-features test suite with a private copy of each compiler,
 verifies the packaged manual and checks six reduced feature sets. This includes
@@ -127,8 +138,14 @@ from `docs/`. For the separate documentation fixtures, run
 
 Run `kio-ci test run smoke-reports` to check the report harnesses.
 It checks coverage setup, fuzz status handling and mutation scope.
-It also checks the interfaces of Cargo report tools on `PATH` and
-lists any it skipped. The analysis campaigns run separately.
+For each Cargo report tool found on `PATH`, it checks the project's
+verified helper. It lists any it skipped. Analysis campaigns run separately.
+
+For coverage, run
+`kio-ci toolchain install rust --helpers=cargo:cargo-llvm-cov`.
+This also installs the matching Rust `llvm-tools` component.
+Use `kio-ci toolchain verify rust --helpers=cargo:cargo-llvm-cov` to
+check both without installing anything.
 
 If all three optional helpers are installed, check them together from
 the repository root in a POSIX shell.
@@ -177,6 +194,14 @@ profiles. Even `--count=0` runs the whole authored suite. For a quick
 check of the calculation, run
 `kio-ci test run repo-lint/kio-gen-coverage-isolation-selftest`.
 The report supports JavaScript and Rust and uses both by default.
+It gives LLVM's covered and total line counts for each run. The change
+in percentage points uses the counts before rounding.
+
+Both coverage reports print their evidence directory at startup.
+For normalizer coverage, follow `golden.log` or `poc.log` during the case
+runs. For generator coverage, follow `with-kio-gen-kio-gen.log` or
+`baseline-goldens.log`. These logs show progress once a minute and
+failures as they happen. Successful checks appear in order at the end.
 
 ### Check the scheduler
 
@@ -342,7 +367,9 @@ that started the test. It does not need a graphical display.
 Run `kio-ci test run website-e2e` to check the examples, build the
 site, run the website audit and smoke tests, and exercise the REPL
 and history in Firefox. Use the [development tools](../INSTALL.md)
-with Node.js, npm, Rust, wasm-pack, mise and the pinned Firefox.
+with Node.js, npm, Rust, wasm-pack and mise. The check verifies the pinned
+Firefox before starting work. To add it to a minimal installation, run
+`kio-ci toolchain install js --helpers=http:kio-firefox`.
 For a standalone site build, run `npm run build` in `website/`.
 
 ## Install the tool manager
@@ -366,9 +393,10 @@ with the same selection to inspect the versions before installation.
 - `toolchain install --core` installs Node, TypeScript, Python, Rust and
   development helpers including Lean, Lake and Verus on Linux and macOS.
   Windows core provides Rust.
-- `toolchain install --minimal` omits only the proof tools. The development
-  image and editor hooks use this profile. Run `test run --exclude=verify-proofs`
-  to exercise the other checks with available backends.
+- `toolchain install --minimal` prepares the development image and editor.
+  On Linux and macOS it includes Node.js, TypeScript, Rust and helpers for
+  local builds and linting. Use `--core` to add Python and its type checkers,
+  Firefox and the proof tools. Windows uses Rust for both profiles.
 - `toolchain install --core --supported-set` adds all development
   backends supported on this OS. Use `--for-tests` separately to add
   baseline versions.
@@ -425,7 +453,8 @@ The launcher saves an immutable copy of the configuration for each
 environment. If you installed the tools through a shell script or
 changed the pins since setup, run the launcher's `toolchain install`
 once for that selection. Compatible tools already in the store are
-reused. Neither verification nor a test run installs missing tools.
+reused. Verification and previews never install missing tools. An interactive
+`test run` can offer to install them before running checks.
 
 ### Test an installation
 
@@ -1255,7 +1284,10 @@ The last command needs a built Kio executable. On Windows, include
 preserves your working directory and passes all arguments after the tool
 name through to the tool. Linked worktrees share compiler capacity.
 
-When total memory is at most 8 GiB, direct Cargo commands also wait for
+Use a regular shell for commands that start a long-lived session, such as
+`kio check --linger`. A worker can retain a compiler slot until it exits.
+
+When total memory is at most 8 GiB, scheduled Cargo commands also wait for
 the shared Cargo permit used to build the compiler for tests. Both
 `kio-ci exec cargo` and `kio-ci exec --toolchain=rust -- cargo` do this.
 The permit covers the whole invocation. On larger machines or when

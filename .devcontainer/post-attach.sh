@@ -34,17 +34,8 @@ cd "$REPO_ROOT"
 # spawns has to exist and match the checkout. See refresh-kio.sh.
 sh "$SCRIPT_DIR/refresh-kio.sh"
 
-# The .vsix is pre-built by the `Publish Dev Container` workflow on
-# a GHA runner and baked into the image at /opt/kio-extension/kio.vsix
-# (see Dockerfile and .devcontainer/README.md § Two pipelines). We
-# install from there rather than from a workspace path so the install
-# does not depend on the user having run on-create.sh / `npm run
-# package` locally.
-#
-# $KIO_DEVCONTAINER_VSIX overrides the location. The lifecycle check at
-# The devcontainer lifecycle check runs this hook for
-# real — a VS Code Server it staged, a .vsix it built — and it has no
-# image to read /opt from.
+# The image includes the packaged extension. The lifecycle check runs
+# outside the image and supplies its own VSIX for the staged VS Code Server.
 VSIX=${KIO_DEVCONTAINER_VSIX:-/opt/kio-extension/kio.vsix}
 if [ ! -f "$VSIX" ]; then
   echo "post-attach: $VSIX not found; skipping extension install (image build skipped the bake step?)"

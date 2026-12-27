@@ -2,6 +2,7 @@
 //! to the compiler executable so all descendants use the same rules.
 mod diagnostics;
 mod equiv;
+mod fixture;
 mod guest;
 mod host;
 use crate::exec::schedule_root;
@@ -31,6 +32,7 @@ pub fn install(
 pub(crate) struct CaseTools {
     pub compiler: PathBuf,
     pub encoder: PathBuf,
+    pub case_tool: PathBuf,
 }
 
 impl CaseTools {
@@ -48,12 +50,21 @@ impl CaseTools {
             install_as(dir, launcher, root, companion, "kio-prime")?;
         }
         let compiler = install(dir, launcher, root, compiler, prime)?;
-        let encoder = dir.join(format!("{}{}", guest::NAME, env::consts::EXE_SUFFIX));
-        // Link the private copy once per run, shared by all scripted cases.
-        fs::hard_link(&compiler, &encoder)
-            .or_else(|_| fs::copy(&compiler, &encoder).map(|_| ()))
-            .map_err(|e| format!("installing {}: {e}", encoder.display()))?;
-        Ok(Self { compiler, encoder })
+        // Finish installing every private tool before a case can spawn a child.
+        let link = |name: &str| {
+            let path = dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+            fs::hard_link(&compiler, &path)
+                .or_else(|_| fs::copy(&compiler, &path).map(|_| ()))
+                .map_err(|e| format!("installing {}: {e}", path.display()))?;
+            Ok::<_, String>(path)
+        };
+        let encoder = link(guest::NAME)?;
+        let case_tool = link(fixture::NAME)?;
+        Ok(Self {
+            compiler,
+            encoder,
+            case_tool,
+        })
     }
 }
 
@@ -150,6 +161,14 @@ pub fn dispatch() -> Result<Option<i32>, String> {
     let Some(name) = exe.file_stem().and_then(OsStr::to_str) else {
         return Ok(None);
     };
+    if name == fixture::NAME {
+        let args = env::args_os()
+            .skip(1)
+            .map(|arg| arg.into_string().map_err(|_| "invalid case tool argument"))
+            .collect::<Result<Vec<_>, _>>()?;
+        fixture::run(&args)?;
+        return Ok(Some(0));
+    }
     if name == guest::NAME {
         return guest::run(&env::args_os().skip(1).collect::<Vec<_>>()).map(Some);
     }

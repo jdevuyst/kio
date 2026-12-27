@@ -2,6 +2,13 @@
 
 Read this topic when working with `scratchpad/` or considering a reference to a local note.
 
+Run `kio-ci scratchpad path` inside any worktree to locate shared notes.
+It prints the absolute path under the primary checkout without creating
+the directory. Keep temporary runs and reports local to the checkout
+that produced them. If the launcher is unavailable, use the first
+worktree in `git worktree list --porcelain` to identify the primary
+checkout.
+
 The scratchpad is gitignored. Choose descriptive names for local notes and follow the scratchpad creation rule in [AGENTS.md](../../AGENTS.md). A checkout may have no local notes. Record settled contracts in the relevant specifications. Retain private research or discussion for as long as it serves a purpose. Public issues, project documentation and commit messages must stand on their own. [Public-content guidance](no-leak.md)
 
 Use the root README to help readers find local notes. Keep session handoffs, release decisions and their supporting records in `scratchpad/continue/`. Its README should let a fresh session locate the current handoff, check live work, and resume with the recorded approvals and holds.

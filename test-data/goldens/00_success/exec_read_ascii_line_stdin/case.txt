@@ -1,0 +1,4 @@
+The first line ends in CRLF. The next three lines end in LF. The fifth
+contains a CR between two letters and another just before its CRLF ending.
+The last line ends in a lone CR at EOF. Preserve all three data bytes and
+report EOF only on the following read.

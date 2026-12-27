@@ -67,7 +67,7 @@ contents to differ and excludes emission after a failed second
 inspection. Comparison and staged checks disable caches before dispatch
 and collect the expected tree separately.
 
-[Compiler comparisons](check_admission.py) exercise each backend on the
+[Compiler comparisons](../hosts/admission.rs) exercise each backend on the
 same package with a missing, empty, correctly marked, wrongly marked or
 unmarked output. Each is tested on a real hit or with caching disabled.
 Check the status, hit signal on success and all output paths and bytes.

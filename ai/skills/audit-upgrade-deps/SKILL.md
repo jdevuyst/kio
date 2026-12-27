@@ -14,7 +14,7 @@ Enumerate every dependency manifest in the repo and confirm its ecosystem is one
 
 ```sh
 git ls-files \
-  | grep -iE '(^|/)(Cargo\.toml|package\.json|mise[^/]*\.toml|\.mise/config[^/]*\.toml|pyproject\.toml|go\.mod|Gemfile|requirements\.txt|mix\.exs|pom\.xml|build\.gradle[^/]*)$' \
+  | grep -iE '(^|/)(Cargo\.toml|package\.json|mise[^/]*\.toml|\.mise/config[^/]*\.toml|dist-workspace\.toml|pyproject\.toml|go\.mod|Gemfile|requirements\.txt|mix\.exs|pom\.xml|build\.gradle[^/]*)$' \
   | grep -vE '(^|/)node_modules/'
 ```
 
@@ -26,6 +26,13 @@ upstream metadata snapshots, and Rustup/mise bootstrap identities have the
 delegated-toolchain handler. A manager's mise entry does not cover its child's
 version. Cargo, npm, mise, delegated toolchains/bootstrap, and GitHub Actions
 are handled; any other real kind needs a handler or a stated exemption.
+
+Check `cargo-dist-version` in [`dist-workspace.toml`](../../../dist-workspace.toml)
+against `aqua:axodotdev/cargo-dist` in the optional mise configuration
+and lock. Trace an upgrade through `repo-lint/version-check` and the
+[release workflow generator](../../../ci/infra/release-workflow.cjs).
+Verify that the upgrade instructions cover regeneration, exact freshness
+and the publication prerequisites.
 
 Check the Lean and Verus release pins under `verification/` against
 `.mise/config.toml` and `.mise/mise.lock`. Verify official archive digests
@@ -76,7 +83,7 @@ A handler with no surviving manifest is a **dangling finding** — the ecosystem
 - Historical compatibility endpoints remain distinct from ordinary development
   and release pins: verify that security/EOL maintenance neither silently
   replaces the tested old version nor ignores its execution exposure.
-- The tools it invokes are spelled correctly: `mise`, `npm` (with `npm audit`), `cargo` (with `cargo update`), and `cargo audit` — the last pinned as `cargo:cargo-audit` in `.mise/config.optional.toml` and installed on demand through `kio-ci toolchain install rust --helpers=cargo:cargo-audit`, not assumed as a standing core binary.
+- The tools it invokes are spelled correctly: `mise`, `npm` (with `npm audit`), `cargo` (with `cargo update`), and `cargo-audit audit` — the last invoked directly so a different plugin under `CARGO_HOME/bin` cannot take precedence. It is pinned as `cargo:cargo-audit` in `.mise/config.optional.toml` and installed on demand through `kio-ci toolchain install rust --helpers=cargo:cargo-audit`, not assumed as a standing core binary.
 - The out-of-scope carve-out still holds: `upgrade-deps` must not touch the shared mirror inventory — that is `audit-versioning`'s domain.
 
 ## 4. Advisory disposition and release coherence

@@ -10,7 +10,12 @@ This skill checks the two governing promises in `ai/topics/docs.md`: "`docs/` ma
 
 `specs/` and the implementation are the source of truth. `docs/` is derivative. If they diverge, `docs/` is the bug.
 
-Read ai/topics/docs.md before starting.
+Read ai/topics/docs.md before starting. Apply the [audience check](../../topics/audience.md#people-using-kio)
+to each page in scope. Identify the reader's task and assumed knowledge.
+Flag passages that require unexplained compiler knowledge or switch from
+using the feature to maintaining its implementation, examples or audits.
+Check the passage in context, including what a reader arriving directly
+from a search result can see.
 
 ## 1. Per-doc spec anchors
 
@@ -62,7 +67,7 @@ For each file under `docs/` (`tutorials/`, `guides/`, `hosts/`):
 
 ## 3. Recently-changed specs vs docs
 
-Run `git log --since="3 months ago" --stat -- specs/` and find commits that changed spec content. For each:
+Run `git log --since="3 months ago" --full-diff --stat -- specs/` and find commits that changed spec content. For each:
 
 - Identify the docs pages that teach the affected spec section.
 - Check whether those docs pages were updated in the same commit or in a follow-up.

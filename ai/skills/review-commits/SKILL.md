@@ -218,6 +218,11 @@ AGENTS.md ties many implementation changes to specific spec / docs / tooling upd
 
 For each commit cluster, list the *expected* pairings and the *observed* ones. Mismatches are the primary finding.
 
+For Markdown prose, apply the [audience check](../../topics/audience.md#check-for-a-change-of-reader).
+Read the changed passage with its surroundings. Flag a switch to a different
+reader's task even if every statement is true. Check root document changes
+and renamed paths against the [audience map](../../topics/audience.md).
+
 For changes affecting Kiodoc Markdown examples, apply the
 [Kiodoc example review](../../topics/docs.md#reviewing-kiodoc-markdown). Check the evidence
 for the visible instructions and Kiodoc annotations against observed

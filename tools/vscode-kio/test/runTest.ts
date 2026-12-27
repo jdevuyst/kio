@@ -43,11 +43,9 @@ function mode(): Mode {
   return raw;
 }
 
-// Fixtures the activation / highlighting suites open. They sit flat at
-// the workspace root and are staged only for the mock launch: a real
-// server resolves their `mod` paths against the workspace root and
-// rejects the mismatch as a parse error, which is not the diagnostic
-// the real launch is there to assert.
+// The mock launch opens these files independently for activation and
+// highlighting. The real server gets a separate package with its own
+// imports and an expected type error.
 const FLAT_FIXTURES = [
   "minimal.kio",
   "highlight.kio",

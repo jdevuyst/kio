@@ -14,23 +14,17 @@ fn website_uses_one_compiler_and_releases_its_build_slot_before_browser_checks()
         p.put(&path, &format!("#!/bin/sh\nset -eu\n{body}\n"));
         fs::set_permissions(p.0.join(path), fs::Permissions::from_mode(0o755)).unwrap();
     };
-    for program in ["node", "wasm-pack"] {
-        tool(
-            program,
-            r#"test "$1" = --version
-case "$0" in */wasm-pack) if test -f fail-wasm; then echo 'rejected wasm' >&2; exit 15; fi ;; esac"#,
-        );
-    }
+    super::bootstrap::managed_tools(&p, "js", "--helpers=http:kio-firefox");
     tool(
-        "mise",
-        r#"test "$*" = 'where http:kio-firefox'
-if test -f fail-firefox; then echo 'no managed Firefox' >&2; exit 1; fi
-test "$MISE_DATA_DIR" = "$KIO_GENERAL_MISE_DATA_DIR""#,
+        "wasm-pack",
+        r#"test "$1" = --version
+if test -f fail-wasm; then echo 'rejected wasm' >&2; exit 15; fi"#,
     );
     tool(
         "cargo",
         r#"if test "$1" = --version; then exit 0; fi
 . ./fixture-cargo.sh
+touch built
 test "$1" = build
 mkdir -p "$3/debug"
 for file in kio kio-prime; do
@@ -42,6 +36,8 @@ done"#,
         "npm",
         r#"if test "$1" = --version; then exit 0; fi
 test -f package.json
+test -x "$(command -v firefox)"
+test "$(node --version)" = v1.0.0
 echo "$KIO_CI_SCHEDULE_HELD $*" >> steps
 test "$("$KIO_BIN")" = retained
 echo changed > ../kio-rs/target/kio-corpus-tools/compilers/debug/kio
@@ -63,7 +59,6 @@ if test "$*" = 'run smoke' && test -f fail; then echo 'rejected site' >&2; exit 
             .env("KIO_CI_SCHEDULE_JOBS", "1")
             .env("KIO_CI_SCHEDULE_COMPILER_JOBS", "1")
             .env("KIO_CI_SCHEDULE_READINESS", "SKIP")
-            .env("KIO_GENERAL_MISE_DATA_DIR", p.0.join("general tools"))
             .env("PATH", &path)
             .output()
             .unwrap();
@@ -83,15 +78,21 @@ if test "$*" = 'run smoke' && test -f fail; then echo 'rejected site' >&2; exit 
     assert_eq!(run(true, 0, ""), format!("{serialized}{end}"));
     p.put("website/fail", "");
     assert_eq!(run(true, 1, "rejected site"), serialized);
-    p.put("fail-firefox", "");
+    let firefox =
+        p.0.join(".toolchains/mise/helpers/installs/http-kio-firefox/bin/firefox");
+    fs::rename(&firefox, firefox.with_extension("off")).unwrap();
+    fs::remove_file(p.0.join("kio-rs/built")).unwrap();
     assert_eq!(
         run(
             false,
-            1,
+            2,
             "kio-ci toolchain install js --helpers=http:kio-firefox"
         ),
         ""
     );
+    assert!(!firefox.exists(), "a redirected test run installed Firefox");
+    assert!(!p.0.join("kio-rs/built").exists());
+    fs::rename(firefox.with_extension("off"), firefox).unwrap();
     p.put("fail-wasm", "");
     assert_eq!(run(false, 1, "rejected wasm"), "");
 }

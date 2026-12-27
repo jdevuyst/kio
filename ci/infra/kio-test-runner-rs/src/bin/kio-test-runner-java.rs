@@ -1456,7 +1456,27 @@ fn build_driver_source(
     out.push_str("public final class Driver {\n");
     if needs_stdin {
         out.push_str(
-            "  static final java.io.BufferedReader STDIN =\n      new java.io.BufferedReader(new java.io.InputStreamReader(System.in));\n\n  static String readLine() {\n    try {\n      return STDIN.readLine();\n    } catch (java.io.IOException e) {\n      throw new RuntimeException(e);\n    }\n  }\n\n",
+            r"  static final java.io.BufferedInputStream STDIN = new java.io.BufferedInputStream(System.in);
+
+  static String readLine() {
+    try {
+      StringBuilder line = new StringBuilder();
+      for (int b; (b = STDIN.read()) != -1;) {
+        if (b == '\n') {
+          if (!line.isEmpty() && line.charAt(line.length() - 1) == '\r') {
+            line.setLength(line.length() - 1);
+          }
+          return line.toString();
+        }
+        line.append((char) b);
+      }
+      return line.isEmpty() ? null : line.toString();
+    } catch (java.io.IOException e) {
+      throw new RuntimeException(e);
+    }
+  }
+
+",
         );
     }
     if needs_float {

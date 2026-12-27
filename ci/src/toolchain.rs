@@ -7,6 +7,7 @@ pub(crate) use downloads::downloads;
 mod export;
 mod fresh;
 mod helpers;
+pub(crate) use helpers::cargo_plugins;
 mod inspect;
 mod install;
 mod inventory;

@@ -129,7 +129,7 @@ has its own reference location. Native comparisons exercise two occurrences
 in one client, an earlier provider path, non-ASCII text, a moved link, a
 removed link and a genuine source call. Both compilers compare the complete
 records and human output across disabled, first-write and hit paths.
-[Declaration and link selection](../../../kio-rs/src/unused_code/reachability.rs) · [Native checks](native.py)
+[Declaration and link selection](../../../kio-rs/src/unused_code/reachability.rs) · [Native checks](native.rs)
 
 ## Checked correspondence
 
@@ -187,7 +187,7 @@ report source check guards the handoff of the full vector and operational
 record to serialization. CLI comparisons below check actual serialized
 records and diagnostics. Keyword parsing, record-to-code mapping, rendering
 and encoding are outside the Verus exit theorem.
-[Production projection](check.py) · [Verification statements](guard.rs)
+[Production projection](check.rs) · [Verification statements](guard.rs)
 
 The mutation checks remove the source guard or body guard, convert a cached
 empty vector to a miss, discard a replayed warning vector, disable lookup of
@@ -230,7 +230,7 @@ take the ordinary path. Two successive refreshes with different warning
 records exercise inheritance after the original entry has been deleted.
 Changing the sole remaining receipt's source identity forces ordinary
 validation again. The final refresh agrees with a cache-disabled check.
-[Compiler comparison](native.py)
+[Compiler comparison](native.rs)
 
 The corpus harness checks which packages need warning reports and
 whether each command produced the expected evidence. Its tests distinguish
@@ -240,6 +240,6 @@ These checks cover harness policy separately from the Rust proof.
 [Report controls](../../../ci/tests/exec/proxy.rs)
 
 Run `sh verification/check.sh` to use the ordinary proof entry. To run just
-this subject, set `TMPDIR` and `VERUS` to the pinned verifier environment and
-run `sh verification/verus/package-warning-cache/check.sh`. Provide both
+this subject, use [the pinned tools](../../README.md) and run
+`sh verification/verus/check.sh package-warning-cache`. Provide both
 `KIO` and `KIO_PRIME` to include native comparisons.

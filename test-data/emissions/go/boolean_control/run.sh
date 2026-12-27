@@ -6,4 +6,4 @@ set -eu
 scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-python3 "$scratch/inspect.py" out/go/pkg.go
+"${KIO_CASE_TOOL:?}" inspect go-boolean-control out/go/pkg.go

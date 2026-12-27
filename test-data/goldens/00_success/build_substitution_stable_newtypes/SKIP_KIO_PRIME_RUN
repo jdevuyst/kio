@@ -1,0 +1,2 @@
+`keep_wrap` relies on inferring the type constructor in `tie(value, wrap_seed())`.
+Kio′ requires explicit type arguments.

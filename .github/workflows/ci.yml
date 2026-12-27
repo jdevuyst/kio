@@ -77,7 +77,7 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'linux' }}
     runs-on: ubuntu-24.04
     # Only the default sample has measured timings for both axes.
-    timeout-minutes: ${{ (inputs.case_coverage == 'full' || inputs.implementation_coverage == 'full') && 360 || 150 }}
+    timeout-minutes: ${{ (inputs.case_coverage == 'full' || inputs.implementation_coverage == 'full') && 360 || 165 }}
     # Runs directly on the host, not inside the devcontainer image: a
     # container job can't free the runner's ~30G of preinstalled bloat,
     # and the shared 72G disk fills before the build even starts (/mnt is

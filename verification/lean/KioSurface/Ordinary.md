@@ -78,7 +78,7 @@ Entering a type binder lifts the types of lexical values already in scope.
 In a function with a parameter `value: Outer`, the expression
 `.[Outer] { value }` retains the *outer* parameter's type. A mutation
 that reuses the lexical types unchanged gives it the type of the inner
-binder and fails `elab_sound`. The [native check](check_ordinary.py) also
+binder and fails `elab_sound`. The [native check](../frontends/ordinary.rs) also
 rechecks the model's emitted expression against a deliberately incorrect
 promise that it can return any type chosen by its caller. The two binders
 have the same kind, and standalone Kio′ rejects the wrong promise.
@@ -142,7 +142,7 @@ before publishing equations. The model's linear `Program` and immutable
 header represent the admitted protocol. They do not prove that these Rust
 checks establish the assumptions for every input. [Marked call implementation](../../../kio-rs/src/pass/typecheck_core/apply/fills.rs)
 
-The [compiler comparison](check_ordinary.py) pairs source expressions with
+The [compiler comparison](../frontends/ordinary.rs) pairs source expressions with
 [model inputs](OrdinaryExamples.lean). It exercises nested calls, input-only
 and result-only inference, annotated and unannotated lets, and repeated
 binder occurrences that agree or conflict. Rejected programs must report
@@ -337,7 +337,7 @@ scheme. Implicitly applying a prefix to obtain a different universal
 would fail that check.
 
 The [driver](VisibilityExamples.lean) starts each family with an
-unspecialized term. The [compiler comparison](check_visibility.py)
+unspecialized term. The [compiler comparison](../frontends/visibility.rs)
 runs each of twelve examples twice. The macro uses `__type_equal__` to
 test for an arrow in one version and the complete universal in the other.
 On a mismatch it returns Unit, so exactly one version can typecheck.
@@ -377,7 +377,7 @@ universal. `header` then gives the observation in the quotation proof
 for closed inputs. `rigid` separates an already universal result from
 other resolved heads. `retry` excludes a second installation.
 
-[The comparison](check_selecting.py) extracts the Rust eligibility
+[The comparison](../native/solver.rs) extracts the Rust eligibility
 guard, decision on the result head, final universal filter and both
 tree walks. [The inputs](SelectingExamples.lean) combine 1,024 call
 states, three result heads and sixteen expectations. The harness checks
@@ -421,7 +421,7 @@ Only the representative's policy matters for an open class.
   Applying this argument separately to bindings and policy meets
   proves rollback of both maps in `finish_equation`.
 
-[The executable comparison](check_goal_union.py) extracts the orientation,
+[The executable comparison](../native/solver.rs) extracts the orientation,
 policy combination, binding writes and undo operations. Two slots in
 each of two nested scopes give 16 ordered pairs. For each of 16 initial
 policy assignments and all three-pair sequences, commit the first
@@ -507,7 +507,7 @@ evaluation, pattern extension and the indicated application of the bind
 function. It describes invocation of the projected function. The macro
 decides whether to emit an invocation at all.
 
-[Compiler comparisons](check_splice.py) exercise all four operators,
+[Compiler comparisons](../frontends/splice.rs) exercise all four operators,
 earlier and later applications, a type boundary, nested splices, products,
 thunks, and sequence implementations that skip or repeat the continuation.
 The extracted Rust methods also consume receiver and argument identities
@@ -543,7 +543,7 @@ another raised vertex. The new edges all go to unraised vertices below
 the new rank. Thus `safe` proves both directions. This decides cyclicity
 alone. Kind, scope and scheme checks can still reject a cycle-free type.
 
-[The comparison](check_goal_occurs.py) compiles the actual occurrence
+[The comparison](../native/solver.rs) compiles the actual occurrence
 method, reference collector and type walk against a finite binding table.
 [Lean](GoalOccursExamples.lean) ranges over all 1,024 graphs with edges
 strictly descending in a fixed five-slot order, all 32 subsets of roots
@@ -596,7 +596,7 @@ as left-associated applications. Appending arguments to a resolved head
 then gives exactly the tree reconstructed by `rebuild`. A rejected scope
 merge or a head that cannot accept the arguments is a separate failure.
 
-[The comparison](check_zonk.py) compiles the production traversal, argument
+[The comparison](../native/solver.rs) compiles the production traversal, argument
 append and open-goal search. For each of 7,203 snapshots, check a bare
 goal, a product with an applied goal and a scheme. Test unbound heads,
 resolved paths and heads with an existing argument. Compare the whole
@@ -730,7 +730,7 @@ A [finite source family](AnnotationCases.lean) places two written holes
 through a two-argument alias that reverses its inputs. Each of two output
 branches can drop both arguments, use either one, or use either one under
 two nested binders. The 25 combinations include erasure, duplication and
-conflicting traversal orders. The [compiler comparison](check_annotations.py)
+conflicting traversal orders. The [compiler comparison](../frontends/annotations.rs)
 places the alias definitions in a separate module, checks both source
 locations on rejection. For each admitted case it also applies the alias to
 two distinct types and checks the expanded product predicted by the model.

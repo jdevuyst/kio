@@ -217,7 +217,7 @@ postconditions and can intentionally change behavior.
 Run `kio-ci test run --no-history verify-proofs` with the pinned proof
 tools. The check compares [axiom lists](editor-axioms.expected), rejects
 mutations of binding, position, type and argument order rules, and
-[compares](check_editor.py) the production Rust receiver filter and
+[compares](../native/solver.rs) the production Rust receiver filter and
 packet construction with [Lean predictions](EditorExamples.lean).
 The finite comparison varies the receiver, candidate, direction and
 written group. For the actual editor responses run

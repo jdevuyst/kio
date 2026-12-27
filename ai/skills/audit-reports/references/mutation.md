@@ -2,7 +2,7 @@
 
 Drive [`kio-ci report run mutation`](../../../../ci/src/reports/mutation.rs) over the kio-rs **semantic core**: the typer (`typecheck_core` + `typecheck_full` and its production submodules), the macro registry, the substitute pass, the normalizer, the backend-neutral optimizer, and the Prime path (`src/prime/`). The broad report includes `normalization.rs` and the [semantic normalizer submodules](../../../../ci/reports/normalizer-semantic-sources.txt). Its scope check discovers both and excludes test-only modules, optional counters and residual-value rendering. cargo-mutants applies small syntactic edits ("mutants") to the source and runs the test suite. A surviving mutant needs review to determine whether it exposes a test gap.
 
-Anchors: AGENTS.md § Universal rules — "Optimizations are justified, not assumed" names this audit as the firing / no-op sweep for optimization coverage, and [the scope](../../../../ci/src/reports/mutation/scope.rs) lists the production sources and optimizer firing sites.
+The [performance review](../../audit-compiler-performance/SKILL.md#8-optimization-justification) checks for evidence that an optimization fires. A mutation campaign tests whether the suite detects a transformation that stops firing. See the [production sources and optimizer sites in scope](../../../../ci/src/reports/mutation/scope.rs).
 
 Every non-caught mutant is assigned one of three classifications:
 

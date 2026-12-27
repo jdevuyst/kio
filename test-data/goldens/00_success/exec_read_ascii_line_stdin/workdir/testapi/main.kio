@@ -33,6 +33,10 @@ pub fn main() {
   let l2 = render_int_line(read_ascii_line());
   let l3 = render_line(read_ascii_line());
   let l4 = render_line(read_ascii_line());
-  let l5 = render_line(read_ascii_line());
-  print(string_concat(pipe(pipe(pipe(pipe(l1, l2), l3), l4), l5), "\n"));
+  let embedded = render_line(read_ascii_line());
+  let final = render_line(read_ascii_line());
+  let eof = render_line(read_ascii_line());
+  let first = pipe(pipe(pipe(l1, l2), l3), l4);
+  let last = pipe(pipe(embedded, final), eof);
+  print(string_concat(pipe(first, last), "\n"));
 }

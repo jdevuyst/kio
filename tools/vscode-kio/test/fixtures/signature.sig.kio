@@ -1,11 +1,11 @@
-sig fixture v(1);
+sig signature v(1);
 
 v(1) {
   nonbreaking {
     add {
       mod api {
-        pub fn run() -> .;
-      }
-    }
-  }
+        pub fn run();
+      };
+    };
+  };
 }

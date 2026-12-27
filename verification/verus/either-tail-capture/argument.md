@@ -54,7 +54,7 @@ contracts.
 
 ## Staging the three operands
 
-The [staging check](staging.py) extracts the three argument indices,
+The [staging check](staging.rs) extracts the three argument indices,
 purity tests, staging branches and the operands supplied to the collector
 from `recover_either`. The [Verus subject](staging.rs.in) operates on
 the complete three-value packet of a recognized intrinsic call. A read

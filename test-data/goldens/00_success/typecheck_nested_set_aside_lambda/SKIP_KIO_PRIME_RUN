@@ -1,0 +1,1 @@
+The call to `same` relies on the full compiler to infer the argument to `apply` from the other lambda.

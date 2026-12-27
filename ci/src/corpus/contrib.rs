@@ -60,15 +60,17 @@ fn validate(dir: &Path) -> Result<(), String> {
         if !ty.is_file() || !name.to_str().is_some_and(|n| CONTROLS.contains(&n)) {
             return Err(format!("unexpected entry {}", file.path().display()));
         }
+        if matches!(name.to_str(), Some("KNOWN_FAILING" | "run.test-only"))
+            && regular(&file.path())?.len() != 0
+        {
+            return Err(format!("{} must be an empty marker", name.display()));
+        }
     }
     for control in ["README.md", "expected.exit", "expected.stdout"] {
         regular(&dir.join(control))?;
     }
     if read(&dir.join("expected.exit"))?.trim() != "0" {
         return Err("expected.exit must contain exactly 0".into());
-    }
-    if dir.join("KNOWN_FAILING").exists() && regular(&dir.join("KNOWN_FAILING"))?.len() != 0 {
-        return Err("KNOWN_FAILING must be an empty marker".into());
     }
     let mode = Mode::read(dir)?;
     Stderr::load(dir)?;

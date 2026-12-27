@@ -218,6 +218,11 @@ Each case is a directory containing:
     entire execution is independent of the target can declare
     `# ROUTING: case-binary` in its opening comments. It receives `$KIO_BIN`
     once per case and compiler and runs without `$KIO_TARGET` or `$KIO_RUNNER`.
+    Both routes provide `"$KIO_CASE_TOOL"` for scripted checks. Use `lsp`
+    to drive the language server, `docs` to check native documentation,
+    and `inspect` for [emission checks](emissions/README.md). Keep host
+    artifact inspection in emission cases. Pass the operation and its
+    inputs explicitly from the script.
     For the default per-target routing the harness exports `$KIO_BIN`,
     `$KIO_RUNNER`, and `$KIO_TARGET`; `$KIO_BIN` is the configured Kio
     implementation routed through the harness's shared compiler admission.
@@ -265,7 +270,11 @@ Each case is a directory containing:
   as the Kio package only and carry `run.args`; protocol runner code owns
   the host-language-native host and bridge driving.
 - `IS_KIO_PRIME` *(optional)* — a zero-byte regular file (no trailing newline) asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../specs/prime.md). The contract is **biconditional**: the marker exists iff every regular-module file parses as Kio'. Verified by the [source check](../ci/src/checks/source/prime.rs), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../ci/infra/kio-prime-check-rs/) as an oracle. Use `kio-ci test update-sources SUITE/CASE` to bring markers into agreement after a parser change. This also formats sources and refreshes applicable dependency trees.
-- `SKIP_KIO_PRIME_RUN` *(optional)* — empty marker excluding the case from the `kio-prime` execution group even when its sources parse as Kio'. Use for parseable cases whose execution depends on full-surface behavior that the Kio'-only impl deliberately rejects, such as flat calls over multiple function layers or custom scripts that invoke a surface-only CLI.
+- `SKIP_KIO_PRIME_RUN` *(optional)* — the file's presence excludes a case
+  from the `kio-prime` execution group. The `IS_KIO_PRIME` source check still
+  applies. Explain in the marker or `case.txt` which step needs the full
+  compiler, such as a call that infers a type argument or a script that
+  invokes `kio test`.
 - `DYN_LOAD_HOST` — an empty file on a `00_success` case whose `run.sh`
   builds the [shared loader](meta/poc.tsv) and invokes `testapi-dyn-load`.
   The host check verifies the script's loader source, runner protocol and
@@ -293,7 +302,9 @@ Each case is a directory containing:
 - `SKIP_KIO_FMT_CHECK` *(optional)* — empty marker opting out of the
   per-case canonical-format check. Use only when the case's subject is
   deliberately non-canonical input, such as formatter round-trip or
-  parser-acceptance fixtures.
+  parser-acceptance fixtures. Cases expecting compiler exit 11 are checked one file
+  at a time so a deliberate syntax error does not hide other files that
+  need formatting. Other cases fail on a formatter parse error.
 - `expected.stderr.ignore` — empty marker file that skips the stderr
   assertion. This is the default for successful tool, build, and run
   cases: `expected.exit=0` already proves success, and stderr remains

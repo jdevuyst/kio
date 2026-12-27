@@ -80,6 +80,9 @@ enum Operation<Batch, Tests> {
         tools: &'static [&'static str],
         run: fn(&Path, &hygiene::compiler::Build, &crate::toolchain::Environment) -> Verdict,
     },
+    Guide(&'static str),
+    GuideControls,
+    PythonLayout,
     FormatComments(Batch),
     CompilerTests(Tests),
     SchedulerProbe,
@@ -155,6 +158,9 @@ impl Check {
             Operation::CompilerTests(()) => {
                 Operation::CompilerTests(options.memory.unwrap_or_default().compiler_tests())
             }
+            Operation::Guide(lang) => Operation::Guide(lang),
+            Operation::GuideControls => Operation::GuideControls,
+            Operation::PythonLayout => Operation::PythonLayout,
             Operation::SchedulerProbe => Operation::SchedulerProbe,
             Operation::Managed { tools, run } => Operation::Managed { tools, run },
             Operation::Builds(run) => Operation::Builds(run),
@@ -167,7 +173,12 @@ impl Check {
     }
 }
 
-type Environments = BTreeMap<&'static [&'static str], crate::toolchain::Environment>;
+#[derive(Default)]
+struct Environments {
+    managed: BTreeMap<&'static [&'static str], crate::toolchain::Environment>,
+    guides: docs::guides::Tools,
+    stubs: Option<artifact::python_layout::Setup>,
+}
 
 impl Operation<generated::Batch, memory::TestBuild> {
     fn run(
@@ -185,7 +196,20 @@ impl Operation<generated::Batch, memory::TestBuild> {
             Operation::Managed {
                 tools: selection,
                 run,
-            } => run(root, tools, &environments[selection]),
+            } => run(root, tools, &environments.managed[selection]),
+            Operation::Guide(lang) => {
+                docs::guides::guide(root, tools.get(root)?, lang, &environments.guides)
+            }
+            Operation::GuideControls => {
+                docs::guides::controls::check(root, tools.get(root)?, &environments.guides)
+            }
+            Operation::PythonLayout => artifact::python_layout::check(
+                root,
+                environments
+                    .stubs
+                    .as_ref()
+                    .expect("selected Python stub tools"),
+            ),
             Operation::Builds(run) => run(root, tools),
             Operation::Independent(run) => run(root),
             Operation::Compiler(run) => run(root, tools.get(root)?),
@@ -195,14 +219,20 @@ impl Operation<generated::Batch, memory::TestBuild> {
 
 macro_rules! host_guide {
     ($lang:literal) => {
-        Check::compiler(concat!("host-docs-snippets/", $lang), |root, tools| {
-            docs::guides::guide(root, tools, $lang)
-        })
+        Check {
+            id: concat!("host-docs-snippets/", $lang),
+            scope: Scope::Standard,
+            operation: Operation::Guide($lang),
+        }
     };
 }
 
 const CHECKS: &[Check] = &[
-    Check::compiler("host-docs-selftest", docs::guides::controls::check),
+    Check {
+        id: "host-docs-selftest",
+        scope: Scope::Standard,
+        operation: Operation::GuideControls,
+    },
     host_guide!("js"),
     host_guide!("ts"),
     host_guide!("python"),
@@ -219,7 +249,11 @@ const CHECKS: &[Check] = &[
     },
     Check::independent("scheduler-tests", hygiene::portability::scheduler_tests).focused(),
     Check::independent("castle-contract-selftest", cases::contract::check),
-    Check::independent("python-stub-selftest", artifact::python_layout),
+    Check {
+        id: "python-stub-selftest",
+        scope: Scope::Standard,
+        operation: Operation::PythonLayout,
+    },
     Check::independent("compiler-library", hygiene::portability::library).focused(),
     Check::independent("compiler-tests", hygiene::portability::tests).focused(),
     Check {
@@ -241,7 +275,14 @@ const CHECKS: &[Check] = &[
     Check::compiler("lsp-tests", hygiene::compiler::lsp),
     Check::independent("devcontainer-lifecycle", editor::lifecycle::check).only_on("linux"),
     Check::compiler("vscode-e2e", editor::editor).only_on("linux"),
-    Check::compiler("website-e2e", website::website),
+    Check {
+        id: "website-e2e",
+        scope: Scope::Standard,
+        operation: Operation::Managed {
+            tools: &["js", "--helpers=http:kio-firefox"],
+            run: website::website,
+        },
+    },
     Check {
         scope: Scope::Standard,
         id: "fmt-comment-conservation",
@@ -264,12 +305,23 @@ const CHECKS: &[Check] = &[
         hygiene::ordinary(root, "ci/infra/kio-prime-check-rs", &[])
     }),
     Check::independent("hygiene/kio-repl-wasm", hygiene::repl),
+    Check::independent("hygiene/verification", |root| {
+        hygiene::ordinary(root, "verification", &["--locked"])
+    }),
     Check {
         id: "hygiene/kio-rs",
         scope: Scope::Standard,
         operation: Operation::CompilerTests(()),
     },
-    Check::independent("hygiene/kio-test-runner-rs", hygiene::runners),
+    Check::independent("hygiene/kio-test-runner-rs/common", hygiene::runners),
+    Check {
+        id: "hygiene/kio-test-runner-rs/python",
+        scope: Scope::Standard,
+        operation: Operation::Managed {
+            tools: &["python"],
+            run: |root, _, env| hygiene::python_runner(root, env),
+        },
+    },
     Check::independent("repo-lint/agent-instruction-budget", repo::instructions),
     Check::independent("repo-lint/audit-agents-md-headings-selftest", |root| {
         repo::tools::guidance(root, "audit-agents-md-headings-selftest")
@@ -658,12 +710,29 @@ fn execute(
     use std::time::Instant;
     // Verify each distinct request before entering the scheduler. Neither
     // preview nor a worker thread can prompt or start an installation.
-    let mut environments = Environments::new();
+    let mut environments = Environments::default();
     for task in plan.values() {
-        if let Task::Repository(Operation::Managed { tools, .. }) = task
-            && let std::collections::btree_map::Entry::Vacant(slot) = environments.entry(tools)
-        {
-            slot.insert(crate::toolchain::verified::for_check(root, tools)?);
+        let Task::Repository(operation) = task else {
+            continue;
+        };
+        match operation {
+            Operation::Managed { tools, .. } => {
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    environments.managed.entry(tools)
+                {
+                    slot.insert(crate::toolchain::verified::for_check(root, tools)?);
+                }
+            }
+            Operation::Guide(lang) => environments.guides.prepare(root, lang)?,
+            Operation::GuideControls => {
+                for lang in docs::guides::controls::HOSTS {
+                    environments.guides.prepare(root, lang)?;
+                }
+            }
+            Operation::PythonLayout => {
+                environments.stubs = Some(artifact::python_layout::prepare(root)?)
+            }
+            _ => {}
         }
     }
     let display = results::Display::for_run(options);

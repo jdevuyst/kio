@@ -1,0 +1,2 @@
+`same(make_wrapped(), later)` relies on type argument inference.
+Kio′ requires explicit type arguments.

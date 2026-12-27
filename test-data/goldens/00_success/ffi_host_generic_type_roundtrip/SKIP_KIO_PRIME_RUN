@@ -1,0 +1,2 @@
+`main` leaves the type argument of `keep` implicit.
+Kio′ requires explicit type arguments.

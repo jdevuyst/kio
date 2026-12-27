@@ -32,6 +32,19 @@ fn main() {
     if let Some(log) = std::env::var_os("SOURCE_PROBE") {
         let cwd = std::env::current_dir().unwrap();
         let held = std::env::var("KIO_CI_SCHEDULE_HELD").unwrap();
+        if argv.first().is_some_and(|s| s == "fmt") && cwd.ends_with("broken") {
+            assert_eq!(held, "work,compiler");
+            let path = std::path::Path::new(&argv[1]);
+            if path == std::path::Path::new("workdir") || path.ends_with("a.kio") {
+                std::process::exit(11);
+            }
+            if path.ends_with("demo.pkg.kio") {
+                return;
+            }
+            assert!(path.ends_with("b.kio"));
+            fs::write(path, "formatted").unwrap();
+            return;
+        }
         let (op, case) = if argv == ["fmt", "workdir"] {
             assert_eq!(held, "work,compiler");
             ("fmt", cwd.as_path())

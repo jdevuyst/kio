@@ -44,6 +44,7 @@ fn seed_manifests(p: &Project) {
         ("kio-rs/dist", "kio"),
         ("kio-repl-wasm", "kio-repl-wasm"),
         ("ci", "kio-ci"),
+        ("verification", "kio-verification"),
         ("ci/infra/kio-gen-rs", "kio-gen"),
         ("ci/infra/kio-ci-scheduler-rs", "kio-ci-scheduler"),
         ("ci/infra/kio-prime-check-rs", "kio-prime-check"),
@@ -73,7 +74,7 @@ fn seed_manifests(p: &Project) {
         "verification/lean/lakefile.toml",
         "version = \"1.2.3\"\nlicense = \"MIT OR Apache-2.0\"\n",
     );
-    let json = r#"{"version":"1.2.3","license":"MIT OR Apache-2.0"}"#;
+    let json = r#"{"name":"fixture","version":"1.2.3","license":"MIT OR Apache-2.0"}"#;
     for dir in [
         "website",
         "tools/vscode-kio",
@@ -82,7 +83,7 @@ fn seed_manifests(p: &Project) {
     ] {
         p.put(&format!("{dir}/package.json"), json);
         if dir != "tools/tree-sitter-kio" {
-            let lock = r#"{"version":"1.2.3","packages":{"":{"version":"1.2.3"}}}"#;
+            let lock = r#"{"name":"fixture","version":"1.2.3","packages":{"":{"name":"fixture","version":"1.2.3"}}}"#;
             p.put(&format!("{dir}/package-lock.json"), lock);
         }
     }
@@ -152,10 +153,33 @@ fn release_mirrors_check_npm_root_even_when_the_lock_header_agrees() {
     let file = "website/package-lock.json";
     p.put(
         file,
-        r#"{"version":"1.2.3","packages":{"":{"version":"1.2.4"}}}"#,
+        r#"{"name":"fixture","version":"1.2.3","packages":{"":{"name":"fixture","version":"1.2.4"}}}"#,
     );
     let errors = p.test(&["run", "repo-lint/version-check"], 1);
     assert!(errors.contains(file), "{errors}");
+}
+
+#[test]
+fn release_mirrors_match_each_locked_npm_name_to_its_manifest() {
+    let p = Project::new();
+    seed_manifests(&p);
+    let file = "website/package-lock.json";
+    let original = fs::read_to_string(p.0.join(file)).unwrap();
+    for (header, root) in [
+        ("other", "fixture"),
+        ("fixture", "other"),
+        ("other", "other"),
+    ] {
+        let mut lock: serde_json::Value = serde_json::from_str(&original).unwrap();
+        lock["name"] = header.into();
+        lock["packages"][""]["name"] = root.into();
+        p.put(file, &lock.to_string());
+        let errors = p.test(&["run", "repo-lint/version-check"], 1);
+        assert!(
+            errors.contains(file) && errors.contains("other"),
+            "{errors}"
+        );
+    }
 }
 
 #[test]
@@ -190,6 +214,13 @@ fn release_mirrors_reject_drift_and_fields_in_the_wrong_table() {
             LICENSES,
         ),
         ("website/package.json", "MIT OR Apache-2.0", "MIT", LICENSES),
+        ("website/package.json", "\"name\"", "\"alias\"", VERSIONS),
+        (
+            "website/package-lock.json",
+            "\"name\"",
+            "\"alias\"",
+            VERSIONS,
+        ),
         (
             "kio-rs/Cargo.toml",
             "license =",
@@ -204,6 +235,12 @@ fn release_mirrors_reject_drift_and_fields_in_the_wrong_table() {
         ),
         ("ci/Cargo.lock", "kio-ci-scheduler", "other", VERSIONS),
         ("ci/Cargo.lock", "kio-prime-check", "other", VERSIONS),
+        (
+            "verification/Cargo.lock",
+            "kio-verification",
+            "other",
+            VERSIONS,
+        ),
         (
             "ci/Cargo.lock",
             "name = \"kio-ci\"",

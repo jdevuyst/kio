@@ -973,7 +973,7 @@ across two separately extended consumers.
 The model starts after syntax and import elaboration, with distinct
 identifiers and fixed declaration identities. The earlier typing argument
 still supplies the connection from resolved names to inferred types.
-[The comparison](../../verification/lean/KioSurface/check_header.py)
+[The comparison](../../verification/lean/frontends/headers.rs)
 runs the three Rust visibility operations on segmented paths. Both
 compilers check generated packages with different import positions,
 provider additions, used and unused names, and conflicting entries.
@@ -1025,7 +1025,7 @@ under extension. Combined with `selected`, this preserves the member
 owner of an imported alias (`survives`). A failed lookup can become
 successful after growth. The memo belongs to a single analysis.
 
-[The comparison](../../verification/lean/KioSurface/check_nominal.py)
+[The comparison](../../verification/lean/native/nominal.rs)
 checks the Rust index against Lean on 1,000 three-declaration graphs.
 It compares the memo in all six traversal orders, including misses,
 cycles and equal arities with different kinds. Both compilers accept

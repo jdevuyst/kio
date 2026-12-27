@@ -35,6 +35,18 @@ pub enum Tool {
     Program(OsString),
 }
 
+// Directly scheduled report plugins can launch Cargo themselves.
+fn cargo_program(name: &std::ffi::OsStr) -> bool {
+    std::iter::once("cargo")
+        .chain(crate::toolchain::cargo_plugins())
+        .any(|tool| {
+            name == tool
+                || cfg!(windows)
+                    && (name.eq_ignore_ascii_case(tool)
+                        || name.eq_ignore_ascii_case(format!("{tool}.exe")))
+        })
+}
+
 impl Tool {
     fn admission(&self) -> Result<Standalone, String> {
         if matches!(self, Self::Cargo | Self::WasmPack | Self::Program(_))
@@ -49,12 +61,7 @@ impl Tool {
         // for Cargo. Look at the executable, never the command's arguments.
         let cargo = match self {
             Self::Cargo => true,
-            Self::Program(program) => Path::new(program).file_name().is_some_and(|name| {
-                name == "cargo"
-                    || cfg!(windows)
-                        && (name.eq_ignore_ascii_case("cargo")
-                            || name.eq_ignore_ascii_case("cargo.exe"))
-            }),
+            Self::Program(program) => Path::new(program).file_name().is_some_and(cargo_program),
             _ => false,
         };
         Ok(if cargo {
@@ -139,4 +146,20 @@ impl Tool {
         };
         admission.run(&root, command, probes)
     }
+}
+
+#[test]
+fn direct_report_plugins_keep_cargo_admission() {
+    for name in [
+        "cargo",
+        "cargo-fuzz",
+        "cargo-mutants",
+        "cargo-llvm-cov",
+        "cargo-audit",
+    ] {
+        assert!(cargo_program(name.as_ref()));
+        assert_eq!(cargo_program(format!("{name}.exe").as_ref()), cfg!(windows));
+    }
+    assert!(!cargo_program("llvm-cov".as_ref()));
+    assert!(!cargo_program("cargo-unrelated".as_ref()));
 }

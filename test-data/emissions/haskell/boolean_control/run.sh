@@ -6,4 +6,4 @@ set -eu
 scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-python3 "$scratch/inspect.py" out/haskell/BooleanControl/Internal/Core.hs
+"${KIO_CASE_TOOL:?}" inspect haskell-boolean-control out/haskell/BooleanControl/Internal/Core.hs

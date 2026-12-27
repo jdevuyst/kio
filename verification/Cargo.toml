@@ -1,0 +1,17 @@
+[package]
+name = "kio-verification"
+version = "0.3.6"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Check Kio proofs and compare them with production code"
+
+[dependencies]
+num-bigint = "0.4.8"
+fancy-regex = "0.20.2"
+serde_json = "1"
+sha2 = "0.11.3"
+tempfile = "3.27"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }

@@ -90,6 +90,40 @@ url = "https://downloads.haskell.org/~ghcup/0.2.6.2/x86_64-apple-darwin-ghcup-0.
 checksum = "sha256:94da902a2853b1de1df509d04da900a05258480759efdb4f654e66956b6f30db"
 url = "https://downloads.haskell.org/~ghcup/0.2.6.2/x86_64-mingw64-ghcup-0.2.6.2.exe"
 
+[[tools."github:owenlamont/ryl"]]
+version = "0.30.1"
+backend = "github:owenlamont/ryl"
+
+[tools."github:owenlamont/ryl"."platforms.linux-arm64"]
+checksum = "sha256:00411a1b11f04e26a6e2e4c8bfbd241a56f1ed414d08d548f72f19d7ab35accc"
+url = "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/owenlamont/ryl/releases/assets/875045842"
+provenance = "github-attestations"
+
+[tools."github:owenlamont/ryl"."platforms.linux-x64"]
+checksum = "sha256:3dc46787e1b1374d7429541c198b61445ae40d5e1e730f86a07672ede28d6bce"
+url = "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/owenlamont/ryl/releases/assets/875045931"
+provenance = "github-attestations"
+
+[tools."github:owenlamont/ryl"."platforms.macos-arm64"]
+checksum = "sha256:4967162fa22171ca1218f36f30e80524574229002678b6e61654cb9a9835542e"
+url = "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/owenlamont/ryl/releases/assets/875045837"
+provenance = "github-attestations"
+
+[tools."github:owenlamont/ryl"."platforms.windows-arm64"]
+checksum = "sha256:d48a47c80b4c718c74686efc2d7adfdcb8b30a3bf8b8bf79037a848ce343b7f4"
+url = "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-aarch64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/owenlamont/ryl/releases/assets/875045840"
+provenance = "github-attestations"
+
+[tools."github:owenlamont/ryl"."platforms.windows-x64"]
+checksum = "sha256:03798d44459c51fc12b0581394aea41753b9ec43dcfef0fd2b82bb65fe373d41"
+url = "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/owenlamont/ryl/releases/assets/875045926"
+provenance = "github-attestations"
+
 [[tools.go]]
 version = "1.27.5"
 backend = "core:go"
@@ -505,10 +539,6 @@ provenance = "github-attestations"
 checksum = "sha256:dbb5309fcc76eaeb4ec358fcb72ac2eae5cd653e12967246cc63f84038d16cd8"
 url = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.26.9/tree-sitter-windows-x64.gz"
 provenance = "github-attestations"
-
-[[tools.yamllint]]
-version = "1.35.1"
-backend = "pipx:yamllint"
 
 [[tools.zizmor]]
 version = "1.24.1"

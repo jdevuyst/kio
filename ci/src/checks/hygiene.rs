@@ -110,13 +110,23 @@ pub(super) fn runners(root: &Path) -> Verdict {
     for feature in runner_features() {
         workspace.lint(&["--no-default-features", "--features", feature])?;
     }
-    for feature in runner_features() {
+    for feature in runner_features().filter(|&feature| feature != "python") {
         workspace.tests(&["--no-default-features", "--features", feature])?;
     }
-    Ok(format!(
-        "formatting, Clippy and tests for {} isolated runner features",
-        runner_features().count()
-    ))
+    Ok("formatting and Clippy for all runners, isolated tests except Python".into())
+}
+
+// These tests execute a generated Python client. Keep them selectable
+// independently so checking another runner does not need an interpreter.
+pub(super) fn python_runner(root: &Path, env: &crate::toolchain::Environment) -> Verdict {
+    let workspace = Workspace::open(root, "ci/infra/kio-test-runner-rs")?;
+    let mut tests = workspace.tool(
+        "cargo",
+        &["test", "--no-default-features", "--features", "python"],
+    );
+    env.apply(&mut tests);
+    workspace.check(tests)?;
+    Ok("Python runner tests including the generated client".into())
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ Pointer: read when setting up the local development environment, troubleshooting
 
 This page covers third-party tools and repository-script mechanics. It does not choose which checks to run or how to optimize a local work session; see [`local-ci.md`](local-ci.md) for Kio's check infrastructure and [`local-performance.md`](local-performance.md) for local performance tradeoffs.
 
-Kio-owned debug, profiling, and timing-only switches are not third-party tool wiring. They use `KIO_DEBUG_...`, `kio debug ...`, or `--debug-...` surfaces and are catalogued in [`local-performance.md`](local-performance.md) § Debug probes.
+For internal probes, Kio uses `KIO_DEBUG_...`, `kio debug ...`, or `--debug-...` surfaces. See [`local-performance.md`](local-performance.md) § Debug probes. The public `check --timings` reports belong to the [CLI contract](../../specs/cli.md).
 
 ## Script portability
 
@@ -18,9 +18,10 @@ process semantics used on each platform. See [CI development](ci-development.md)
 
 For each changed script, review its actual callers, state applicable platforms, and provide focused evidence there. ShellCheck verifies shell syntax, not the portability of external utilities. Existing non-portable paths remain repair work rather than authority for more platform-specific machinery.
 
-The image and editor hooks in `.devcontainer/` use `--minimal`. This keeps
-the development tools for checks outside `verify-proofs`, including Firefox
-and Python. Install `--core` before a full gate to include the proof tools.
+The image and editor hooks in `.devcontainer/` use `--minimal` for Node.js,
+TypeScript, Rust and build helpers. Add Python and its type checkers,
+Firefox and the proof tools with `--core` before a standard gate. A profile
+controls installation. The selected checks determine what each run needs.
 The container and hosted CI use the shared provisioning owner described below.
 Exact tool requests remain in the project mise configuration and locks; optional Cargo-backed
 audit/report tools use [`.mise/config.optional.toml`](../../.mise/config.optional.toml) so they
@@ -56,8 +57,8 @@ See [`INSTALL.md`](../../INSTALL.md) for runtime floors and the mise-bootstrap
 Linux library helper; macOS and Windows need no extra browser install step.
 
 After the website is built, `cd website && npm run browser:smoke` reuses its
-dist directory and tests real page/worker/WASM startup and one keyboard REPL
-command. `npm run browser:capture -- --output NEW_DIRECTORY --page
+dist directory and exercises worker startup, WebAssembly loading, keyboard
+editing, completion, live feedback and recovery after worker failures. `npm run browser:capture -- --output NEW_DIRECTORY --page
 /kio/docs/guides/repl.html` captures desktop/narrow rendered viewports through
 the same launcher. `--dist DIRECTORY` selects another existing build;
 `--full-page` captures the document beyond the viewport. Inspect the resulting
@@ -99,7 +100,7 @@ rm -f .devcontainer/kio.vsix
 The Docker build mounts the CI inputs allowed by
 [Dockerfile.dockerignore](../../.devcontainer/Dockerfile.dockerignore)
 without a Git directory. Check the filtered inputs when a launcher
-dependency changes. The build keeps the core tool store and exports,
+dependency changes. The build keeps the `--minimal` tool store and exports,
 and discards the launcher's build tree. Mounted checkouts bootstrap
 their own launcher and reconcile the image tools with the current pins.
 
@@ -177,7 +178,19 @@ different version because a platform route fails.
 Swift archive selection and Linux signature verification follow the
 [native-route exception in INSTALL.md](../../INSTALL.md#tool-ownership-and-storage).
 
-“Through mise” includes mise tool specs that deliberately delegate to a package manager installed by mise: `cargo:*` for Cargo-backed CLIs, `npm:*` for npm-backed CLIs, and pipx-backed Python CLIs such as `yamllint`. Those tools are allowed because the tool name, version, and install entry point are declared in the mise config and lock files. Do not add direct `cargo install`, `npm install -g`, or `pipx install` steps in the Dockerfile, CI, or setup docs.
+Use Rust for repository automation, Lean for proof computations and small
+portable scripts for launching tools. For general auxiliary tools, choose
+native executables or Node.js programs. Trace dependencies through setup,
+first use and ordinary execution. A native launcher can still need an
+interpreter. Document any additional runtime and its purpose before adding
+it. Language-specific tests and tooling use the language they exercise.
+For example, Python clients, AST checks and mypy belong with Python support.
+
+Mise can delegate to a package manager it installs. Pin the name, version
+and installation route in mise configuration and locks. Examples include
+`cargo:*` for Rust programs, `npm:*` for Node.js and `pipx:mypy` for Python.
+Do not add direct `cargo install`, `npm install -g` or `pipx install` steps
+to the Dockerfile, CI or setup docs.
 
 Prefer maintained binary routes and ordinary mise tools before adding glue.
 Delegation uses a bounded upstream-manager handler, not arbitrary executable
@@ -192,7 +205,16 @@ versions. Select just the helpers you need, for example
 `kio-ci toolchain install rust --helpers=cargo:cargo-audit`.
 Optional tools stay out of ordinary core setup.
 
-Python is shared by core tooling and Python-backend execution.
+Intel Macs need a source build of `ryl` because the pinned release has no
+binary for them. Keep one version in the base mise configuration and lock
+under `github:owenlamont/ryl`. The [snapshot](../../ci/src/toolchain/snapshot.rs)
+derives the Intel Mac `cargo:ryl` request and lock from it. The build uses
+the selected Rust toolchain and the crate's lockfile. It omits default
+features because the workflow check uses only the offline CLI.
+
+Core includes Python for the Python backend and its type checkers.
+The minimal environment can build Kio and run the common runner tests
+without an interpreter.
 Its development pin can differ from a generation baseline's floor.
 Use `kio-ci exec --toolchain=python -- python3 --version` to check
 the interpreter. On Windows use `python` in place of `python3`.
@@ -212,6 +234,12 @@ Homebrew, Scoop, Chocolatey, and OS package managers bootstrap mise or explicit
 OS/SDK prerequisites; they do not silently replace tracked toolchain routes.
 
 ## Toolchains on PATH: selected execution environments
+
+The [optional mise hook](../../INSTALL.md#checkout-commands-in-your-terminal)
+selects checkout commands in a trusted interactive shell. Use explicit
+paths in automation. The dev container activates its verified tools and
+checkout debug directories directly. Keep the editor's compiler and the
+interactive commands aligned without changing account profiles.
 
 By default linked worktrees use the main worktree's `.toolchains/`
 for mise languages (`mise/data/`), helpers (`mise/helpers/`) and the child
@@ -274,9 +302,16 @@ with a fresh store and retains the receipt and logs. A successful
 
 ## Compiler cache
 
-Run the tool commands below inside the selected execution environment, for example
-`kio-ci exec --toolchain=rust --helpers=sccache -- sccache --dist-status`.
-The target-language installer does not put general helpers on its parent's PATH.
+When using the managed helper, activate it in the calling shell before
+the first scheduled build. Starting a long-lived cache server inside
+`kio-ci exec` can keep a compiler slot occupied after the command exits.
+
+```sh
+activation=$(kio-ci toolchain env rust --helpers=sccache --format=sh) || exit 1
+eval "$activation" || exit 1
+export SCCACHE_IDLE_TIMEOUT=0
+sccache --dist-status >/dev/null || exit 1
+```
 
 Two cache layers accelerate the compiled backends, stacked: the **test-runner artifact cache** (content-addressed compiled binaries, keyed by source bytes + toolchain) sits above the **sccache compiler wrapper** (object-level rustc caching). A warm artifact cache skips the compile entirely; sccache only speeds up the artifact cache's *misses*, and only for rust.
 
@@ -384,6 +419,8 @@ As an agent, prefer the shared scheduler for standalone tools when the launcher
 supports the operation, especially when other builds or linked worktrees
 are active. The [native entry point](ci-development.md#verify-standalone-commands)
 supports `kio-ci exec cargo`, `kio-ci exec kio` and `kio-ci exec wasm-pack`.
+Use an ordinary shell for a long-lived session such as `kio check --linger`.
+A background worker can inherit a compiler slot until the session expires.
 For a build that runs several tools, schedule the whole command once.
 For example, use `kio-ci exec -- npm run build` in `website/` (`npm.cmd` on Windows).
 For a tool such as Lean, use the documented proof command for a suite

@@ -16,8 +16,9 @@ unless it has a documented separate version.
 Run `kio-ci test run repo-lint/version-check repo-lint/license-check`.
 Report the outcome for each and the exact mismatches for any failures.
 Compare the file and package identities. Check every local package in each
-Cargo lockfile, including path dependencies. In npm lockfiles check both
-the header and the root package under the empty key in `packages`.
+Cargo lockfile, including path dependencies. Match each npm lockfile’s
+header and root package (the empty key in `packages`) against the name and
+version in the adjacent `package.json`.
 Compare the release tool's three pins separately from
 the Kio version. Check a missing pin and a change to each generated
 parser version component.
@@ -27,13 +28,13 @@ parser version component.
 A passing check covers only the files it knows about. Look for new subprojects independently.
 
 - Find every manifest in the repo that carries a version (Cargo.toml, package.json, pyproject.toml, go.mod, any `*-rs` subcrate's manifest, etc.).
-- Confirm each appears in the version inventory.
+- Check each against the inventory or a documented exclusion, including host fixtures.
 - Confirm each package manifest also appears in the license inventory or its documented exclusions.
 - Confirm `README.md`'s version line is also covered.
 
 ## 3. Cross-check actual versions
 
-Independently of the script, read each manifest's version field and confirm they all agree with each other and with `README.md`. The script does this, but reading the files directly is a useful belt-and-suspenders pass.
+Read each manifest independently. Compare project mirrors with `README.md`, check the private fuzz crate against its fixed `0.0.0` version and verify any other independent versions against their documented policies.
 
 ## 4. New subprojects since the last bump
 

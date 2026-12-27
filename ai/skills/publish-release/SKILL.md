@@ -84,9 +84,10 @@ Keep existing floors and baselines unless a change is approved.
 
 Apply justified changes and check the affected tools and consumers first.
 Then follow the [validation order](../prepare-commits/SKILL.md#check-recent-validation)
-on those inputs. If preparation starts after some checks already ran,
-identify which results still apply. For timing comparisons use the same
-tools on both sides or explain what a tool change contributes.
+on those inputs. Recommend a [thorough audit](../audit/SKILL.md#choose-a-mode)
+for release preparation. Honor the maintainer’s choice and reuse earlier
+results that still apply. For timing comparisons use the same tools on both
+sides or explain what a tool change contributes.
 
 ## Prepare before freezing
 
@@ -340,6 +341,7 @@ receipt, with blocked/skipped channels explicitly identified.
 When a release adds a host backend, verify that a published compiler can
 build for that target. Then check its entry in the
 [host-language backend checklist](https://github.com/jdevuyst/kio/issues/4).
+Include any needed edit in the [release issue approval](#release-issue-updates).
 Identify additions by comparing the published tag with the preceding release
 and the backend handoff. A new baseline for an existing backend uses its
 existing entry. Read the current issue body before editing, preserve all other
@@ -390,7 +392,13 @@ procedure](#repairing-an-unreleased-candidate).
 
 After GitHub confirms an issue closure, follow the [local issue archiving procedure](../../topics/scratchpad.md#notes-about-issues).
 
-Repeat the [proposal review](../implement-issue/SKILL.md#proposal-review) on the proposed candidate and on the published revision before closing an issue. During preparation, include the affected issues, proposed release notices and intended closures in the normal release approval. Show the exact text of any issue-body changes for wording approval. Compare the previous published tag on this release line with the exact candidate (use the candidate’s full history on a first release). Read the [issue trailers](../implement-issue/SKILL.md#commit-references) in the commit bodies, then reconcile them with the final diff, issue acceptance criteria, release notes and standing checklist handoffs. Deduplicate by issue. Distinguish work that ships in this release, work that only partly ships, and work removed before release. A mention in a migration, example or unrelated commit is insufficient evidence of delivery.
+During preparation, include the proposed issue updates in the normal
+release approval. Identify each issue, the action to take and the exact
+text of each comment or edit, including checklist changes. One approval
+can authorize posting that text and any listed closures. Approval of
+wording alone leaves the posting action pending.
+
+Repeat the [proposal review](../implement-issue/SKILL.md#proposal-review) on the proposed candidate and on the published revision before closing an issue. Compare the previous published tag on this release line with the exact candidate (use the candidate’s full history on a first release). Read the [issue trailers](../implement-issue/SKILL.md#commit-references) in the commit bodies, then reconcile them with the final diff, issue acceptance criteria, release notes and standing checklist handoffs. Deduplicate by issue. Distinguish work that ships in this release, work that only partly ships, and work removed before release. A mention in a migration, example or unrelated commit is insufficient evidence of delivery.
 
 After verifying publication on the required channels, use the actual GitHub release URL. For each issue with a shipped change, leave a short comment linking the version and saying what shipped. Close a fully delivered issue as completed after the comment is present. For a partial delivery, name the remaining work and leave the issue open. Keep standing trackers open and update any applicable checkbox as described above. For an issue deliberately referenced in the release notes only for context, link the release on the issue and explain the reference. Keep its existing state.
 

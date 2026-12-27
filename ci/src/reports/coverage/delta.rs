@@ -68,7 +68,7 @@ pub(crate) fn run(root: &Path, args: &[OsString]) -> Result<i32, String> {
     // Only the measured kio may contribute profiles to either workload.
     eprintln!("coverage-delta: preparing uninstrumented kio-prime");
     let prime = crate::checks::retain_prime(root, &report.output.join("work"), |cmd| {
-        report.rust.apply(cmd);
+        report.helper.rust.apply(cmd);
         super::clear(cmd);
     })?;
     let (before, after, delta) = compare(
@@ -93,9 +93,9 @@ pub(crate) fn run(root: &Path, args: &[OsString]) -> Result<i32, String> {
     println!("  seed: {}", options.seed);
     println!("  generated cases: {}", options.count);
     println!("  impls: {hosts}");
-    println!("  goldens-alone line coverage: {:.2}%", before.percent());
-    println!("  goldens + kio-gen line coverage: {:.2}%", after.percent());
-    println!("  kio-gen delta: {delta:+.2}%");
+    println!("  goldens alone: {before}");
+    println!("  goldens + kio-gen: {after}");
+    println!("  kio-gen delta: {delta:+.4} percentage points");
     if options.keep {
         println!("  logs: {}", report.output.display());
     }

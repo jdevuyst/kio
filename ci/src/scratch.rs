@@ -7,6 +7,41 @@ use std::{
     time::SystemTime,
 };
 
+const ROOT: &str = "scratchpad";
+const HELP: &str = "Usage: kio-ci scratchpad path
+
+Print the absolute path of the primary checkout's shared scratchpad.
+The directory need not exist. This command creates no files.
+Each checkout still keeps its own temporary test and report output.";
+
+pub fn command(repo: &Path, args: &[String]) -> Result<i32, String> {
+    use std::io::{IsTerminal, Write};
+    if matches!(args, [flag] if flag == "--help" || flag == "-h")
+        || matches!(args, [path,flag] if path == "path" && (flag == "--help" || flag == "-h"))
+    {
+        println!("{}", crate::presentation::help(HELP));
+        return Ok(0);
+    }
+    if args != ["path"] {
+        return Err(HELP.into());
+    }
+    let path = crate::git::primary(repo)?.join(ROOT);
+    let mut stdout = io::stdout().lock();
+    let text = path.to_string_lossy();
+    let output = if stdout.is_terminal() && text.chars().any(char::is_control) {
+        writeln!(stdout, "{}", text.escape_debug())
+    } else {
+        stdout
+            .write_all(path.as_os_str().as_encoded_bytes())
+            .and_then(|()| stdout.write_all(b"\n"))
+    };
+    match output {
+        Ok(()) => Ok(0),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(0),
+        Err(e) => Err(format!("cannot write scratchpad path: {e}")),
+    }
+}
+
 fn machine() -> Result<String, String> {
     let output = Command::new("hostname")
         .output()
@@ -45,7 +80,7 @@ pub(crate) fn new_report(root: &Path, report: &str) -> Result<PathBuf, String> {
 
 fn directory(root: &Path, components: &[&str]) -> Result<PathBuf, String> {
     let mut dir = root.to_path_buf();
-    for component in std::iter::once("scratchpad").chain(components.iter().copied()) {
+    for component in std::iter::once(ROOT).chain(components.iter().copied()) {
         if component.is_empty() || Path::new(component).file_name() != Some(component.as_ref()) {
             return Err(format!("invalid scratch directory component {component:?}"));
         }

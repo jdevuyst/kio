@@ -462,9 +462,9 @@ impl Build {
         };
         let (tools, retry) = plan.tools();
         let target = plan.host;
-        let outcome = if entry.case.status != 0 && entry.bucket() != crate::corpus::RUNTIME_EXIT {
+        let outcome = if let Some(status) = entry.compiler_failure() {
             let expected = Expected::load(entry, stderr)?;
-            match (entry.case.prime, entry.case.status) {
+            match (entry.case.prime, status) {
                 (true, 50) => return Err("Prime packages have no kio test phase".into()),
                 (true, _) | (_, 40) => Outcome::RejectBuild(expected),
                 _ => Outcome::RejectTest(expected),

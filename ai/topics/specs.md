@@ -108,11 +108,19 @@ in the required form. Include new machine-checked cases in the owning
 verification target. For Lean, import the theorem from a checked driver
 and inspect its transitive axioms. Check the [reviewed assumptions](../../verification/README.md)
 before updating an axiom list. Register executable comparisons under
-`verification/lean/` as `check.py` or `check_*.py` and invoke them through
-`run_check`. The full suite checks their completion independently of the
-proof that supplies their inputs. For Verus, identify the verified
+[the Lean suite](../../verification/lean/driver.rs) in the owning
+`frontends/`, `native/` or `hosts/` module. Give each independent comparison
+a driver file and register it with `comparisons!`. Record completion only
+after the comparison succeeds. Keep the inventory independent of the
+registration list. For a group of related comparisons in one driver,
+check the complete set of expected observations and exercise omissions.
+Use a host interpreter only for checks of that host's actual behavior. For Verus, identify the verified
 functions and contracts supplied by external bodies. Show how a wrong
-result would fail the check. A gap in a required proof remains open
+result would fail the check. Register each Verus subject in the
+[Rust driver](../../verification/verus/driver.rs) and keep its entry point
+in `check.rs` in the subject directory. Exercise the production comparison
+and show that a deliberate fault fails at the intended obligation.
+A gap in a required proof remains open
 until covered.
 
 For every command offering `--linger`, prove that shared and independent

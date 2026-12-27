@@ -1,4 +1,4 @@
-lock lib;
+lock dependency;
 
 resolved {
   git "https://example.com/lib.git";

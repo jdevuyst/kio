@@ -16,6 +16,7 @@ pub mod reports;
 mod sample;
 pub mod scheduler;
 mod scratch;
+pub use scratch::command as scratchpad;
 mod shell;
 pub mod toolchain;
 pub mod verify_release;

@@ -27,16 +27,22 @@ Lake reuses compiled Lean imports from `target/verification/lean-cache/`.
 `LAKE_CACHE_DIR` selects another trusted local cache. Each run restores the imports of
 its proof drivers into a fresh directory using the pinned toolchain, source
 content, compiler options and transitive dependencies. The drivers run again
-to produce their axiom lists and examples. The [import cache check](lean/check_import_cache.py)
+to produce their axiom lists and examples. The [import cache check](lean/inventory/controls.rs)
 exercises warm reuse, a transitive edit with its timestamp preserved, a removed
 source and an object supplied by the caller’s `LEAN_PATH`.
-The [inventory check](lean/check_inventory.py) requires every Lean source to
+The [inventory check](lean/inventory/mod.rs) requires every Lean source to
 run as a driver or supply an import in that fresh build. It also checks that
 each expected axiom list was compared with the driver’s output.
-A full run also checks that each `check.py` and `check_*.py` driver in the
-Lean suite completed successfully. This catches an omitted comparison
-even when its input examples and proofs still pass. `--model-only` omits
-the compiler comparisons.
+The [Rust driver](lean/driver.rs) runs the compiler comparisons. A full
+run checks their completion against the driver files in
+[`frontends/`](lean/frontends/), [`native/`](lean/native/) and
+[`hosts/`](lean/hosts/). This catches a missing registration even when
+the corresponding proofs still pass. It also accounts for native Rust
+harnesses and the tables shared with Lean. Both modes require the
+[pattern checks](lean/pattern.rs) and every [mutation group](lean/mutations/).
+The [Python probe](lean/KioSurface/python_host.py)
+reads Python syntax and exercises the generated Python package.
+`--model-only` omits the compiler comparisons.
 Matching an updated transcript alone cannot justify a new assumption.
 The inventory accepts only Lean's propositional extensionality
 (`propext`), quotient soundness (`Quot.sound`) and classical choice
@@ -50,4 +56,8 @@ the check even if no printed result mentions it.
 To run one suite, use `sh verification/lean/check.sh` with Lean on `PATH` and
 `KIO` and `KIO_PRIME` selecting the two compiler binaries, or
 `sh verification/verus/check.sh` with the pinned verifier and its Rust
-toolchain available.
+toolchain available. To select individual Verus subjects, append their
+directory names, as in `sh verification/verus/check.sh structural-fuel repl`.
+The [Rust driver](verus/driver.rs) checks the directory list against its
+registered subjects before running them. Set both `KIO` and `KIO_PRIME`
+to include the native package warning comparisons in a standalone Verus run.

@@ -197,6 +197,13 @@ fn contribution_layout_is_checked_even_outside_named_cases() {
         assert!(reason.contains(message), "{file}: {reason}");
         fs::remove_file(p.0.join("test-data/contrib/author-2").join(file)).unwrap();
     }
+    for marker in ["run.test-only", "IS_KIO_PRIME"] {
+        put(marker, "\n");
+        let error = plan(2);
+        assert!(error.contains(marker) && error.contains("empty"), "{error}");
+        put(marker, "");
+        plan(0);
+    }
     put("expected.stdout", "unexpected");
     assert!(plan(2).contains("empty expected.stdout"));
     put("expected.stdout", "");

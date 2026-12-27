@@ -33,7 +33,9 @@ Check every setup path/link and code-block command against the checkout.
 Include base and optional mise configurations and locks, delegated manifests,
 the bootstrap scripts, container lifecycle scripts and native jobs.
 Check that the environment IDs have matching configuration and lock
-files. After bootstrap, exercise these read-only commands.
+files. For wrapped commands, check how the launcher resolves the program
+on each listed platform, including Windows command scripts such as
+`npm.cmd`. After bootstrap, exercise these read-only commands.
 
 ```sh
 ci/target/debug/kio-ci toolchain --help
@@ -91,6 +93,24 @@ observations, never editable pin authority.
 Assess Swift's native archive/signature route against INSTALL.md's exception;
 its required Linux signature check is not a checked-in archive digest.
 
+For every platform and architecture advertised for a profile, check
+the selected helper archives and their actual architectures. Flag
+missing binaries and undeclared translation or source-build requirements.
+Language-only installs can skip helpers used by the editor and CI.
+
+Compare `toolchain plan --minimal` and `--core` on Intel Macs with their
+Apple silicon and Linux counterparts. Verify that only Intel Macs build
+`cargo:ryl` from the [same release pin](../../topics/local-tools.md#toolchain-provisioning-policy)
+and that the installed version runs `repo-lint/github-lint`. Check the
+helper stays pinned during `toolchain uninstall --obsolete --dry-run`.
+
+Trace each general helper from installation through first use and normal
+operation, including child processes and downloads. Check against the
+[native and Node.js policy](../../topics/local-tools.md). Test with only
+the declared tools available. Flag hidden interpreter requirements in
+workflows, fixtures, embedded scripts and audit commands. Distinguish
+host-specific checks such as Python typing from general tooling.
+
 General helper CLIs remain mise-owned. Package-manager-backed mise entries
 (`cargo:`, `npm:`, pipx) are legitimate; direct global package-manager installs
 in setup callers are findings unless part of an explicitly owned manager route.
@@ -120,11 +140,23 @@ For installed package-manager-backed helpers, compare the selected executable
 origin with its exact mise installation. Stale binaries in `CARGO_HOME/bin` or
 another account directory must not shadow a pinned optional report/audit tool.
 
-Trace required tool requests from registration through installation and
-verification. Check the command shown on refusal against the install plan.
-Redirected streams and CI must never prompt or install during tests.
-Check that accepting revalidates the selection, missing optional hosts stay
-optional and no test driver maintains an installer of its own.
+Compare setup profiles with the checks selected by default. Start from the
+commands that actually use managed tools, including subprocesses, and trace
+each one back to the planner. Look for tools needed by only one check that
+are installed for everyone. Check the cost of their system dependencies
+and whether contributors can add them as the development user.
+
+Withhold a required tool in an isolated store. Preview must still list the
+check. Excluding its consumers must leave unrelated checks runnable. Select
+one consumer alongside an unrelated check. Decline the prompt, try Enter
+and EOF, then repeat with redirected streams and in CI. Verify that no
+check starts, that the command shown matches the install plan and that
+only interactive runs prompt. Use a test installer in a disposable fixture
+to exercise acceptance. Verify that the shared installation path runs,
+checks the selection again and passes the verified tool to the worker.
+Look for private installers in test drivers. Neither preview nor workers
+may prompt or install managed tools. Verify that missing optional hosts
+stay optional and that hosted jobs provision their selections.
 
 Inspect `kio-ci toolchain install --core` and the bootstrap menu.
 Compare the advertised choices to `toolchain plan` on each platform.
@@ -161,13 +193,19 @@ Verify helper origins in `mise/helpers/` under that root, even with an ambient
 `MISE_DATA_DIR`. Repeat with a separate `KIO_GENERAL_MISE_DATA_DIR`. Check
 that hosted cache paths and image permissions cover the selected directories.
 Compare `--minimal` and `--core` across planning, installation, verification
-and activation. The only difference should be the proof tools. Check that
-the image and each editor hook use `--minimal` throughout, including on
+and activation. On Linux and macOS check that only core adds Python and
+its type checkers, Firefox and the proof tools. Windows uses Rust in both.
+Check that each editor hook uses the image's `--minimal` profile, including on
 reattach. Run the launcher integration test
 `editor_refresh_uses_the_active_launcher_or_bootstraps_once` against the
-actual lifecycle scripts after changing the selected profile. Opening
-an editor must not fetch the proof tools. Verify that
-bootstrap still offers `--core` and the full gate provisions it.
+actual lifecycle scripts after changing the selected profile. Start with an
+empty tool store. Check that the language server works without extra
+downloads or compiling test binaries. Verify the first test run separately.
+Removing a tool from the image must leave its checks in the standard gate.
+Exercise the missing-tool diagnostic before compilation, add the tool as
+the editor user and repeat the check. Include host guides and their controls.
+Check that the Python stub check asks for the pinned mypy helper as well. Verify that bootstrap still offers
+`--core` and the full gate provisions it.
 
 Check that the development image installs tools as the editor user,
 keeps installer downloads out of the image and leaves that user owning
@@ -187,6 +225,12 @@ lookups. Confirm callers preserve cwd and verify each helper through `--helpers=
 Check that a helper sees its selected language and a changed executable
 path fails verification before the command runs. Two installed endpoints must not share a mutable selection file
 that makes concurrent jobs change each other's tools.
+
+Check the optional shell hook in two trusted checkouts and outside them.
+Include a missing build, a stale release and paths containing spaces.
+Verify that an untrusted checkout cannot supply either command, the
+container terminal selects the lifecycle compiler and launcher, and
+explicit paths still work without shell activation.
 
 Execution verifies versions and origins before launching, rejects missing or
 mismatched tools, and disables install-on-execution. General mise activation or
@@ -209,6 +253,12 @@ and unrelated variables stay private. Separate source inspection from actual pla
 execution; an audit does not silently commission a cold multi-platform install.
 
 ## 4. Platform sets and setup callers
+
+Trace a container reconnect after a pull changes toolchain pins, without
+assuming a prebuild or content update ran first. If activation fails,
+verify the hook preserves the cause and exit status, stops before the build
+and explains how to refresh the checkout. Check the documented recovery
+and a subsequent ordinary attach.
 
 Compare supported and portability definitions with local instructions, GitHub
 jobs, and container setup. Linux admits all eight current languages; macOS

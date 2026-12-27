@@ -1,4 +1,4 @@
-dep lib;
+dep dependency;
 
 source {
   git "https://example.com/libraries.git";

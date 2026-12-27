@@ -7,7 +7,7 @@ binary and VS Code extension, see
 
 ## Choose a setup path
 
-The fastest full environment is the dev container at
+For a ready-to-edit environment, use the dev container at
 [`.devcontainer/`](.devcontainer/):
 
 - VS Code: open the checkout and choose "Reopen in Container".
@@ -56,6 +56,45 @@ and check Rustup against the [platform checksum](tools/toolchains/rustup.toml)
 before running it. They share the checkout's tool store. Neither requires
 a prior installation of Rust or mise.
 
+## Checkout commands in your terminal
+
+The dev container exposes `kio` and `kio-ci` in interactive terminals
+automatically. On your own machine, you can use the explicit paths in
+this guide or let [mise](https://mise.jdx.dev/cli/activate.html) select
+the tools as you move between trusted checkouts.
+
+For the optional hook, use a personal installation of mise on `PATH`.
+The copy managed by `kio-ci` belongs to its tool store. Add the line
+for your interactive shell to its startup file.
+
+```sh
+# Bash (~/.bashrc)
+eval "$(mise activate bash)"
+
+# Zsh (~/.zshrc)
+eval "$(mise activate zsh)"
+```
+
+A Bash login shell should source `~/.bashrc` from its login profile.
+Open a new terminal, including when working inside VS Code. Review
+`.mise/config.toml` and run `mise trust .mise/config.toml` from the
+checkout root if you trust it. Repeat this for each checkout you use.
+
+The hook puts [two launchers](tools/commands/) on `PATH`. They run the
+debug builds in this checkout and explain how to build a missing command.
+For example, run `kio-ci test --help` after bootstrap. With the Rust tools
+installed, build the checkout compiler from the repository root.
+
+```sh
+kio-ci exec --toolchain=rust -- cargo build --locked --manifest-path kio-rs/Cargo.toml --bin kio
+kio --version
+```
+
+Use an explicit path for a release build or a custom Cargo target directory.
+For a single command with managed tools, use `kio-ci exec`. Evaluating
+`kio-ci toolchain env` in the shell selects a fixed environment and disables
+mise’s project hooks there.
+
 ## Tool ownership and storage
 
 `.mise/config.toml`, `.mise/config.optional.toml`, `.mise/mise.lock`, and
@@ -95,8 +134,8 @@ The pinned inventory includes:
 - language and backend tooling: Node.js, Rust, Python, Go, Java, Swift,
   and `ghcup` for GHC;
 - repo and workflow tools: `tree-sitter`, `actionlint`, `zizmor`,
-  `sccache`, `shellcheck`, `ripgrep`, pipx-backed `yamllint`,
-  npm-backed TypeScript, `pyright`, and `markdownlint-cli2`;
+  `sccache`, `shellcheck`, `ripgrep`, `ryl`,
+  pipx-backed `mypy`, npm-backed TypeScript, `pyright`, and `markdownlint-cli2`;
 - optional report/audit CLIs: `cargo-fuzz`, `cargo-mutants`,
   `cargo-llvm-cov`, and `cargo-audit` through mise's `cargo:`
   backend;
@@ -161,12 +200,20 @@ the same command selects the supported Rust/compiler development environment
 without the unsupported general helper pool.
 
 The Linux dev container and its editor hooks use
-`ci/target/debug/kio-ci toolchain install --minimal`. This selects the same
-tools as `--core` except Lean, Lake and Verus. It keeps the Python checks,
-workflow lints and Firefox website tests available. Use
-`ci/target/debug/kio-ci test run --exclude=verify-proofs` to run the other
-checks with the available backends. Run the core install above to add the
-proof tools. Both profiles use the same store and reuse installed versions.
+`ci/target/debug/kio-ci toolchain install --minimal`. This gives you
+Node.js, TypeScript, Rust and the tools to build Kio, edit code and run
+focused checks. For example, try `ci/target/debug/kio-ci test run repo-lint`.
+
+On Intel Macs, allow extra time for the first `--minimal` or `--core`
+installation. The pinned release of the YAML linter `ryl` has no Intel Mac
+binary, so mise builds that release with the project's Rust toolchain.
+The plan lists `cargo:ryl` on Intel Macs and `github:owenlamont/ryl` on
+Apple silicon and Linux.
+
+Run the core install above before a standard test run. It adds Python and
+its type checkers, Firefox and the proof tools. Both profiles use the same
+store. To add just the browser for `website-e2e`, run
+`ci/target/debug/kio-ci toolchain install js --helpers=http:kio-firefox`.
 
 If a required managed tool is missing, `kio-ci test run` prints the install
 command. In an interactive terminal, answer `y` to install the tools and
@@ -205,9 +252,10 @@ ci/target/debug/kio-ci toolchain install rust --helpers=cargo:cargo-fuzz,cargo:c
 
 This prepares the pinned development Rust toolchain and installs
 `cargo-fuzz`, `cargo-mutants`, `cargo-llvm-cov`, and `cargo-audit` via mise's
-`cargo:` backend. It is separate from core setup because those CLIs may
-source-build. To list the reports and inspect one without starting it,
-run these commands at the repository root.
+`cargo:` backend. Selecting `cargo-llvm-cov` also installs the matching
+Rust `llvm-tools` component. These optional tools can take time to build.
+To list the reports and inspect one without starting it, run these commands
+at the repository root.
 
 ```sh
 ci/target/debug/kio-ci report list
@@ -215,8 +263,9 @@ ci/target/debug/kio-ci report run fuzz --help
 ```
 
 Each report activates the helpers it needs. For a standalone audit, use
-`kio-ci exec --toolchain=rust --helpers=cargo:cargo-audit -- cargo audit`
-from the crate directory with the launcher's full path.
+`kio-ci exec --toolchain=rust --helpers=cargo:cargo-audit -- cargo-audit audit`
+from the crate directory with the launcher's full path. Calling the plugin
+directly avoids selecting a different copy under `CARGO_HOME/bin`.
 
 If mise reports GitHub API rate-limit errors while resolving release
 metadata, authenticate with the GitHub CLI (`gh auth login`) or set

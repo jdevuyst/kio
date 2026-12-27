@@ -27,29 +27,19 @@ The converse — a POC with no case study — is **not** a finding here: not eve
 
 A case study must link to its backing package so a reader can reach the ground truth. Check that each `docs/poc/<x>.md` references `test-data/poc/<x>/` (the package root or a file under its `workdir/`), and that every `../../test-data/poc/...` and `../../specs/...` link target it names actually exists on disk.
 
+Run the [POC inventory](../audit-corpus/poc.rs) from the repository root.
+It checks backing packages and local links, then lists candidate omissions
+for step 4.
+
 ```sh
-python3 - <<'PY'
-from pathlib import Path
-import re, sys
-fail = []
-for page in sorted(Path("docs/poc").glob("*.md")):
-    topic = page.stem
-    text = page.read_text()
-    if f"test-data/poc/{topic}/" not in text:
-        fail.append(f"{page}: no link to backing test-data/poc/{topic}/")
-    for m in re.finditer(r"\]\((\.\./\.\./[^)#]+)", text):
-        target = (page.parent / m.group(1)).resolve()
-        if not target.exists():
-            fail.append(f"{page}: dangling link target {m.group(1)}")
-    # intra-docs links (siblings, guides, tutorials)
-    for m in re.finditer(r"\]\((?!\.\./\.\.|https?:|#)([^)#]+\.md)", text):
-        target = (page.parent / m.group(1)).resolve()
-        if not target.exists():
-            fail.append(f"{page}: dangling docs link {m.group(1)}")
-for f in fail:
-    print(f)
-sys.exit(1 if fail else 0)
-PY
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  printf 'Temporary directory: %s\n' "$work" >&2
+  ci/target/debug/kio-ci exec --toolchain=rust -- rustc --edition=2024 ai/skills/audit-corpus/poc.rs -o "$work/poc"
+  "$work/poc" docs
+)
 ```
 
 A dangling spec or POC link is a finding (the case study points a reader at content that does not exist). A dangling sibling-docs link is a finding too — a moved or deleted guide must not leave a hanging reference.
@@ -93,42 +83,10 @@ A name the case study presents as the package's that the package does not declar
 
 A case study should walk the package's whole public API and operator DSL, not a convenient subset. A `pub` item the package exports but the case study never names is a coverage gap (a "headline omission"). Pure host-boundary scaffolding (`testapi` modules) and shared private utilities are out of scope; the check is over the package's own copyable library `pub` surface.
 
-```sh
-# Every pub top-level item in the package's headline root library modules
-# should be named somewhere in the case study. Exclude nested demos,
-# materialized dependency roots, host scaffolding (`testapi`), and shared
-# macro-internal utility modules (`macro_util`, the `*_util`
-# convention) — those are plumbing other modules import across the boundary,
-# not the package's headline surface.
-page=docs/poc/<x>.md
-topic=<x>
-python3 - <<'PY'
-from pathlib import Path
-import re
-
-page = Path("docs/poc/<x>.md")
-topic = "<x>"
-workdir = Path("test-data/poc") / topic / "workdir"
-text = page.read_text()
-dependency_roots = {dep.parent / dep.name.removesuffix(".dep.kio") for dep in workdir.rglob("*.dep.kio")}
-
-for src in sorted(workdir.rglob("*.kio")):
-    if src.name.endswith((".pkg.kio", ".sig.kio", ".dep.kio")):
-        continue
-    if "/demo/" in src.as_posix():
-        continue
-    if src.name == "testapi.kio" or "/testapi/" in src.as_posix():
-        continue
-    if src.name in {"macro_util.kio"} or src.name.endswith("_util.kio"):
-        continue
-    if any(src.is_relative_to(root) for root in dependency_roots):
-        continue
-    for match in re.finditer(r"^pub (fn|type|op|macro) ([A-Za-z_][A-Za-z0-9_]*)", src.read_text(), flags=re.M):
-        kind, name = match.groups()
-        if name not in text:
-            print(f"headline omission: pub {kind} {name} from {src} not mentioned in {page}")
-PY
-```
+Review the omissions from step 2 against the source. The inventory skips
+demo modules, materialized dependencies, test API scaffolding and shared
+`*_util.kio` helpers. Check how each remaining name is used. A mention
+in an unrelated context can hide a missing explanation.
 
 Also inspect public entries of compact type declarations: the script matches named heads and cannot enumerate entries inside braces.
 

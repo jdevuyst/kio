@@ -16,6 +16,7 @@ Checks and reports:
 Development tools:
   toolchain     Install, inspect, verify or remove tools.
   scheduler     Inspect or adjust the shared compiler queue.
+  scratchpad    Locate the shared directory for local notes.
   cache         Inspect and clear runner, case and download caches.
   clean         Inspect or remove rebuildable checkout files.
 
@@ -56,6 +57,7 @@ fn run() -> Result<i32, String> {
     if command == "test"
         || command == "toolchain"
         || command == "scheduler"
+        || command == "scratchpad"
         || command == "cache"
         || command == "watch-builds"
     {
@@ -67,6 +69,9 @@ fn run() -> Result<i32, String> {
             .collect::<Result<Vec<_>, _>>()?;
         if command == "watch-builds" {
             return kio_ci::watch::run(Path::new("."), &args);
+        }
+        if command == "scratchpad" {
+            return kio_ci::scratchpad(Path::new("."), &args);
         }
         if command == "scheduler" {
             return kio_ci::scheduler::command(Path::new("."), &args);

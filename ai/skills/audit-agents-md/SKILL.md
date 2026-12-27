@@ -68,6 +68,22 @@ grep -oE 'ai/topics/[a-z0-9-]+\.md' AGENTS.md | sort -u | while read -r f; do
 done
 ```
 
+### Markdown audience map
+
+Compare [the root document table](../../topics/audience.md#at-the-repository-root)
+with the actual root in both directions. From the repository root, start with
+
+```sh
+git ls-files --cached --others --exclude-standard -- ':(top,glob,icase)*.md'
+```
+
+Check the working files too. An unstaged deletion can still appear in the
+index. Flag missing, duplicate and obsolete table entries. Resolve every
+path named anywhere in the topic relative to the topic, including nested
+files and directories. Check exact case, link labels, destinations and
+any fragments. A stale plain-text mention also counts. Verify that each
+description still matches the document's purpose after a move or rewrite.
+
 ## 3. No orphan topic files
 
 Every file under `ai/topics/` must be referenced from `AGENTS.md`. Orphans are dead weight — content that drifts because no agent navigates to it.
@@ -141,7 +157,7 @@ The fresh-clone portability test is necessary but not sufficient. Generic
 prose can still encode one recovery incident or preferred workflow as a
 permanent `always`/`never` rule. Inspect the surrounding change and available
 authority record for new mandates. Accept either (a) a repo-verifiable
-instruction correction under AGENTS.md's tooling-friction rule, or (b) a
+instruction correction under AGENTS.md's Tooling feedback rule, or (b) a
 portable, durable experience-derived convention the user approved as tracked
 guidance. A direction about the current run is not, by itself, check-in
 authority. If the needed interaction record is unavailable, report authority

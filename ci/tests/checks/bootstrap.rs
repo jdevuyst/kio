@@ -360,9 +360,13 @@ fn helpers_honor_an_explicit_store_override() {
     exercise_helper_store(true);
 }
 
-/// An offline store exercises the normal proof selection, including the
-/// compiler that the Verus launcher finds through the managed rustup.
 pub(super) fn proof_tools(p: &Project) {
+    managed_tools(p, "python,rust", "--helpers=http:kio-lean,http:kio-verus");
+}
+
+/// An offline store exercises the same preflight and executable selection
+/// as real checks, including the Rust compiler found by Verus via rustup.
+pub(super) fn managed_tools(p: &Project, languages: &str, helpers: &str) {
     use std::os::unix::fs::PermissionsExt;
     let executable = |relative: &str, source: &str| {
         let file = format!(".toolchains/{relative}");
@@ -388,6 +392,7 @@ case "$1" in
   --version) echo 'rustup 1.0.0 test' ;;
   set) test "$2" = auto-self-update ;;
   which) echo "$RUSTUP_HOME/toolchains/test/bin/rustc" ;;
+  component) exec "$RUSTUP_HOME/fixture-component" "$@" ;;
   *) exit 42 ;;
 esac
 "#;
@@ -412,6 +417,7 @@ esac
         ("node", "node", "v1.0.0"),
         ("npm:pyright", "pyright", "pyright 1.0.0"),
         ("python", "python3", "Python 1.0.0"),
+        ("http:kio-firefox", "firefox", "Firefox test"),
         ("http:kio-lean", "lean", "Lean (version 1.0.0, test)"),
         ("http:kio-verus", "verus", "Version: 1.0.0"),
         ("rust", "rustc", "rustc 1.0.0 test"),
@@ -434,17 +440,7 @@ esac
     );
     p.put(".mise/config.toml", &config);
     p.put(".mise/mise.lock", &lock);
-    let setup = p
-        .command(env!("CARGO_BIN_EXE_kio-ci"))
-        .args([
-            "toolchain",
-            "install",
-            "python,rust",
-            "--helpers=http:kio-lean,http:kio-verus",
-        ])
-        .output()
-        .unwrap();
-    assert!(setup.status.success(), "{setup:?}");
+    p.invoke("toolchain", &["install", languages, helpers], 0);
 }
 
 fn exercise_helper_store(use_override: bool) {
@@ -643,4 +639,67 @@ esac
     assert_eq!(finish(reader), "v24.0.0\n");
     assert_eq!(finish(start(&second, &execute)), "v24.0.1\n");
     assert_eq!(finish(start(&first, &execute)), "v24.0.0\n");
+}
+
+#[test]
+fn host_checks_offer_missing_tools_before_building_anything() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new();
+    let command = |name: &str, body: &str| {
+        let file = format!("bin/{name}");
+        p.put(&file, &format!("#!/bin/sh\n{body}\n"));
+        fs::set_permissions(p.0.join(file), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    command("git", r#"PATH="$TEST_GIT_PATH" exec git "$@""#);
+    command("hostname", "echo local");
+    command("cargo", "echo started > built; exit 33");
+    command("node", "echo v24.0.0");
+    command("tsc", "echo 'Version 5.9.0'");
+    p.put(".mise/config.toml", "[tools]\n'pipx:mypy'='1.0.0'\n");
+    p.put(
+        ".mise/mise.lock",
+        "[[tools.'pipx:mypy']]\nversion='1.0.0'\n",
+    );
+    p.distribution();
+    let run = |check: &str| {
+        let empty = p.0.join("empty");
+        p.command(env!("CARGO_BIN_EXE_kio-ci"))
+            .args(["test", "run", check, "--no-history", "--no-live"])
+            .env("KIO_CI_SCHEDULE_DIR", p.0.join("schedule"))
+            .env("TEST_GIT_PATH", std::env::var_os("PATH").unwrap())
+            .env("PATH", p.0.join("bin"))
+            .env("KIO_TOOLCHAINS_ROOT", p.0.join(".toolchains"))
+            .env("MISE_DATA_DIR", &empty)
+            .env("KIO_GENERAL_MISE_DATA_DIR", &empty)
+            .env("GHCUP_INSTALL_BASE_PREFIX", &empty)
+            .output()
+            .unwrap()
+    };
+    for (check, command) in [
+        ("host-docs-snippets/python", "python"),
+        ("host-docs-selftest", "python"),
+        ("python-stub-selftest", "python --helpers=pipx:mypy"),
+    ] {
+        assert_eq!(p.test(&["preview", check], 0).trim(), check);
+        let output = run(check);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains(&format!("kio-ci toolchain install {command}")),
+            "{check} {output:?}"
+        );
+        assert_eq!(output.status.code(), Some(2));
+        assert!(error.contains("no checks started"), "{output:?}");
+        assert!(!p.0.join("kio-rs/built").exists());
+        assert!(!p.0.join("schedule").exists());
+        assert!(!p.0.join(".toolchains").exists());
+    }
+    command("python3", "echo 'Python 3.12.1'");
+    command("pyright", "echo 'pyright 1.1.0'");
+    command("mypy", "echo 'mypy 0.9.0'");
+    let wrong = run("python-stub-selftest");
+    assert!(
+        String::from_utf8_lossy(&wrong.stderr)
+            .contains("kio-ci toolchain install python --helpers=pipx:mypy"),
+        "{wrong:?}"
+    );
 }

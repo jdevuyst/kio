@@ -59,9 +59,8 @@ directories):
   reach once fixed (also `0`).
 - `input.stdin` — only if the program reads stdin
   (`read_ascii_line()`), and required then.
-- `IS_KIO_PRIME` — only if the package is Kio' (the low-level core
-  form); required then, forbidden otherwise. Most natural surface Kio
-  is not Kio', so most cases omit it.
+- `IS_KIO_PRIME` — an empty marker required for a Kio' package (the
+  low-level core form) and forbidden otherwise. Most cases omit it.
 - `KNOWN_FAILING` — only for a **bug reproducer**: an empty marker that
   tells CI the case is *expected* to fail. The gate stays green and the
   run prints a warning; if the case ever passes (the bug got fixed but

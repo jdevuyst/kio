@@ -21,7 +21,7 @@ four coordinates and checks the package manifest. The full compiler runs
 `kio test --no-cache` on each package. Positive cases discharge exactly one
 `equiv` assertion stating that applying the two bound functions preserves their
 arguments in order. The standalone compiler also checks each positive case's
-emitted textual Kio′. Each rejected case produces a type error. [Compiler comparison](check.py)
+emitted textual Kio′. Each rejected case produces a type error. [Compiler comparison](../pattern.rs)
 
 Three controls exercise different parts of the check. A mutated decision that
 accepts a single concrete pattern leaf gives a wrong result that fails the

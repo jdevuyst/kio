@@ -1014,6 +1014,7 @@ dependencies = [
  "brush-builtins",
  "brush-core",
  "brush-parser",
+ "fancy-regex",
  "kio-ci-scheduler",
  "kio-prime-check",
  "nix 0.31.4",

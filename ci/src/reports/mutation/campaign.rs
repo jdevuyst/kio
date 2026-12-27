@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     exec::schedule_root,
-    toolchain::{Environment, verified::cargo_helper},
+    toolchain::verified::{CargoHelper, cargo_helper},
 };
 use kio_ci_scheduler::Work;
 use std::{
@@ -48,7 +48,7 @@ pub(super) fn edit_lock(root: &Path) -> Result<EditLock, String> {
 pub(super) struct Campaign<'a> {
     root: &'a Path,
     work: Work,
-    rust: Environment,
+    helper: CargoHelper,
     launcher: PathBuf,
 }
 
@@ -116,7 +116,7 @@ impl<'a> Campaign<'a> {
         Ok(Self {
             root,
             work: Work::acquire(&schedule_root(root)?)?,
-            rust: cargo_helper(root, "cargo-mutants")?,
+            helper: cargo_helper(root, "cargo-mutants")?,
             launcher: env::current_exe().map_err(io)?,
         })
     }
@@ -126,10 +126,8 @@ impl<'a> Campaign<'a> {
     }
 
     pub fn command(&self) -> Command {
-        let mut cmd = Command::new(&self.launcher);
-        self.rust.apply(&mut cmd);
-        cmd.current_dir(self.root.join("kio-rs"))
-            .args(["exec", "cargo", "mutants"]);
+        let mut cmd = self.helper.scheduled(&self.launcher);
+        cmd.current_dir(self.root.join("kio-rs"));
         cmd
     }
 

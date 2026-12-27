@@ -3,6 +3,11 @@ min_version = "2026.6.14"
 [settings]
 idiomatic_version_file = false
 
+# Only a trusted checkout with shell activation needs these launchers.
+# The managed toolchain ignores project environment settings.
+[env]
+_.path = ["tools/commands"]
+
 [tools]
 node = "24.24.0"
 go = "1.27.5"
@@ -18,7 +23,7 @@ tree-sitter = "0.26.9"
 shellcheck = "0.9.0"
 python = "3.12.16"
 pipx = "1.4.3"
-yamllint = "1.35.1"
+"github:owenlamont/ryl" = "0.30.1"
 ripgrep = "14.1.1"
 "aqua:wasm-bindgen/wasm-pack" = "0.13.1"
 "npm:typescript" = "6.0.3"

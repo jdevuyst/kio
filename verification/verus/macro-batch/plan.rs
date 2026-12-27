@@ -70,7 +70,7 @@ spec fn insert(table: Map<int, (Key,int)>, k: Key, j: int) -> Map<int, (Key,int)
     table.insert(k.bucket, (stored, j))
 }
 
-// check.py translates the production loop's selection and updates here.
+// The Rust driver inserts the production loop's selection and updates here.
 // An arbitrary old prefix represents all possible earlier cache collisions.
 proof fn step(old: Plan, ob: Input, guard: Guard) -> (p: Plan)
     requires valid(old, guard),

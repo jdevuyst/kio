@@ -118,7 +118,10 @@ impl Inventory {
                 continue;
             }
             let valid = match owner {
-                Owner::Helper => super::helpers::known(id).is_ok(),
+                Owner::Helper => {
+                    matches!(id, super::helpers::RYL | super::helpers::CARGO_RYL)
+                        || super::helpers::known(id).is_ok()
+                }
                 _ => super::recipe::language_tool(id),
             };
             if !valid || name(&path)? != id.replace([':', '/', '@'], "-").replace("--", "-") {
@@ -197,9 +200,13 @@ impl Pins {
             .insert(version.into());
     }
     pub fn requires(&self, tool: &Tool) -> bool {
-        self.0
-            .get(&tool.name)
-            .is_some_and(|vs| vs.contains(&tool.version))
+        let pinned = |name: &str| {
+            self.0
+                .get(name)
+                .is_some_and(|vs| vs.contains(&tool.version))
+        };
+        pinned(&tool.name)
+            || (tool.owner == Owner::Helper && pinned(super::helpers::pin_name(&tool.name)))
     }
     fn checkout(&mut self, repo: &Path) -> Result<(), String> {
         let mut base = false;
@@ -308,4 +315,27 @@ pub(super) fn verus_versions(root: &Path, tool: &Path) -> Result<Option<(String,
                 version.to_owned(),
             )
         }))
+}
+
+#[test]
+fn cargo_ryl_has_its_own_installation_but_shares_the_release_pin() {
+    let root = crate::scratch::new_directory(&std::env::temp_dir(), "kio-ryl-owner-").unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let version = super::recipe::Config::load(repo, "")
+        .unwrap()
+        .tool(super::helpers::RYL)
+        .unwrap();
+    let dir = root.join("mise/helpers/installs/cargo-ryl");
+    fs::create_dir_all(dir.join(&version)).unwrap();
+    fs::create_dir_all(dir.join("0.0.0")).unwrap();
+    fs::write(dir.join(".mise.backend.toml"), "short = \"cargo:ryl\"\n").unwrap();
+    let inventory = Inventory::scan(&root).unwrap();
+    let pins = Pins::load(repo, &root, &inventory).unwrap();
+    assert_eq!(inventory.tools.len(), 2);
+    for tool in &inventory.tools {
+        assert_eq!(tool.owner, Owner::Helper);
+        assert_eq!(tool.id(), format!("cargo:ryl@{}", tool.version));
+        assert_eq!(pins.requires(tool), tool.version == version);
+    }
+    fs::remove_dir_all(root).unwrap();
 }

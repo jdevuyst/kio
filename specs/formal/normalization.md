@@ -636,7 +636,7 @@ the next two slots and applies the handler to the recovered types in
 order, then to slot zero. This realizes the two substitutions above
 with lexical slots. The result type never becomes a hidden operand.
 
-The [compiler comparison](../../verification/lean/KioSurface/check_equiv.py)
+The [compiler comparison](../../verification/lean/native/comparison.rs)
 uses a partially applied constructor and an opaque observer with two
 through four hidden types and zero through two public parameters. It
 compares each opening to a direct call. Reversing the type and value

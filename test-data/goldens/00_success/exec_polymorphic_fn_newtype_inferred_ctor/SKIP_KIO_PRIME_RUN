@@ -1,0 +1,2 @@
+The `Functor.mk` call leaves its type constructor implicit.
+Kio′ requires explicit type arguments.

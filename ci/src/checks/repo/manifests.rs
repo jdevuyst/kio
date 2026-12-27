@@ -14,6 +14,7 @@ pub(crate) const MANIFESTS: &[(&str, &str)] = &[
     ("kio-rs/Cargo.toml", "package"),
     ("kio-rs/dist/Cargo.toml", "package"),
     ("kio-repl-wasm/Cargo.toml", "package"),
+    ("verification/Cargo.toml", "package"),
     ("verification/lean/lakefile.toml", ""),
     ("ci/Cargo.toml", "package"),
     ("ci/infra/kio-gen-rs/Cargo.toml", "package"),
@@ -205,6 +206,7 @@ pub(in crate::checks) fn versions(root: &Path) -> Verdict {
     }
     for (file, names) in [
         ("kio-rs/Cargo.lock", &["kio-lang"][..]),
+        ("verification/Cargo.lock", &["kio-verification"]),
         ("kio-rs/dist/Cargo.lock", &["kio", "kio-lang"]),
         ("kio-repl-wasm/Cargo.lock", &["kio-repl-wasm", "kio-lang"]),
         (
@@ -251,20 +253,31 @@ pub(in crate::checks) fn versions(root: &Path) -> Verdict {
             Err(e) => inventory.errors.push(format!("{file}: {e}")),
         }
     }
-    for file in [
-        "website/package-lock.json",
-        "tools/vscode-kio/package-lock.json",
-        "tools/highlight-agreement-js/package-lock.json",
+    for directory in [
+        "website",
+        "tools/vscode-kio",
+        "tools/highlight-agreement-js",
     ] {
-        match document(&root.join(file)) {
+        let manifest = format!("{directory}/package.json");
+        let file = format!("{directory}/package-lock.json");
+        let name = document(&root.join(&manifest)).and_then(|doc| field(&doc, "", "name"));
+        if let Err(error) = &name {
+            inventory.errors.push(format!("{manifest}: {error}"));
+        }
+        match document(&root.join(&file)) {
             Ok(doc) => {
-                inventory.check(file, field(&doc, "", "version"), &expected, source);
-                inventory.check(
-                    &format!("{file} (root package)"),
-                    field(&doc["packages"][""], "", "version"),
-                    &expected,
-                    source,
-                );
+                for (suffix, entry) in [("", &doc), (" (root package)", &doc["packages"][""])] {
+                    let label = format!("{file}{suffix}");
+                    if let Ok(name) = &name {
+                        inventory.check(
+                            &format!("{label} name"),
+                            field(entry, "", "name"),
+                            name,
+                            &manifest,
+                        );
+                    }
+                    inventory.check(&label, field(entry, "", "version"), &expected, source);
+                }
             }
             Err(e) => inventory.errors.push(format!("{file}: {e}")),
         }

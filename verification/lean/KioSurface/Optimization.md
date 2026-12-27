@@ -58,7 +58,7 @@ imports a polymorphic function and a callback in a different order from
 their installed slots. The machine can return the callback immediately.
 Invoking it directly or through the polymorphic function needs a reply.
 
-[Compare](check_purity.py) both judgments with the complete
+[Compare](../native/solver.rs) both judgments with the complete
 [Rust traversal](../../../kio-rs/src/pass/purity.rs). The driver maps
 indices to names, including locals shadowing pure declarations. It
 varies local and qualified references, closures, ignored type arguments,
@@ -142,7 +142,7 @@ termination of the recursive implementation of each pass.
 
 ## Executable correspondence
 
-The [driver](OptimizerExamples.lean) and [native comparison](check_optimization.py)
+The [driver](OptimizerExamples.lean) and [native comparison](../native/evaluation.rs)
 exercise five unmodified Rust functions on [small expressions](optimizer.rs).
 The comparison checks the entire resulting match tree, including arm
 order, binder, metadata and all three type identities, on both sides of

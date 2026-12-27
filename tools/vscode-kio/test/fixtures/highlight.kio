@@ -2,27 +2,32 @@
 // literals, operators, macro calls, slots and
 // placeholders. Used by the E2E test as a non-trivial document
 // to exercise the semantic-tokens provider on.
-mod fixture;
-import highlight/source {type Item; fn item; type Field}
-import highlight/macros {macro outer; macro transform; macro _transform; macro if}
+mod highlight;
+
+import highlight/macros { macro _transform; macro if; macro outer; macro transform }
+import highlight/source { type Field; type Item; fn item }
 
 host type I32 role(i32);
+
 host type String role(str);
+
 host fn print(s: String);
 
-type { Greet: String; }
+type { Greet: String }
+
 type Greeting = Greet;
 
-type { Box[A]: A { mk; get; }; }
-type { _Box[_A]: _A { mk; get; }; }
+type { Box[A]: A { mk; get } }
 
-op _ <+> _ { impl pick; };
+type { _Box[_A]: _A { mk; get } }
+
+op _ <+> _ { impl pick }
 
 fn pick(a: I32, b: I32) -> I32 { a }
 
 fn raw_type_args[A][_A](x: A, y: _A) -> _A {
   let _ = Box.get[A](Box.mk[A](x));
-  _Box.get[_A](_Box.mk[_A](y))
+  _Box.get[_A](_Box.mk[_A](y));
 }
 
 fn ufcs(receiver: I32) -> I32 {
@@ -38,10 +43,10 @@ fn ufcs(receiver: I32) -> I32 {
   transform.<receiver;
   _transform.<receiver;
   receiver.>_Box.get;
-  _Box.get.<receiver
+  _Box.get.<receiver;
 }
 
-pub fn main() -> . {
+pub fn main() {
   let g = "hello\n";
   let n = 1[I32] <+> 2[I32];
   let f = .x. { x1 };
@@ -49,9 +54,5 @@ pub fn main() -> . {
   let unboxed = Box.get[I32](boxed);
   let marked = _Box.mk[I32](unboxed);
   let _unmarked = _Box.get[I32](marked);
-  if (.t) {
-    print("y")
-  } else {
-    print("n")
-  }
+  if (.t) { print("y") } else { print("n") };
 }

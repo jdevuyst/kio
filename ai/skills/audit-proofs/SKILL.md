@@ -12,6 +12,16 @@ Follow claims to their owners, including library arguments in the
 [macro case study](../../../docs/poc/macros.md) and implementation claims in
 [evidence](../../../evidence/README.md).
 
+Review the arguments and their connection to the current implementation
+in every [audit mode](../audit/SKILL.md#choose-a-mode). Reuse applicable
+proof runs and negative controls. Run the affected checks when a proof,
+its assumptions, the code it covers or the verification machinery changes
+without matching evidence, or when a finding calls that evidence into
+question. A routine review alone does not require rebuilding both proof
+suites. Apply this rule throughout the checklist, including instructions
+to run comparisons or deliberately break an input. Preserve the
+verification required for changes and release gates.
+
 1. Start with the [proof index](../../../PROOFS.md) and follow each entry to its evidence. Check the written arguments and the executable Lean and Verus subjects in the reverse direction as well.
    Check the [surface coverage map](../../../verification/lean/KioSurface/README.md#coverage-of-the-formal-elaboration-rules)
    against the individual judgments, including statements that a rule
@@ -26,13 +36,16 @@ Follow claims to their owners, including library arguments in the
    Trace each proof from the suite entry point. Look for Lean modules outside
    the checked imports, theorem dependencies missing from the axiom review,
    and Verus bodies replaced by assumed contracts. Challenge the
-   [axiom review](../../../verification/lean/check_inventory.py) with
+   [axiom review](../../../verification/lean/inventory/mod.rs) with
    an extra assumption in a matching report. Also try a private proof
    absent from the report, both in a library and in the executable
    driver. Check that each intended result still appears
    in a driver. Check that a negative
    control fails at the intended obligation. A broken harness can also exit
-   with a failure.
+   with a failure. Check the [Verus registry](../../../verification/verus/driver.rs)
+   against all subject directories. Exercise an omitted subject, a missing
+   driver and a diagnostic outside the routine a mutation should affect.
+   Confirm that the full proof run includes both compilers for native checks.
    Record one entry for each obligation, including ones whose proof is missing.
    Independently read the current contracts and inspect the implementation for
    decisions that rely on an invariant, such as skipping evaluation on a cache
@@ -42,10 +55,12 @@ Follow claims to their owners, including library arguments in the
    In the other direction, identify the current consumer of each proof and
    what it establishes beyond its assumptions. Flag abandoned or duplicate
    arguments, circular proofs, and checks that merely restate a guard while the
-   real question is whether its inputs satisfy it. The [Lean inventory](../../../verification/lean/check_inventory.py)
+   real question is whether its inputs satisfy it. The [Lean inventory](../../../verification/lean/inventory/mod.rs)
    checks that each Lean file participates and the full run executes
-   the comparison drivers. Remove a driver invocation while retaining its
-   inputs and require the inventory to name the skipped check. Inspect what
+   the Rust comparison drivers. Remove a registration from `comparisons!`
+   while retaining the file and require the inventory to name the skipped
+   check. For a driver with multiple subjects, omit one subject and check
+   that the missing evidence is detected. Inspect what
    each comparison reads and asserts. Also check that the Lean driver prints
    the assumptions of the result the compiler relies on. Recommend removal,
    consolidation or a better statement as appropriate. Check dependent
@@ -362,7 +377,7 @@ Follow claims to their owners, including library arguments in the
    Check [numeric conversion](../../../verification/lean/KioSurface/Backend.md#carrying-a-numeric-value-into-a-host)
    from the selected role to the native reader. Require strict midpoint
    controls as well as sign, overflow and subnormal witnesses.
-   Compare [string renderers](../../../verification/lean/KioSurface/check_strings.py)
+   Compare [string renderers](../../../verification/lean/native/backend.rs)
    with the emitter inventory. Verify that each escape ends before
    the next character. Challenge a following digit, a control forbidden
    in source and an escape split across two host chunks.
@@ -390,7 +405,7 @@ Follow claims to their owners, including library arguments in the
    argument and the preserved prefix when a host operation fails.
    Trace [staged operands](../../../verification/verus/either-tail-capture/argument.md#staging-the-three-operands)
    from the original packet through the let fold to the collector.
-   Compare the [argument classifier](../../../verification/lean/KioSurface/check_recovery.py)
+   Compare the [argument classifier](../../../verification/lean/native/solver.rs)
    on direct, wrapped and computed products. Try a product in the final
    slot, incomplete type arguments and a qualified lookalike. Check
    that a failing middle operand suppresses later effects.
@@ -454,7 +469,7 @@ Follow claims to their owners, including library arguments in the
    parameters sharing a carrier. Follow the result after instantiating a
    parameter with a function. Check that a wrong return fails even when
    the published declaration is unchanged. Repeat with just the declaration
-   changed. Check that the [projection readers](../../../verification/lean/KioSurface/check_projections.py)
+   changed. Check that the [projection readers](../../../verification/lean/hosts/projections.rs)
    account for each backend and follow the actual bindings and conversions.
    Compare real builds across withdrawals and reintroductions. Use a
    pair of names with one preferred host spelling and distinct results.
@@ -621,8 +636,3 @@ Follow claims to their owners, including library arguments in the
    judgment it affects.
    Cross-reference relevant findings from other audits and identify what
    independently found or confirmed each issue.
-
-The default Tier 5 pass reviews the arguments and existing evidence. Use the
-[full-audit procedure](../audit/SKILL.md) to settle the scope of any expensive
-optional prover or model-checking runs. An audit in report mode records
-findings; apply the umbrella's fix mode when authorized.

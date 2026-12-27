@@ -24,9 +24,10 @@ workloads with the proposed changes. Reuse applicable results without asking
 again. For missing coverage, run checks already requested and offer the rest
 in this order by default.
 
-1. **Audit.** Suggest a [full audit](../audit/SKILL.md). Its optional reports
-   remain opt-in. After a recent audit, focus on subsequent changes and their
-   effects on other areas.
+1. **Audit.** Recommend a [thorough audit](../audit/SKILL.md#choose-a-mode)
+   for release preparation and a standard audit for routine development.
+   Follow any existing choice. After a recent audit, focus on subsequent
+   changes and their effects on other areas.
 2. **Performance.** If compiler, tooling or generated program performance could
    change, suggest [improve-performance](../improve-performance/SKILL.md) for
    the affected workflows. Compare after audit fixes. Capture the baseline

@@ -7,15 +7,9 @@
 # $PATH — so that file, and not whatever $PATH happens to find, is what
 # serves `kio lsp`. Keeping it current is this script's whole job.
 #
-# It has to be built, because nothing else builds it. `target/` is
-# git-ignored, so a `git pull` moves the sources and leaves the binary alone;
-# the lifecycle's `cargo build --tests` builds test harnesses, not the
-# binary. An artifact from a long-past build therefore survives
-# indefinitely, and one old enough to predate a subcommand answers
-# `kio lsp` with "unknown subcommand" — while one merely a few weeks old
-# answers it with stale analysis and no error at all. Cargo rebuilds exactly
-# when the sources moved and is a no-op otherwise, so running this on every
-# attach is what makes the second case impossible.
+# Pulling new sources leaves the ignored target directory in place.
+# Ask Cargo on every attach so it can refresh a stale language server
+# and reuse the binary when its inputs are unchanged.
 #
 # Debug, not release: a debug rebuild after a pull costs seconds where a
 # release rebuild costs minutes, and that cost lands on every attach — while
@@ -43,6 +37,12 @@ ci=${KIO_DEVCONTAINER_CI:-}
 if [ -z "$ci" ]; then
   ci=$(sh ci/bootstrap.sh)
 fi
-toolchain_exports=$("$ci" toolchain env --minimal --format=sh)
+toolchain_exports=$("$ci" toolchain env --minimal --format=sh) || {
+  status=$?
+  if [ -z "${KIO_DEVCONTAINER_CI:-}" ]; then
+    printf '%s\n' 'If the toolchain pins changed, run sh .devcontainer/update-content.sh from the repository root and reconnect.' >&2
+  fi
+  exit "$status"
+}
 eval "$toolchain_exports"
 ( cd kio-rs && "$ci" exec cargo build --bin kio )

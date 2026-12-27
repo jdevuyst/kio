@@ -2,6 +2,7 @@
 //! it. Failed preparation stops builds. A failed source assertion has its
 //! own verdict and does not erase independent program results.
 mod dependencies;
+mod files;
 pub(super) mod update;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,6 +40,7 @@ enum Formatting {
     NoWorkdir,
     Exempt,
     Check,
+    ParseError,
 }
 
 pub(super) struct Sources {
@@ -58,11 +60,12 @@ pub(super) struct Report {
 
 impl Sources {
     pub fn plan(
-        case: &Path,
+        entry: &crate::corpus::Entry<'_>,
         ordinal: usize,
         hosts: usize,
         suite: super::Suite,
     ) -> Result<Self, String> {
+        let case = entry.dir;
         let client = suite == super::Suite::Emissions;
         let contributed = suite == super::Suite::Contrib;
         let golden = suite.golden();
@@ -87,6 +90,8 @@ impl Sources {
                 Formatting::NoWorkdir
             } else if case.join("SKIP_KIO_FMT_CHECK").is_file() {
                 Formatting::Exempt
+            } else if entry.compiler_failure() == Some(11) {
+                Formatting::ParseError
             } else {
                 Formatting::Check
             },
@@ -95,7 +100,7 @@ impl Sources {
     }
 
     pub fn describe(&self, compiler: super::cases::Compiler) -> String {
-        let format = format!("{} fmt --check workdir", compiler.name());
+        let mut format = format!("{} fmt --check workdir", compiler.name());
         let mut steps = vec![];
         if self.fetch {
             steps.push("kio dep fetch");
@@ -103,6 +108,10 @@ impl Sources {
         match self.format {
             Formatting::NoWorkdir => (),
             Formatting::Check => steps.push(&format),
+            Formatting::ParseError => {
+                format.push_str(" (one file at a time, parse errors expected)");
+                steps.push(&format);
+            }
             Formatting::Exempt => steps.push("SKIP_KIO_FMT_CHECK"),
         }
         if let Some(dependencies) = &self.package {
@@ -129,14 +138,12 @@ impl Sources {
             };
             let mut errors = Vec::new();
             if ready.is_ok() {
-                if matches!(self.format, Formatting::Check)
-                    && let Err(error) = format_source(
-                        work,
-                        compiler,
-                        dir.parent().expect("case workdir"),
-                        Mode::Check,
-                    )
-                {
+                if let Err(error) = self.format.run(
+                    work,
+                    compiler,
+                    dir.parent().expect("case workdir"),
+                    Mode::Check,
+                ) {
                     errors.push(error);
                 }
                 if matches!(self.package, Some(Dependencies::Verify))
@@ -192,23 +199,49 @@ fn fetch(work: &Work, compiler: &Path, dir: &Path) -> Result<(), String> {
     ))
 }
 
-fn format_source(work: &Work, compiler: &Path, case: &Path, mode: Mode) -> Result<(), String> {
+impl Formatting {
+    fn run(&self, work: &Work, compiler: &Path, case: &Path, mode: Mode) -> Result<(), String> {
+        match self {
+            Self::NoWorkdir | Self::Exempt => Ok(()),
+            Self::Check => format_source(work, compiler, case, mode, Path::new("workdir"), false),
+            Self::ParseError => {
+                // The formatter stops reporting at the first syntax error. Check
+                // these fixtures one file at a time so siblings still count.
+                for path in files::collect(&case.join("workdir"), files::Purpose::Format)? {
+                    let relative = path.strip_prefix(case).expect("source under case");
+                    format_source(work, compiler, case, mode, relative, true)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+fn format_source(
+    work: &Work,
+    compiler: &Path,
+    case: &Path,
+    mode: Mode,
+    path: &Path,
+    allow_parse_error: bool,
+) -> Result<(), String> {
     let mut cmd = command(compiler, case);
     cmd.arg("fmt");
     if mode == Mode::Check {
         cmd.arg("--check");
     }
-    cmd.arg("workdir");
+    cmd.arg(path);
     let output = work.compiler_output(cmd)?;
     match output.status.code() {
-        // Parse failures belong to the compiler verdict.
+        Some(11) if allow_parse_error => Ok(()),
         Some(0) if mode == Mode::Update => {
             println!("formatted {}", case.display());
             Ok(())
         }
-        Some(0 | 11) => Ok(()),
+        Some(0) => Ok(()),
         _ if mode == Mode::Update => Err(format!(
-            "kio fmt workdir failed in {} ({})\n{}{}",
+            "kio fmt {} failed in {} ({})\n{}{}",
+            path.display(),
             case.display(),
             output.status,
             String::from_utf8_lossy(&output.stdout),
@@ -219,12 +252,13 @@ fn format_source(work: &Work, compiler: &Path, case: &Path, mode: Mode) -> Resul
         }
         _ => {
             let hint = if output.status.code() == Some(60) {
-                " Run kio fmt workdir in the case directory."
+                format!(" Run kio fmt {} in the case directory.", path.display())
             } else {
-                ""
+                String::new()
             };
             Err(format!(
-                "kio fmt --check workdir failed ({}){hint}\n{}{}",
+                "kio fmt --check {} failed ({}){hint}\n{}{}",
+                path.display(),
                 output.status,
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)

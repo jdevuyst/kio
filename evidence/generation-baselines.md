@@ -4,7 +4,9 @@ The contract lives in [package configuration](../specs/package.md#per-target-key
 and the [shared backend specification](../specs/backends/README.md#generation-baselines).
 This record describes the initial fixed-table implementation and the scope of
 its focused validation. Compiler-only results and native compatibility results
-are recorded separately below.
+are recorded separately below. Links to the original environment and witness
+tables use Kio 0.3.5. For current checks, see the [baseline selector](../ci/src/checks/baseline.rs)
+and [host witnesses](../test-data/meta/baseline-witnesses.tsv).
 
 ## Applicability and ownership
 
@@ -181,7 +183,7 @@ does not establish execution under a different runtime.
 
 ## Harness selection and source ownership
 
-The shared [environment map](../ci/infra/baseline-environments.tsv) contains
+The shared [environment map](https://github.com/jdevuyst/kio/blob/c2f43327c737bd25c4ddeb94bfc50ebd2bf1ca9a/ci/infra/baseline-environments.tsv) contains
 environment IDs, not a second table of exact tool versions. The provisioning
 owner resolves those IDs and verifies the tools before harness workers start.
 The deterministic baseline selftest passes, including backend-first sampling,
@@ -217,7 +219,7 @@ is not a general copy-cost or performance guarantee.
 ## Current generation and unchanged fixed hosts
 
 Each existing host-interface witness in the
-[bounded witness map](../ci/infra/baseline-witnesses.tsv) passed with the current
+[bounded witness map](https://github.com/jdevuyst/kio/blob/c2f43327c737bd25c4ddeb94bfc50ebd2bf1ca9a/ci/infra/baseline-witnesses.tsv) passed with the current
 compiler and its current-tested native endpoint. The compiler emitted fresh output,
 then the independent hosts exercised it. Narrow driver-floor
 corrections are recorded below rather than being attributed to compiler/API

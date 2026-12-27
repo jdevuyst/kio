@@ -1,6 +1,6 @@
 //! Intentional fixture maintenance uses the same inventory and exemptions
 //! as the normal checks, independently of host selection or execution.
-use super::{Dependencies, Formatting, Mode, Sources, dependencies, format_source, prime};
+use super::{Dependencies, Mode, Sources, dependencies, prime};
 use crate::{
     checks::{Suite, cases, hygiene::compiler::Build, repo},
     corpus::Coverage,
@@ -41,7 +41,7 @@ fn select(root: &Path, args: &[String]) -> Result<BTreeMap<PathBuf, Sources>, St
             if entry.case.known_failing {
                 return Err(format!("cannot rewrite known failure {}", entry.name));
             }
-            let sources = Sources::plan(entry.dir, plan.len(), 0, suite)?;
+            let sources = Sources::plan(&entry, plan.len(), 0, suite)?;
             plan.insert(entry.dir.to_owned(), sources);
         }
     }
@@ -89,9 +89,7 @@ pub(in crate::checks) fn run(from: &Path, args: &[String]) -> Result<i32, String
     let work = Work::acquire(&schedule_root(&root)?)?;
     // Format all producers before copying even the first dependency tree.
     for (case, sources) in &cases {
-        if matches!(sources.format, Formatting::Check) {
-            format_source(&work, &compiler, case, Mode::Update)?;
-        }
+        sources.format.run(&work, &compiler, case, Mode::Update)?;
     }
     for package in order {
         super::fetch(&work, &compiler, &package)?;

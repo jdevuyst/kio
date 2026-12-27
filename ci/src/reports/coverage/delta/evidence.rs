@@ -128,6 +128,18 @@ pub(super) struct Coverage {
     total: u64,
 }
 
+impl std::fmt::Display for Coverage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} of {} lines ({:.4}%)",
+            self.hit,
+            self.total,
+            self.percent()
+        )
+    }
+}
+
 impl Coverage {
     pub fn read(path: &Path) -> Result<Self, String> {
         let mut sources = BTreeMap::new();
@@ -182,7 +194,7 @@ impl Coverage {
             .collect()
     }
 
-    pub fn percent(&self) -> f64 {
+    fn percent(&self) -> f64 {
         self.hit as f64 * 100.0 / self.total as f64
     }
 

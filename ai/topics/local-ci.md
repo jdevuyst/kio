@@ -45,15 +45,16 @@ also support a source-only replay.
 
 ## Scope of optional checks
 
-When a user asks for a full or thorough audit or test run, check the owning
-procedures for applicable slow or expensive optional checks. If the requested
+For an audit, follow the [selected mode](../skills/audit/SKILL.md#choose-a-mode).
+For a broad test run, check the owning procedures for applicable slow or
+expensive optional checks. If the requested
 scope leaves their inclusion unclear, ask once, grouping the choices and
 explaining what each would establish and its likely cost. Record the answer
 with the run plan. Use an existing explicit choice directly. When adding an
 expensive optional check, list it in the procedure where people choose their
 coverage, with its purpose and cost, so it is included in this discussion.
 
-In a full audit, report expensive omissions even when their exclusion
+In every audit mode, report expensive omissions even when their exclusion
 follows the normal procedure. Give the measured elapsed time of a
 comparable run or an estimate with its basis. Identify the workload
 and environment, including relevant tool versions, machine, cache
@@ -259,8 +260,9 @@ The scheduler has three independent resources:
   admission. Cargo invoked by an already-scheduled worker retains that worker's
   existing work lease.
 - `cargo` is a capacity-one serialization resource shared across worktrees for top-level
-  repository Cargo commands. Direct Cargo launches join automatically
-  on machines with at most 8 GiB. `KIO_CI_SERIALIZE_CARGO=1` requests
+  repository Cargo commands. On machines with at most 8 GiB,
+  `kio-ci exec cargo` and `kio-ci exec -- cargo` request it automatically.
+  Running Cargo directly bypasses the queue. `KIO_CI_SERIALIZE_CARGO=1` requests
   the permit regardless of capacity. The shared corpus-tool helper
   always requests it. Cargo subprocesses,
   emitted projects, and fixture crates remain direct and do not recursively
@@ -685,7 +687,7 @@ When `kio-ci test run` or any local CI invocation reports failing buckets, that'
 - A changed tree alone does not make a broad rerun necessary. If a reviewed correction is confined to an obsolete test assertion and changes neither production behavior nor other checks' inputs, keep the unaffected checks running and validate the corrected test separately. Record the original failure, the exact test correction and focused result, and why the remaining results still apply; do not relabel the original failed run as passing. A test or harness change that affects other cases requires their relevant coverage again, and changing an expectation never excuses a production defect or an unauthorized contract change.
 - If a `kio-ci test run` task fails while other tasks are still running, inspect that task's retained log immediately. Do not sit idle waiting for the final summary when the failing bucket's log is already available. Do not kill the broad gate merely because one task failed: sibling corpus or backend results may be needed for diagnosis, and a nearly complete run may cost less to finish than to replace. There is one important fail-fast case: when an early failure is deterministic and understood, its fix invalidates required broad-run results, an exact-tree broad rerun is unavoidable, and substantial expensive work remains, preserving the diagnostic and freeing those resources is a concrete reason to terminate the red run. Do not complete a stale-tree corpus and then pay for its inevitable replacement merely to follow the default keep-running rule. This judgment applies to actual task failure, not expected `FAIL [...]` output inside a causal self-test whose enclosing task passes.
 - Keep the one-command workflow: do not manufacture a duplicate preflight suite that repeats broad-gate work before every `kio-ci test run`. Run the focused checks already required by the change before the broad gate; a Rust change, for example, should not reach the broad gate without its applicable strict Clippy or hygiene coverage. For changed shell scripts, run focused `shellcheck --shell=sh` on those files; `sh -n` checks syntax only and does not substitute. If the fail-fast case above occurs, fix and review the defect, rerun that focused coverage, then launch the replacement broad gate once.
-- Continuing to edit while `kio-ci test run` runs is often fine, but do it deliberately: avoid mutating files an in-flight task may still read if you plan to trust that task's result, prefer isolated fixes whose affected bucket already failed or finished, and rerun the necessary focused or broad coverage after the edit. If you do stop the broad gate, say why; a catchable signal (`SIGTERM`/`SIGINT`/`SIGHUP`) to the top-level process reaps the worker subtree for you, so only a `SIGKILL` leaves a tree to tear down by hand.
+- Continuing to edit while `kio-ci test run` runs is often fine, but do it deliberately: avoid mutating files an in-flight task may still read if you plan to trust that task's result, prefer isolated fixes whose affected bucket already failed or finished, and rerun the necessary focused or broad coverage after the edit. When stopping a run, explain why and identify its worker processes before sending a signal. The launcher's exit alone does not establish that its children have stopped. Check the run's Unix process groups or Windows Jobs and verify that its scheduler leases have drained before reclaiming scratch. Leave other runs alone.
 - If failures predate the current session, still surface them ("X failed on the previous run; status now unknown — re-run or investigate?"). The user decides whether to act now, but with the information visible.
 
 Treat unresolved local CI failures as a hard precondition on landing work in the affected area, the same way the [`AGENTS.md`](../../AGENTS.md) § Universal rules "no partial implementations" rule treats half-fixes.
@@ -768,7 +770,9 @@ comparison or `--keep-failed` to examine a failed script's private inputs.
   run covers ordinary and direct Prime goldens, POC and emissions in
   full, with separate samples for dynamic loading, castles and contributions.
   `--profile=linux-ci` also samples ordinary cases. `--profile=exhaustive`
-  requires all pinned tools, both endpoints and all cases.
+  requests all cases and both pinned endpoints where applicable.
+  [Contributed cases](../../ci/README.md#check-contributed-examples)
+  use the upper endpoint. The Kio′ comparison has a fixed JavaScript host.
 - Keep `--case-seed`, `--impl-seed`, `--gen-seed` and `--gen-count` with
   the checks that consumed them. Run a failed [generated case](../../ci/README.md#run-generated-programs)
   using its printed command. The [formatter check](../../ci/README.md#check-formatter-comments)

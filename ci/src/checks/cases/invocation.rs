@@ -88,6 +88,7 @@ impl Invocation {
             .env("PATH", path)
             .env_remove("KIO_PRIME_BIN")
             .env("KIO_ENCODE_PRIME", &tools.encoder)
+            .env("KIO_CASE_TOOL", &tools.case_tool)
             .env(
                 "KIO_TEST_ROOT",
                 run.fixtures

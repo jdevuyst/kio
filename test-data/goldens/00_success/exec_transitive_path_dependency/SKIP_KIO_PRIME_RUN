@@ -1,0 +1,2 @@
+In the `geo` dependency, `box` leaves the type argument of `scale` implicit.
+Kio′ requires explicit type arguments.

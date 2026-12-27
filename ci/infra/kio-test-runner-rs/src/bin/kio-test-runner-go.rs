@@ -2954,7 +2954,7 @@ fn go_title(s: &str) -> String {
 const KIO_ARRAY_DECL: &str = "type kioArray struct{ v []any }\n\n";
 
 /// Stdin line reader backing `read_ascii_line`.
-const STDIN_READER_DECL: &str = "var kioStdin = bufio.NewReader(os.Stdin)\n\nfunc kioReadLine() (string, bool) {\n\tline, err := kioStdin.ReadString('\\n')\n\tif len(line) == 0 && err != nil {\n\t\treturn \"\", false\n\t}\n\tline = strings.TrimRight(line, \"\\n\")\n\tline = strings.TrimRight(line, \"\\r\")\n\tfor i := 0; i < len(line); i++ {\n\t\tif line[i] > 127 {\n\t\t\tfmt.Fprintln(os.Stderr, \"read_ascii_line: non-ASCII input\")\n\t\t\tos.Exit(1)\n\t\t}\n\t}\n\treturn line, true\n}\n\n";
+const STDIN_READER_DECL: &str = "var kioStdin = bufio.NewReader(os.Stdin)\n\nfunc kioReadLine() (string, bool) {\n\tline, err := kioStdin.ReadString('\\n')\n\tif len(line) == 0 && err != nil {\n\t\treturn \"\", false\n\t}\n\tif text, ok := strings.CutSuffix(line, \"\\n\"); ok {\n\t\tline = strings.TrimSuffix(text, \"\\r\")\n\t}\n\tfor i := 0; i < len(line); i++ {\n\t\tif line[i] > 127 {\n\t\t\tfmt.Fprintln(os.Stderr, \"read_ascii_line: non-ASCII input\")\n\t\t\tos.Exit(1)\n\t\t}\n\t}\n\treturn line, true\n}\n\n";
 
 /// Clamp an exit code into `0..=125` per `specs/exit-codes.md`.
 const CLAMP_EXIT_DECL: &str = "func clampExit(n int64) int64 {\n\tif n < 0 {\n\t\treturn 0\n\t}\n\tif n > 125 {\n\t\treturn 125\n\t}\n\treturn n\n}\n\n";

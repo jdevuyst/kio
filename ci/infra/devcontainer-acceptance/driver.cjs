@@ -137,9 +137,8 @@ function prepare([repo, checkout, dir, image, name, cpus, memory, server, editor
 
 function hooks(file, updateOnly) {
   const log = fs.readFileSync(file, 'utf8');
-  for (const ws of workspaces) {
-    assert.ok(log.includes(`update-content: cargo build --tests in ${ws}`), `required build hook missing: ${ws}`);
-    if (!updateOnly) assert.ok(log.includes(`on-create: cargo fetch in ${ws}`), `required creation hook missing: ${ws}`);
+  if (!updateOnly) for (const ws of workspaces) {
+    assert.ok(log.includes(`on-create: cargo fetch in ${ws}`), `required creation hook missing: ${ws}`);
   }
   if (!updateOnly) for (const npm of ['tools/highlight-agreement-js', 'tools/vscode-kio']) {
     assert.ok(log.includes(`on-create: npm ci in ${npm}`), `required npm hook missing: ${npm}`);
@@ -147,13 +146,16 @@ function hooks(file, updateOnly) {
   assert.ok(log.includes('refresh-kio: cargo build --bin kio'), 'compiler refresh hook missing');
 }
 
-function terminalCompiler(directory, login = false, options = {}) {
+function terminalTools(directory, login = false, options = {}) {
   // Image startup discovers checkout binaries only in interactive workspace shells.
-  const output = command('/bin/bash', [login ? '-lic' : '-ic', 'printf "\\036"; command -v kio'],
+  const output = command('/bin/bash', [login ? '-lic' : '-ic', 'printf "\\036"; command -v kio && command -v kio-ci'],
     { cwd: directory, ...options });
   const parts = output.split('\x1e');
   assert.equal(parts.length, 2, 'interactive terminal must reach the compiler probe after startup');
-  return parts[1].trim();
+  const [compiler, launcher] = parts[1].trim().split('\n');
+  assert.equal(launcher, path.join(directory, 'ci/target/debug/kio-ci'),
+    'the interactive terminal must use this checkout’s CI launcher');
+  return compiler;
 }
 
 // mise can hard-link cached files into a new installation. Write access
@@ -172,7 +174,7 @@ function tools(commit) {
   assert.equal(process.env.KIO_BIN, `${workspace}/kio-rs/target/debug/kio`);
   assert.equal(process.env.CARGO_HOME, '/home/vscode/.cargo');
   const versions = {};
-  for (const tool of ['mise', 'cargo', 'rustc', 'node', 'npm', 'python3', 'tree-sitter', 'shellcheck', 'sccache']) {
+  for (const tool of ['mise', 'cargo', 'rustc', 'node', 'npm', 'tsc', 'tree-sitter', 'shellcheck', 'sccache']) {
     versions[tool] = { path: command('sh', ['-c', 'command -v "$1"', 'probe', tool]), version: command(tool, ['--version']) };
   }
   const version = command(process.env.KIO_BIN, ['--version']);
@@ -180,10 +182,11 @@ function tools(commit) {
   try { releaseTag = command('git', ['-C', workspace, 'describe', '--tags', '--exact-match', '--match', 'releases/v*']); } catch {}
   assert.ok(version.includes(commit.slice(0, 8)) || (releaseTag && version === `kio ${releaseTag.slice('releases/v'.length)}`), `lifecycle compiler is stale: ${version}`);
   assert.ok(command(process.env.KIO_BIN, ['--help']).includes('lsp'));
-  for (const ws of workspaces) fs.accessSync(`${workspace}/${ws}/target`, fs.constants.W_OK);
+  for (const project of ['ci', 'kio-rs']) fs.accessSync(`${workspace}/${project}/target`, fs.constants.W_OK);
+  fs.accessSync(`${workspace}/ci/target/debug/kio-ci`, fs.constants.X_OK);
   fs.accessSync(process.env.CARGO_HOME, fs.constants.W_OK);
   const evidence = { uid: process.getuid(), versions, compiler: { path: process.env.KIO_BIN, version, sha256: hash(fs.readFileSync(process.env.KIO_BIN)) },
-    terminalKio: terminalCompiler(workspace), loginTerminalKio: terminalCompiler(workspace, true), commit };
+    terminalKio: terminalTools(workspace), loginTerminalKio: terminalTools(workspace, true), commit };
   assert.equal(evidence.terminalKio, process.env.KIO_BIN, 'clean-checkout terminal and editor compiler must resolve to the lifecycle binary');
   assert.equal(evidence.loginTerminalKio, process.env.KIO_BIN, 'login terminal and editor compiler must resolve to the lifecycle binary');
   const file = `${control}/tools-${commit}.json`;
@@ -571,12 +574,16 @@ async function selftest(compiler) {
       fs.writeFileSync(path.join(cache, 'tool'), 'tool');
       checkToolchainStore(store, process.getuid());
       assert.throws(() => checkToolchainStore(store, process.getuid() + 1), /another user/);
-      const checkout = path.join(scratch, 'terminal-checkout');
+      const checkout = path.join(scratch, 'terminal checkout');
       const home = path.join(scratch, 'terminal-home');
       const compiler = path.join(checkout, 'kio-rs/target/debug/kio');
-      fs.mkdirSync(path.dirname(compiler), { recursive: true });
+      const launcher = path.join(checkout, 'ci/target/debug/kio-ci');
+      const stale = path.join(checkout, 'kio-rs/target/release/kio');
+      for (const binary of [compiler, launcher, stale]) {
+        fs.mkdirSync(path.dirname(binary), { recursive: true });
+        fs.writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      }
       fs.mkdirSync(home);
-      fs.writeFileSync(compiler, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
       command('git', ['init', '--quiet', checkout]);
       fs.writeFileSync(path.join(home, '.bashrc'),
         'printf "fixture terminal startup\\n"\n. "$KIO_TEST_ACTIVATION"\n[ "$KIO_TOOLCHAIN_IDENTITY" = fixture-selection ] || exit 98\n');
@@ -587,15 +594,19 @@ async function selftest(compiler) {
       assert.throws(() => command('sh', ['-c', 'command -v kio'], { cwd: checkout, ...options }),
         error => error.status === 127, 'noninteractive execution does not activate checkout binaries');
       for (const login of [false, true]) {
-        assert.equal(terminalCompiler(checkout, login, options), compiler,
+        assert.equal(terminalTools(checkout, login, options), compiler,
           `real interactive terminal must activate the checkout (login=${login})`);
       }
+      fs.renameSync(launcher, launcher + '.moved');
+      assert.throws(() => terminalTools(checkout, false, options), error => error.status === 1,
+        'a missing launcher must fail the terminal probe');
+      fs.renameSync(launcher + '.moved', launcher);
       fs.unlinkSync(compiler);
-      assert.throws(() => terminalCompiler(checkout, false, options), error => error.status === 1,
+      assert.throws(() => terminalTools(checkout, false, options), error => error.status === 1,
         'interactive terminal must fail when its lifecycle compiler is absent');
       fs.writeFileSync(path.join(home, '.bashrc'), 'exit 0\n');
-      assert.throws(() => terminalCompiler(checkout, false, options), /must reach the compiler probe/);
-      console.log('acceptance terminals: login/non-login startup, explicit selection, absent compiler and early shell exit checked');
+      assert.throws(() => terminalTools(checkout, false, options), /must reach the compiler probe/);
+      console.log('acceptance terminals: login/non-login startup, stale release, missing tools and early shell exit checked');
     }
     const file = path.join(scratch, 'image.json');
     write(file, [{ RepoDigests: [image], Os: 'linux', Architecture: process.arch === 'x64' ? 'amd64' : process.arch,
@@ -676,10 +687,13 @@ async function selftest(compiler) {
     assert.throws(() => missingExecutable(new Error("Cannot find module '/other/dependency.js'\nRequire stack:\n- /installed/dist/extension.js"), '/installed'), /omitted baked executable/);
     assert.throws(() => missingExecutable(new Error("Cannot find module '/installed/dist/extension.js-other'"), '/installed'), /omitted baked executable/);
     const hookLog = path.join(scratch, 'hooks.log');
-    fs.writeFileSync(hookLog, workspaces.map(ws => `on-create: cargo fetch in ${ws}\nupdate-content: cargo build --tests in ${ws}`).join('\n') + '\non-create: npm ci in tools/highlight-agreement-js\non-create: npm ci in tools/vscode-kio\nrefresh-kio: cargo build --bin kio\n');
+    fs.writeFileSync(hookLog, workspaces.map(ws => `on-create: cargo fetch in ${ws}`).join('\n') + '\non-create: npm ci in tools/highlight-agreement-js\non-create: npm ci in tools/vscode-kio\nrefresh-kio: cargo build --bin kio\n');
     hooks(hookLog);
     fs.writeFileSync(hookLog, 'refresh-kio: cargo build --bin kio\n');
-    assert.throws(() => hooks(hookLog), /required build hook missing/);
+    hooks(hookLog, true);
+    assert.throws(() => hooks(hookLog), /required creation hook missing/);
+    fs.writeFileSync(hookLog, '');
+    assert.throws(() => hooks(hookLog, true), /compiler refresh hook missing/);
     await execute([scratch, 'success', process.execPath, '-e', 'console.log("owned child completed")']);
     await assert.rejects(() => execute([scratch, 'failure', process.execPath, '-e', 'process.exit(3)']), /phase failure failed/);
     await assert.rejects(() => execute([scratch, 'missing-command', path.join(scratch, 'not-a-command')]), /ENOENT/);

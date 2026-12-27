@@ -22,8 +22,9 @@ pub(in crate::checks) fn smoke(root: &Path) -> Verdict {
                 fuzz::list(root, &workspace.work)?;
             }
             "cargo-mutants" => {
-                let mut list = workspace.tool("cargo", &["mutants", "--list"]);
-                crate::toolchain::verified::cargo_helper(root, "cargo-mutants")?.apply(&mut list);
+                let helper = crate::toolchain::verified::cargo_helper(root, "cargo-mutants")?;
+                let mut list = helper.scheduled(&workspace.launcher);
+                list.current_dir(&workspace.dir).arg("--list");
                 scope.configure(&mut list);
                 let candidates = workspace.check(list)?;
                 scope.validate(
@@ -41,10 +42,11 @@ pub(in crate::checks) fn smoke(root: &Path) -> Verdict {
 fn coverage_flags(root: &Path, workspace: &Workspace) -> Result<(), String> {
     let scratch = crate::scratch::Scratch::create(root)?;
     let target = scratch.work();
-    let environment = crate::toolchain::verified::cargo_helper(root, "cargo-llvm-cov")?;
+    let helper = crate::toolchain::verified::cargo_helper(root, "cargo-llvm-cov")?;
     let probe = |args: &[&str]| {
-        let mut cmd = workspace.tool("cargo", &["llvm-cov", "--profile=dev", "--all-features"]);
-        environment.apply(&mut cmd);
+        let mut cmd = helper.scheduled(&workspace.launcher);
+        cmd.current_dir(&workspace.dir)
+            .args(["--profile=dev", "--all-features"]);
         coverage::clear(&mut cmd);
         cmd.env("CARGO_TARGET_DIR", &target).args(args);
         let out = workspace.check(cmd)?;

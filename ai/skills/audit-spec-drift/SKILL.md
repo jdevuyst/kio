@@ -48,7 +48,7 @@ rewrite normative behavior without authority.
 Compare the `kio` binary's argument handling — `kio-rs/src/main.rs`, dispatching through the hand-rolled `kio_lang::run` in `kio-rs/src/lib.rs` (there is no clap) — against `specs/cli.md`:
 
 - Every subcommand and flag listed in `cli.md` must exist in the binary with matching semantics.
-- Every public flag in the binary must appear in `cli.md`. The exception is *internal/debug* flags (e.g. `kio debug tokens`), which AGENTS.md § Universal rules — Debug-only surfaces are internal keeps out of public `specs/` — those should NOT be in `cli.md`. Confirm each non-spec'd flag has the "internal" comment.
+- Check that `cli.md` covers every public flag, including the `check --timings` reports. Under AGENTS.md § Debugging, profiling and timing, internal probes such as `kio debug tokens` stay out of public specs. Check the spelling of each internal option and its documentation in agent guidance or code comments.
 - The `kio-prime` binary is internal — it must not be documented in `cli.md`.
 - Include binary-entry dispatch for `kio manual`, both normal and distribution
   builds, all advertised operations, help/streams/path errors/exit codes and archive
@@ -373,7 +373,7 @@ policy. This check is separate from the generated Rust host API.
 
 ## 8. Recent commits
 
-Run `git log --since="3 months ago" --stat -- kio-rs/src/` and look for commits that touch implementation files matching a spec topic (CLI, parser, typer, format, backend) *without* touching the relevant `specs/*.md`. Each such commit is a candidate for drift.
+Run `git log --since="3 months ago" --full-diff --stat -- kio-rs/src/` and look for commits that touch implementation files matching a spec topic (CLI, parser, typer, format, backend) *without* touching the relevant `specs/*.md`. Each such commit is a candidate for drift.
 
 ## How to report
 
@@ -382,7 +382,7 @@ Group findings into:
 1. **Spec says X, impl does Y** — break of contract; user-visible.
 2. **Impl does X, spec is silent** — undocumented behavior the user may come to rely on.
 3. **Drift candidates** — recent commits without paired spec changes.
-4. **Internal flags missing the no-impl-in-spec marker** — debug knobs that exist in code without the explanatory comment.
+4. **Internal options** — probes exposed publicly, outside their designated namespace or missing internal documentation.
 5. **Per-backend contract-limitation discharge (report-only)** — each claimed limitation (an emitter `Err` / `unreachable!` arm over a spec-admitted shape, or spec prose saying admitted behavior is unavailable / unsupported / degraded / omitted / dropped), its mirrored spec/host-guide banners, its `genuine` / `fixable` verdict per § 7, and for `fixable` verdicts the safe path that was not taken.
 6. **Backend implementation conformance** — for every implementation found,
    behavior that drifts from the shared and per-backend specs, including

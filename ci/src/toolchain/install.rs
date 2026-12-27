@@ -9,7 +9,7 @@ use super::{
     store::Writer,
     verified::{self, Pin},
 };
-use std::{env, fs, path::Path, process::Command};
+use std::{env, path::Path, process::Command};
 
 pub(super) fn run(cmd: &mut Command, stage: &str) -> Result<(), String> {
     let status = cmd.status().map_err(|e| format!("{stage}: {e}"))?;
@@ -40,7 +40,7 @@ fn install_mise(root: &Path, recipe: &Recipe, setup: &Environment) -> Result<(),
         let home = directory(&directory(root, "swift")?, "gnupg")?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
+            use std::{fs, os::unix::fs::PermissionsExt};
             fs::set_permissions(&home, fs::Permissions::from_mode(0o700))
                 .map_err(|e| e.to_string())?;
         }

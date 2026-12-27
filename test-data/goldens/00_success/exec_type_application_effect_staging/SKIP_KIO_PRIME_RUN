@@ -1,0 +1,2 @@
+`combined` receives the result of a `marked` call with an implicit type argument.
+Kio′ requires explicit type arguments.

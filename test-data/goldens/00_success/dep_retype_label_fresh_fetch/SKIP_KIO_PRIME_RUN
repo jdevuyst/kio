@@ -1,0 +1,1 @@
+The script runs `kio test` on the freshly materialized identity laws. That command needs the full compiler.

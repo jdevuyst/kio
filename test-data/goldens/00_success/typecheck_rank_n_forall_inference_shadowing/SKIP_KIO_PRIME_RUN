@@ -1,0 +1,2 @@
+`choose` relies on inferring the type argument of `poly(value)`.
+Kio′ requires explicit type arguments.

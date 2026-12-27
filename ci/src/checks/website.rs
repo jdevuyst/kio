@@ -1,12 +1,13 @@
 //! Exercise the complete website job. The site itself remains a standalone
 //! npm project. Only its caller knows about the compiler scheduler.
-use super::{Verdict, hygiene::compiler::Snapshot};
-use crate::exec::schedule_root;
+use super::{Verdict, hygiene::compiler::Build};
+use crate::{exec::schedule_root, toolchain::Environment};
 use kio_ci_scheduler::Work;
-use std::{env, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
-fn check(work: &Work, cmd: Command) -> Result<(), String> {
+fn check(work: &Work, env: &Environment, mut cmd: Command) -> Result<(), String> {
     let label = format!("{cmd:?}");
+    env.apply(&mut cmd);
     let result = work.output(cmd).map_err(|e| format!("{label}: {e}"))?;
     if result.status.success() {
         return Ok(());
@@ -19,26 +20,15 @@ fn check(work: &Work, cmd: Command) -> Result<(), String> {
     ))
 }
 
-pub(super) fn website(root: &Path, tools: &Snapshot) -> Verdict {
+pub(super) fn website(root: &Path, build: &Build, env: &Environment) -> Verdict {
+    let tools = build.get(root)?;
     let work = Work::acquire(&schedule_root(root)?)?;
     let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
     for program in ["node", npm, "wasm-pack", "cargo"] {
         let mut version = Command::new(program);
         version.current_dir(root).arg("--version");
-        check(&work, version)?;
+        check(&work, env, version)?;
     }
-    let mut firefox = Command::new("mise");
-    firefox
-        .current_dir(root)
-        .args(["where", "http:kio-firefox"]);
-    if let Some(dir) = env::var_os("KIO_GENERAL_MISE_DATA_DIR").filter(|d| !d.is_empty()) {
-        firefox.env("MISE_DATA_DIR", dir);
-    }
-    check(&work, firefox).map_err(|e| {
-        format!(
-            "Could not find the pinned Firefox. From the checkout root, run\n  ./ci/target/debug/kio-ci toolchain install js --helpers=http:kio-firefox\nUse the same selection for `toolchain env` when activating the tools (see INSTALL.md).\n{e}"
-        )
-    })?;
     let launcher = crate::checks::launcher::path()?;
     for args in [
         &["ci", "--no-fund", "--no-audit"][..],
@@ -65,7 +55,7 @@ pub(super) fn website(root: &Path, tools: &Snapshot) -> Verdict {
         cmd.current_dir(root.join("website"))
             .args(args)
             .env("KIO_BIN", &tools.kio);
-        check(&work, cmd)?;
+        check(&work, env, cmd)?;
     }
     Ok("examples, WebAssembly and website build, audit, smoke and Firefox history checks".into())
 }

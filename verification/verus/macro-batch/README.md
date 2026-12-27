@@ -40,7 +40,7 @@ production key's equality and hash. Presentations distinguish keys within a
 bucket. The reuse predicate may be any relation on those keys, so the proof
 also covers different presentations for which reuse is explicitly allowed.
 
-[The driver](check.py) extracts the selection and updates from
+[The driver](check.rs) extracts the selection and updates from
 [`discharge_user_macro_batch`](../../../kio-rs/src/pass/typecheck_full.rs).
 It translates standard map and vector operations into their Verus models
 and the loop's early continuation into two branches of a single step.

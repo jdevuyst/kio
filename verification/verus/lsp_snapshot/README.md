@@ -21,7 +21,7 @@ package identities match, or that analysis is deterministic. It also does not
 establish publication scheduling, caller selection, concurrency, diagnostics,
 or that every LSP operation uses this guard.
 
-`prepare_focused.py` extracts the actual focused-result publication predicate,
+`check.rs` extracts the actual focused-result publication predicate,
 `document`, `Snapshot::id`, and `OpenDocument::version` from production Rust.
 Verus checks this code with scalar URI and path identities. It requires
 well-formed `BTreeMap` values for documents and focused analyses. Production
@@ -32,7 +32,7 @@ body in that proof, so version coverage itself is not verified by it. The
 watermark-deletion control must fail the intended postcondition. Unique,
 monotonic snapshot IDs and lifecycle ownership remain premises.
 
-`prepare_native.py` extracts the production bidirectional source predicate,
+`controls.rs` extracts the production bidirectional source predicate,
 its helpers, and snapshot implementation into an ordinary Rust control. The
 control enumerates 1,024 two-document scenarios against an independent case
 table, including dependency-only edits, same-version different text,
@@ -40,7 +40,7 @@ closed/reopened buffers, irrelevant buffers and root watermarks. Two controls
 remove one direction each and must fail. This native finite check exercises
 real standard maps but is not a proof over all source sets; the Verus overlay
 proof is an abstract model, not verification of the production iterators.
-`check_sources.py` fences the exact production methods on which this argument
+`check.rs` fences the exact production methods on which this argument
 and its caller claims depend: a source change forces review and update of the
 model, assumptions, controls and fingerprints. It is a drift alarm, not a
 semantic equivalence proof.
@@ -75,7 +75,7 @@ callers comes after this inventory decision.
 
 `rename_sees_fresh_inputs` proves that these tests imply equality of the
 entire input map and therefore agreement for any deterministic query on
-that map. `prepare_model.py` removes the size and byte checks separately.
+that map. `check.rs` removes the size and byte checks separately.
 Both changes break the proof. The [protocol tests](../../../kio-rs/tests/lsp_smoke/binding_edits.rs)
 compare the retained result with a second server after an existing file
 acquires a use, a new importer appears, or a closed provider changes.
@@ -90,13 +90,10 @@ overlay theorem still requires disk freshness from its callers.
 
 ## Reproduction
 
-Use the shared pinned Verus provisioner and set `VERUS` to its executable,
-then run `sh verification/verus/lsp_snapshot/check.sh`. `TMPDIR` must name a
-writable temporary root. The command checks the proof, mutation controls,
-source correspondence fence and native source-derived controls. It requires
-Rust and Python in addition to the pinned verifier. The runner's mutation
-checks reject a verifier or native assertion failure only when the expected
-failure is observed; an unexpected verifier/tool error is not proof evidence.
+Run `sh verification/verus/check.sh lsp_snapshot` from the repository root
+with [the pinned tools](../../README.md). The Rust driver checks the proof,
+the correspondence with production source and the native controls.
+Each mutation must trigger the expected proof or assertion failure.
 
 For retained LSP work, separately establish dependency-closure completeness,
 external disk-change detection, fresh-versus-retained behavior through real
@@ -118,7 +115,7 @@ watermark only when a request enters the queue, and releases its admission
 record when receiving the result. Dropped or canceled work releases its
 record without publishing.
 
-`prepare_scheduling.py` extracts both the admission and queue replacement
+`controls.rs` extracts both the admission and queue replacement
 decisions and compiles them with the actual snapshot comparison and atomic
 cancellation token. A native control checks 256 combinations of scope,
 focus, version, path, revision and lease state. Five mutations remove the

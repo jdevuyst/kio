@@ -32,7 +32,8 @@ ci/target/debug/kio-ci toolchain plan --core
 ci/target/debug/kio-ci toolchain plan swift,haskell
 ```
 
-The image and editor hooks use `--minimal`, which omits only proof tools.
+The image and editor hooks use `--minimal`. It omits Python and its type
+checkers, Firefox and the proof tools.
 Use `--core` for ordinary compiler development and full gates, including
 inside a dev container. Both profiles reuse the same store.
 
@@ -68,6 +69,10 @@ Linux system libraries route through mise bootstrap and may need administrative
 privileges.
 On macOS, core setup's Python helper dependency is best-effort and warns before
 setup; use `--portability-set` for the supported native target-tool subset alone.
+On Intel Macs, both `--minimal` and `--core` include Rust and build
+`cargo:ryl` from the same release used for the other platforms' binaries.
+Allow time for this build. To select only that helper, use
+`kio-ci toolchain install rust --helpers=cargo:ryl`.
 
 Exact tool requests/download identities live in native mise config/lock files;
 delegated manager/child pins live under `tools/toolchains/`. Project language
@@ -88,7 +93,7 @@ before changing a generation or its endpoint mapping.
 Optional report tools can require a local build. Install only what you need.
 For example, use `ci/target/debug/kio-ci toolchain install rust --helpers=cargo:cargo-audit`
 for Cargo audit. Activate that selection with
-`kio-ci exec --toolchain=rust --helpers=cargo:cargo-audit -- cargo audit`
+`kio-ci exec --toolchain=rust --helpers=cargo:cargo-audit -- cargo-audit audit`
 from the crate directory using the full launcher path.
 
 ## Warm and verify

@@ -80,6 +80,7 @@ Read the linked topic before acting.
 
 | Action | Topic file |
 | --- | --- |
+| Writing or reviewing Markdown prose | [Audience](ai/topics/audience.md) |
 | Changing Kio terms or reader-facing concepts | [TERMINOLOGY.md](TERMINOLOGY.md), then [owner](ai/topics/docs.md#terminology) |
 | Editing under `specs/` | [`ai/topics/specs.md`](ai/topics/specs.md) |
 | Editing `PROOFS.md` or `verification/`, adding a cache or a feature covered by a proof requirement, or changing a reuse rule, guarantee, proof premise or its enforcement | [Proof obligations](ai/topics/specs.md#proof-obligations) |
@@ -97,7 +98,7 @@ Read the linked topic before acting.
 | Changing cases, markers or indexes under `test-data/` | [`ai/topics/kio-authoring.md`](ai/topics/kio-authoring.md) — corpus placement boundary and authoring pointers |
 | Adding or changing a test or test-harness assertion | [`ai/topics/local-ci.md`](ai/topics/local-ci.md) § Test determinism |
 | Changing language syntax, parser tokens, formatter output, user-facing grammar, or language semantics | [`ai/topics/language-surface-tooling.md`](ai/topics/language-surface-tooling.md) |
-| Editing `kio-rs/src/lsp/`, `kio-rs/src/tokens.rs`, `kio-rs/src/repl/`, `kio-rs/src/repl_core/`, `kio-repl-wasm/`, editor grammar/extension files under `tools/`, `kio-rs/tests/lsp_smoke*`, `kio-rs/tests/repl_smoke.rs`, or `website/.vitepress/theme/components/ReplIsland.vue` | [`ai/topics/language-surface-tooling.md`](ai/topics/language-surface-tooling.md) |
+| Editing `kio-rs/src/{lsp/,tokens*,repl*,cmd/query.rs,cmd/view/}`, `kio-rs/tests/{lsp_smoke*,repl_smoke.rs,linger.rs}`, `kio-repl-wasm/`, editor grammar/extension files under `tools/`, or browser REPL code/tests under `website/` | [`ai/topics/language-surface-tooling.md`](ai/topics/language-surface-tooling.md) |
 | Editing under `kio-rs/src/backends/`, adding, changing or removing a `target` option, or changing a host-facing artifact path | [`ai/topics/emit.md`](ai/topics/emit.md) |
 | Editing a `*.sig.kio` file, `kio-rs/src/sig/`, or `kio-rs/src/host_descriptor.rs` | [`ai/topics/implementation.md`](ai/topics/implementation.md) § Signature-history provenance; if the history affects a host facade, also [`ai/topics/emit.md`](ai/topics/emit.md) § Retained host declarations |
 | Editing under `kio-rs/` | [`ai/topics/implementation.md`](ai/topics/implementation.md) — includes the actionable-diagnostic/native-fix assessment |

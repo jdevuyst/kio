@@ -9,12 +9,12 @@ has its declared type.
 
 Run `ci/target/debug/kio-ci test run verify-proofs` from the repository
 root. The [driver](BackendExamples.lean) prints the transitive axioms of
-each result. The [negative controls](../check_mutations.py) first compute
+each result. The [negative controls](../mutations/mod.rs) first compute
 a wrong outcome, then require the indicated theorem to reject the change.
 
-The [comparison scripts](host_packages.py) obtain the host targets
+The [comparison drivers](../hosts/readers/mod.rs) obtain the host targets
 from the compiler's baseline inventory. For each projection and dispatch
-case, the scripts require one observation per host and a second
+case, the drivers require one observation per host and a second
 observation for Rust with `thread_safety send_sync`. These checks detect
 omissions and duplicates, including a repeat of one mode in place of
 another. The Lean drivers share an independent [expected order](BackendCases.lean)
@@ -325,7 +325,7 @@ language. It need not allocate an array or reverse one at run time.
   the values in forward order. The evaluation that reads the next
   operand completes before the next insertion.
 
-[The inventory check](check_body.py) compares the table with the phase
+[The inventory check](../hosts/body.rs) compares the table with the phase
 witnesses, native consumers, delegation, serialized tags and interpreter
 dispatches. It checks that a serializer arm writes its own tag. For
 native Rust dispatches it reads the outer arm patterns in formatted
@@ -390,7 +390,7 @@ This proves termination and the same result for any enumeration of the
 rows. The effect loop sees earlier insertions in the same pass. The
 constraint loop reads a snapshot. The theorem covers both.
 
-The [native comparison](check_propagation.py) extracts the propagation
+The [native comparison](../native/backend.rs) extracts the propagation
 part of `compute_effects`, including initialization and final labels,
 and all of `propagate_exact_constraints`. It compares both against
 [Lean's results](PropagationExamples.lean) on every graph and seed set
@@ -467,7 +467,7 @@ binary64 therefore agree. Signed zero has its own token.
 These claims assume a host implementation that realizes the declared
 role, including subnormals and signed zero. A typeclass or protocol
 constraint alone cannot enforce that property. The
-[comparison](check_numbers.py) constructs exact decimal midpoints using
+[comparison](../native/evaluation.rs) constructs exact decimal midpoints using
 integers. At each finite exponent field of each width it exercises an
 even and odd lower endpoint and the carry to the next exponent, both
 signs, the tie and both sides. [Rust](numbers.rs) checks the 41,436
@@ -520,7 +520,7 @@ itself escaped, so it cannot start an escape in the next iteration.
   the decoded parts therefore gives the original JSON, even across a
   split inside a JSON escape. JSON decoding then recovers the value.
 
-[The executable check](check_strings.py) extracts the rendering functions.
+[The executable check](../native/backend.rs) extracts the rendering functions.
 [Independent readers](strings.rs) consume their output for every Unicode
 scalar followed by a digit, including the two ends of each control range.
 They also check chunk boundaries through a supplementary character and
@@ -573,7 +573,7 @@ are three shortcuts in [the classifier](../../../kio-rs/src/backends/boolean.rs)
 
 The `operators` theorem covers the priority of overlapping rules and the
 ordinary conditional. It allows unrelated computations in both arms.
-[The comparison](check_boolean.py) compiles the Rust classifier and
+[The comparison](../native/backend.rs) compiles the Rust classifier and
 checks all 216 triples of two literals, three binding names and a call.
 These realize every combination of the tests the classifier performs.
 The check compares the identity of the surviving operand as well as
@@ -666,7 +666,7 @@ constructor returns the original expression, and the Boolean operations
 use [their own staging](#boolean-control-flow). These cases rely on
 the declared product representation and on each projection being local.
 
-The [classifier comparison](check_recovery.py) runs the production
+The [classifier comparison](../native/solver.rs) runs the production
 arity, pair recognition and operand reads on all type and value orders
 up to one beyond the longest intrinsic call. It also checks nested
 products, redundant wrappers, malformed calls and qualified paths.
@@ -700,7 +700,7 @@ Consequently `local_capture` reduces the answer for a newly bound tail
 to a free occurrence of its name. This works with an empty scope and
 with an enclosing scope in which the new node is fresh.
 
-The [comparison](check_recovery.py) extracts the unary function test,
+The [comparison](../native/solver.rs) extracts the unary function test,
 intrinsic and handler tests, parameter iterators, recursive scan and
 memo lookup. It models literal leaves as inert and omits variants
 uninhabited in Prime. The [driver](recovery.rs) queries nested nodes in
@@ -865,7 +865,7 @@ interpretation of the pairs and any representation satisfying `Encoding`.
   that the terminal binding receives the whole remaining value. This is
   also true when that value is itself another sum.
 
-[The extraction](check_branches.py) takes the match methods from the
+[The extraction](../native/branches.rs) takes the match methods from the
 compiler and supplies [symbolic children](branch_native.rs). It uses a
 distinct payload type at every slot, checks the active local on entry
 to each body and checks the environment after the match. The inputs use
@@ -897,7 +897,7 @@ payload decoders and runtimes.
 ### From nested calls to delivered dispatch
 
 Give every variant the same type `A`. A call to the wrong handler will
-typecheck. [Build a package](branch_packages.py) whose three-way instance
+typecheck. [Build a package](../hosts/branches.rs) whose three-way instance
 has this body.
 
 ```kio
@@ -917,7 +917,7 @@ remaining value to `h3`. Repeat with the same types and payloads,
 rotating just the calls to `h2`, `h3`, `h1`. The [driver](BranchExamples.lean)
 requires the decoded dispatch to agree with its own order and reject
 the other order. Run both versions for two, three, five, eleven and
-seventeen arms. [Build each](host_packages.py) with the ordinary
+seventeen arms. [Build each](../hosts/readers/mod.rs) with the ordinary
 compiler through to the files on disk.
 
 Read the parameter order, scrutinee, binder, callee and actual argument
@@ -1000,7 +1000,7 @@ so splitting on slash and decoding each segment recovers the input
 segment is free of underscores. Decoding either separator preserves
 it, so it cannot appear inside a rendered segment in that case.
 
-[The comparison](check_spelling.py) compiles the Rust validators and
+[The comparison](../native/backend.rs) compiles the Rust validators and
 the component, path and module-key builders. It exercises all strings of
 length zero through six over `a`, `z`, `A`, `0`, underscore and slash,
 then covers every ASCII letter in longer names and paths. The Rust
@@ -1014,7 +1014,7 @@ subtraction by 32 in the proof. This correspondence concerns source
 identifiers. Generated names require their own namespace argument.
 
 For a nonempty list of these cased paths, put a distinct separator symbol
-between adjacent paths. The [Verus check](../../verus/public-identity/check.py)
+between adjacent paths. The [Verus check](../../verus/public-identity/check.rs)
 reads the byte escapes and the separator from the Rust source. Underscore
 becomes `_u`, slash becomes `_s` and the separator becomes `__`. Other
 bytes map to their character code points. `first` shows that equal output
@@ -1292,7 +1292,7 @@ than the remaining distance. `projected` shows that the resulting path
 selects the field at the requested index of every row of length at
 least two.
 
-[The compiler comparison](check_receivers.py) takes the actual location,
+[The compiler comparison](../native/backend.rs) takes the actual location,
 claim builder and overlap predicate. It compares the value path, type
 path and complete ordered constraints at 2,049 locations, including both
 final and internal slots. It also compares all 35,721 ordered pairs of 189
@@ -1402,7 +1402,7 @@ uses only compact keys in the allocation bound, since some also occur
 in the readable prefix. Count illegal keys such as a single underscore
 among the exclusions.
 
-[The comparison](check_bounded.py) checks 5,016 choices of stem, budget,
+[The comparison](../native/backend.rs) checks 5,016 choices of stem, budget,
 separator and ordinal against Rust, including Haskell filename checks
 and the Java readable prefix. It compares compact names at width and
 word boundaries, and independently enumerates the entire folded set
@@ -1410,7 +1410,7 @@ through three bytes. It also exercises the last representable ordinal
 in both branches that produce Java names. A change of alphabet, owner
 or digest-based relocation needs its own collision check.
 
-The [comparison](check_allocation.py) compiles the production allocation
+The [comparison](../native/backend.rs) compiles the production allocation
 function. It checks the exact spelling for each identity and the ordered
 list of failures against Lean. Three requests have independently chosen
 preferred keys. All eight possible sets of competing pairs are covered,
@@ -1840,7 +1840,7 @@ leaf spelling. A duplicate site fails preparation. Looking up the same
 site returns the stored callable together with its origin. The public
 name is a separate, native key. To instantiate the proof, follow it
 through the wrapper or field to that same function, then read its body
-and result conversion. The [file readers](check_projections.py) do this
+and result conversion. The [file readers](../hosts/projections.rs) do this
 for projections. The argument requires that both renderers enumerate
 the active owners and implement their respective operations faithfully.
 In particular it does not grant meaning to a cast just because its
@@ -1964,7 +1964,7 @@ the tag of a sum with identical payload types.
 
 ### Reading a declaration and its implementation
 
-The [projection comparison](check_projections.py) builds a package and reads
+The [projection comparison](../hosts/projections.rs) builds a package and reads
 the generated files. For instance, `choose211[A][B](_p0: B, _p1: A) -> A`
 returns `_p1`. The first type variable describes the second value. Returning
 the first one violates the signature even if both values use one runtime
@@ -2017,7 +2017,7 @@ fixed. Each reader follows a particular emitted form.
   quantifiers to the inputs and result. Check binder identities against
   the serialized signature and the public declaration. Read
   the Java type variables and cast or the independent Python stub.
-  Follow the [loaded body](host_packages.py) through the entry point.
+  Follow the [loaded body](../hosts/readers/mod.rs) through the entry point.
   In Python check that the result of JSON decoding goes straight to
   package construction and that the public factory uses that package.
   In Java read only the chunks of the builder that initializes the
@@ -2230,7 +2230,7 @@ own type plan. Other backends do not dispatch through this Java table.
    thrown exception exits before any further call. No assertion about
    a forged runtime image or an arbitrary host cast is needed.
 
-The [reader](check_projections.py) generates one and two consecutive
+The [reader](../hosts/projections.rs) generates one and two consecutive
 type stages, with distinct and shared plans. It recovers the interfaces
 by their actual Java parameter and result types, follows the invoked
 registration blocks and checks every key against the serialized bodies.
@@ -2310,7 +2310,7 @@ generation also requires distinct bounded private names. The other five
 hosts do not use this planner to identify a generic stage. Their value
 and type stages follow the [execution argument](#evaluating-a-call).
 
-[The comparison](check_carriers.py) extracts the planner, kind walk,
+[The comparison](../native/backend.rs) extracts the planner, kind walk,
 scope filtering, identity writer and hexadecimal encoding. It checks
 [Lean inputs](CarrierExamples.lean) against flat applications, shared
 leaves, nested stages and identical source binder names. The comparison
@@ -2404,7 +2404,7 @@ parameter `from_canonical_source_params` takes either a singleton,
 the rest of the spine or the empty range for an implicit unit.
 If there are no parameters, the loop builds no ranges. The validation
 checks the arity, slot count, range endpoints and product shells.
-[The comparison](check_packets.py) compiles the Rust spine walks, slot
+[The comparison](../hosts/packets.rs) compiles the Rust spine walks, slot
 choice, layout constructors and validator. It checks both kinds of empty call and
 every nonempty cut for product trees of depth at most three over unit
 and a type variable, 5,172 layouts in total. Distinct leaf positions
@@ -2445,7 +2445,7 @@ edge. It cannot decide this by examining the next value. For example,
 a type argument instantiated with another product introduces no new
 edge in the original access.
 
-The [Verus comparison](../../verus/either-tail-capture/check.py) verifies
+The [Verus comparison](../../verus/either-tail-capture/check.rs) verifies
 `nth_product_slot_ty_for_arity` from [reconstruction](../../../kio-rs/src/backends/reconstruct.rs).
 It uses the same recursive specification as the [sum lookup](../../verus/either-tail-capture/README.md#recovering-the-payload-type-at-the-emitter)
 with the binary constructor set to product. A successful step to the
@@ -2510,7 +2510,7 @@ The inventory key contains the module and the declaration. Extension
 preserves each old selection while retaining its bridge membership
 (`stable`). A second module with the same leaf name cannot redirect it.
 
-[The Rust comparison](check_nominal.py) compiles the actual bridge glob
+[The Rust comparison](../native/nominal.rs) compiles the actual bridge glob
 walk, inventory insertion, export test, member selection and payload
 projection. It uses one declaration per module and compares 54 rows,
 including scoped members. It runs each row with literal, single-segment
@@ -2530,7 +2530,7 @@ For example, a body can construct through two aliases and return a value
 whose public type names the newtype directly. Neither intermediate module
 needs to be in the bridge for that use. Writing the outer alias in the
 public signature also exposes its dependencies. The package checker
-then requires all three modules. [The compiler comparison](check_nominal.py)
+then requires all three modules. [The compiler comparison](../frontends/nominal.rs)
 removes each module in turn and checks which declaration is missing.
 It also changes the owner to a same-named newtype with the same payload
 and checks that the original result type rejects it.
@@ -2728,7 +2728,7 @@ the transfer bound, and takes the maximum for successive invocations.
 This explains the [limit on re-entry](../../../specs/language.md)
 without assuming an unbounded host stack.
 
-[The comparison](check_loop.py) uses four members and varies each of
+[The comparison](../frontends/loops.rs) uses four members and varies each of
 the three transfers between a jump and a saved operation. Distinct
 opaque functions mark entry and resumption. At each budget from zero
 through seven, compare exhaustion or the ordered residual result with
@@ -2826,14 +2826,14 @@ the same signature. By `History.stable`, the key still selects that owner,
 even when other entries disappear. Apply `run` to the new pages. The
 caller reads exactly the earlier signature and executes the current
 implementation. The results of the two builds can differ. To check
-this distinction, the [projection comparison](check_projections.py)
+this distinction, the [projection comparison](../hosts/projections.rs)
 changes the returned input under a sealed signature. It checks that
 the signature still passes and that the recorded and fresh builds
 now both select the new input.
 
 The public reader premise includes manifest selection, module visibility,
 typing and native interpretation. A private file opened by name cannot
-establish it. The [projection comparison](check_projections.py) checks
+establish it. The [projection comparison](../hosts/projections.rs) checks
 these specific parts of publication on both builds before reading the
 argument and result slots.
 
@@ -2861,7 +2861,7 @@ argument and result slots.
 
 To reach those methods the caller must also be able to construct the
 package. For these probes there are no host declarations to supply.
-Follow the [factory](host_packages.py) from its public signature to the
+Follow the [factory](../hosts/readers/mod.rs) from its public signature to the
 receiver on which the methods operate.
 
 - Calling JavaScript’s `create()` supplies an empty host. TypeScript’s
@@ -3214,7 +3214,7 @@ manifest does not carry any wrapper expression.
    qualified projection. A right angle ends one unless it belongs to
    a return arrow. The [Verus proof](../../verus/rust-callbacks/angle.rs.in)
    counts opens minus non-arrow closes from the wrapper's own opening
-   byte. It proves that the [production loop](../../verus/rust-callbacks/check.py)
+   byte. It proves that the [production loop](../../verus/rust-callbacks/check.rs)
    returns the first close restoring balance or reports absence exactly
    when all nonempty prefixes have positive depth. The extraction
    combines adjacent arms for the same byte into a conditional with
@@ -3283,8 +3283,8 @@ inverse then gives the original spellings. The argument uses the ASCII
 name grammar. It also applies to the identities in serialized bodies
 that share this encoder.
 
-[The spelling comparison](check_spelling.py) runs the production encoder,
-including its qualified name accessors. [The site comparison](check_packets.py)
+[The spelling comparison](../native/backend.rs) runs the production encoder,
+including its qualified name accessors. [The site comparison](../hosts/packets.rs)
 also reads the factories and Python package. It checks both directions
 of each exposed nominal operation against the payload reached through
 the actual key. The same names in two modules have different payload
@@ -3301,7 +3301,7 @@ leaves each inactive site absent and each live site paired with its own
 argument groups and result index. `checkedSite` connects this lookup to
 the actual arguments under the stage alignment condition below.
 
-[The compiler comparison](check_packets.py) builds two modules with the
+[The compiler comparison](../hosts/packets.rs) builds two modules with the
 same names and different product widths. Two newtypes in each module use
 the same member names. It checks all twelve plans per target. For JS and
 TS it pairs the emitted key with each callee. For Python it records which
@@ -3327,7 +3327,7 @@ for the complete invocation, including intervening type stages
 returned callback is checked as a result and acquires its own domain
 when invoked.
 
-[The packet comparison](check_packets.py) compiles the domain loop from
+[The packet comparison](../hosts/packets.rs) compiles the domain loop from
 `host_check_plan` together with the layout constructor. Each trial puts
 two value stages with distinct slot identities around a type stage.
 Compare the grouped ids and the parameter count with the public packet.

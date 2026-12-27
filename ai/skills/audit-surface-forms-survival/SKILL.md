@@ -6,7 +6,7 @@ allowed-tools: Read, Grep, Glob, Bash
 
 # Kio' boundary audit
 
-AGENTS.md § Universal rules — Kio' is a strict subset of Kio, Surface forms must not survive into Kio', Calls are typed from their resolved types, never declaration side channels, Phase artifacts cannot inherit authority from their producer, and Compile-time evaluation observes phase boundaries are the headline rules. This skill audits the kio-rs front-end, phase-artifact authority, compile-time evaluator entry points, and post-typecheck recovery pass to verify seven related properties:
+AGENTS.md § Universal rules — Kio' is a strict subset of Kio, Surface forms must not survive into Kio', [Calls and function reflection follow semantic types](../audit-spec-drift/SKILL.md#semantic-function-reflection), Phase artifacts cannot inherit authority from their producer, and Compile-time evaluation observes phase boundaries are the headline rules. This skill audits the kio-rs front-end, phase-artifact authority, compile-time evaluator entry points, and post-typecheck recovery pass to verify seven related properties:
 
 1. **Kio' adds nothing to Kio.** Every spelling, identifier class, declaration/import form, typing rule, and runtime meaning accepted as Kio' is accepted with the same meaning by the full Kio pipeline. Kio' is a restriction, never a privileged compiler dialect.
 2. **No surface-only form survives into Kio'.** The AST that reaches the Prime phase contains only Kio' constructs.

@@ -1,6 +1,9 @@
 //! Verify the tool, its manager and its companions once per selected endpoint.
 use super::{Environment, Host, Installation, Origin, local::Tool};
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
 pub(crate) enum Helper {
@@ -35,6 +38,36 @@ pub struct Pin {
 }
 
 impl Pin {
+    /// A required host check first tries compatible local tools. If discovery
+    /// fails, use the supported upper endpoint and the usual installation offer.
+    pub(crate) fn for_check(
+        repo: &Path,
+        host: &Host,
+        range: &super::Support,
+        helper: Option<Helper>,
+    ) -> Result<Installation, String> {
+        let store = super::store::resolve(repo)?;
+        let pin = Pin {
+            host: host.name,
+            id: range.upper(host.latest),
+        };
+        let verify = || pin.verify_with(repo, &store, helper);
+        let tool = match verify() {
+            Ok(tool) => tool,
+            Err(problem) => {
+                install_pins(repo, [(pin, helper)].into(), &problem)?;
+                verify()?
+            }
+        };
+        if !range.accepts(&tool.version) {
+            return Err(format!(
+                "unsupported {} version {}",
+                host.name, tool.version
+            ));
+        }
+        Ok(tool)
+    }
+
     pub(super) fn restriction(self) -> Option<&'static str> {
         // The historical runtime is accepted only for a trusted offline
         // host fixture. Ordinary ES2020 cases use the embedded engine.
@@ -110,16 +143,47 @@ pub(crate) fn install_pins(
     super::install_missing(repo, &commands, problem)
 }
 
+pub(crate) struct CargoHelper {
+    pub rust: Environment,
+    plugin: PathBuf,
+    cargo: PathBuf,
+    command: &'static str,
+}
+
+impl CargoHelper {
+    // Cargo can find a different plugin under CARGO_HOME before searching
+    // PATH. Keep the caller's Cargo settings and pass the selected tool the
+    // arguments and CARGO executable it would receive from Cargo.
+    pub(crate) fn scheduled(&self, launcher: &Path) -> Command {
+        let mut child = Command::new(launcher);
+        self.rust.apply(&mut child);
+        child
+            .args(["exec", "--"])
+            .arg(&self.plugin)
+            .arg(self.command)
+            .env("CARGO", &self.cargo);
+        child
+    }
+}
+
 /// Verify the report plugin in the helper directory and select its compiler
 /// from the pinned Rust installation.
-pub(crate) fn cargo_helper(repo: &Path, helper: &'static str) -> Result<Environment, String> {
+pub(crate) fn cargo_helper(repo: &Path, helper: &'static str) -> Result<CargoHelper, String> {
     let store = super::store::resolve(repo)?;
     let rust = super::CATALOG.get("rust").expect("Rust is a core tool");
     let pin = Pin {
         host: rust.name,
         id: rust.latest,
     };
-    prepare(repo, &store, &[pin], Some(Helper::Cargo(helper)))
+    let rust = prepare(repo, &store, &[pin], Some(Helper::Cargo(helper)))?;
+    Ok(CargoHelper {
+        plugin: rust.companion(helper)?,
+        cargo: rust.companion("cargo")?,
+        command: helper
+            .strip_prefix("cargo-")
+            .ok_or("invalid Cargo helper")?,
+        rust,
+    })
 }
 
 fn prepare(

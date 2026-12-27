@@ -187,6 +187,7 @@ fn verify(
     tool: &Tool,
     bin: &Path,
     chosen: &[(&str, &Path)],
+    mypy: Option<&str>,
 ) -> Option<(Version, Environment)> {
     let environment = Environment::prepare(host, executable(bin, tool.command)?, &order(chosen)?)?;
     let run = |dir: &Path, name: &str, flag: &str| {
@@ -200,8 +201,14 @@ fn verify(
         let output = run(dir, name, "--version")?;
         if name == "node" {
             Tool::for_host("js")?.version(&output)?;
-        } else if name == "mypy" && !output.starts_with("mypy ") {
-            return None;
+        } else if name == "mypy" {
+            let mut words = output.split_whitespace();
+            let (Some("mypy"), Some(version)) = (words.next(), words.next()) else {
+                return None;
+            };
+            if mypy.is_some_and(|pin| version != pin) {
+                return None;
+            }
         }
     }
     Some((version, environment))
@@ -253,7 +260,17 @@ impl Search {
         helper: Option<super::verified::Helper>,
     ) -> Result<Vec<Installation>, String> {
         let tool = Tool::for_host(host).ok_or_else(|| format!("no local probe for {host}"))?;
-        self.candidates(host, tool, helper)
+        self.candidates(host, tool, helper, None)
+    }
+
+    pub(crate) fn python_stubs(&self, mypy: &str) -> Result<Vec<Installation>, String> {
+        let tool = Tool::for_host("python").ok_or("missing Python probe")?;
+        self.candidates(
+            "python",
+            tool,
+            Some(super::verified::Helper::Mypy),
+            Some(mypy),
+        )
     }
 
     pub(crate) fn guide(&self, host: &'static str) -> Result<Vec<Installation>, String> {
@@ -262,7 +279,7 @@ impl Search {
         if host == "java" {
             tool.helpers = &[];
         }
-        self.candidates(host, tool, None)
+        self.candidates(host, tool, None, None)
     }
 
     fn candidates(
@@ -270,6 +287,7 @@ impl Search {
         host: &'static str,
         tool: Tool,
         helper: Option<super::verified::Helper>,
+        mypy: Option<&str>,
     ) -> Result<Vec<Installation>, String> {
         let helpers: Vec<_> = tool
             .helpers
@@ -319,7 +337,7 @@ impl Search {
             let mut chosen = vec![(tool.command, bin)];
             chosen.extend(tool.siblings.iter().map(|&name| (name, bin)));
             if let Some((version, environment)) = with_helpers(&helpers, &mut chosen, &|tools| {
-                verify(host, &tool, bin, tools)
+                verify(host, &tool, bin, tools, mypy)
             }) {
                 versions.entry(version).or_insert(environment);
             }

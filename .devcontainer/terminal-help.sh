@@ -31,7 +31,7 @@ _kio_devcontainer_target_help() {
     available=$("$ci" toolchain list --format=ids 2>/dev/null) || available=
   fi
 
-  printf '\nKio devcontainer: the minimal toolchain is installed. Add proof tools or other backends as needed.\n'
+  printf '\nKio devcontainer: the minimal toolchain is installed. Use --core for Python, Firefox and proof tools.\n'
   if [ -n "$available" ]; then
     printf 'Compatible local host tools: %s\n' "${installed:-check with kio-ci toolchain list}"
     printf 'Available backends: %s\n' "$available"

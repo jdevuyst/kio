@@ -1,0 +1,2 @@
+`apply_via` leaves the type arguments of `run_fn` implicit.
+Kio′ requires explicit type arguments.

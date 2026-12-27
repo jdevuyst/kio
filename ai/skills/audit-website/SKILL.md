@@ -69,9 +69,9 @@ When built output exists under `website/.vitepress/dist`, run `cd website && npm
 
 The smoke must fail on visible Kiodoc fence attributes (`{ignore}`, `{variant=...}`), unresolved intra-doc references, unrewritten `../specs` / `../test-data` links, missing local href targets or handbook fragments (including explicit anchors), missing representative docs pages, missing wasm artifacts, or representative Kio blocks without `language-kio` and `kio-*` spans.
 
-## 9. V1 scope marker
+## 9. Rendered snippets
 
-V1 has no run buttons and no Kiodoc Phase 2 run-marker schema. Do not require run-marker checks until that feature lands.
+Check that a paired snippet displays the code and author-provided output without a per-snippet Run button, as [Kiodoc](../../../specs/kiodoc.md) specifies.
 
 ## 10. Landing-page visual review
 

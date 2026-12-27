@@ -239,9 +239,16 @@ pub(in crate::checks) fn github(root: &Path) -> Verdict {
         cmd.arg(format!("ci/infra/{script}.cjs")).args(options);
         tools.check(script, cmd);
     }
-    let mut yaml = Command::new("yamllint");
-    yaml.arg(".github");
-    tools.check("yamllint", yaml);
+    let mut yaml = Command::new("ryl");
+    yaml.args([
+        "check",
+        "--offline",
+        "--no-cache",
+        "-c",
+        ".ryl.toml",
+        ".github",
+    ]);
+    tools.check("ryl", yaml);
     report(
         format!(
             "checked {} workflows, contribution policy, release automation and YAML",

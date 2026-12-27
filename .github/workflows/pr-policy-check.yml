@@ -404,10 +404,12 @@ jobs:
                     `A maintainer should read it before applying the \`${runLabel}\` ` +
                     `label to run the case.`);
                 }
-                if (has('KNOWN_FAILING')) {
-                  if (entries.find(e => e.name === 'KNOWN_FAILING').size !== 0) {
-                    failures.push('KNOWN_FAILING must be an empty marker.');
+                for (const marker of ['KNOWN_FAILING', 'IS_KIO_PRIME', 'run.test-only']) {
+                  if (has(marker) && entries.find(e => e.name === marker).size !== 0) {
+                    failures.push(`${marker} must be an empty marker.`);
                   }
+                }
+                if (has('KNOWN_FAILING')) {
                   warnings.push(
                     `This is a bug reproducer (\`KNOWN_FAILING\`): it's expected to ` +
                     `fail until a maintainer fixes the underlying bug, and the CI gate ` +

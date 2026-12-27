@@ -125,6 +125,8 @@ fn python_clients_resolve_mypy_without_adding_it_to_ordinary_cases() {
     assert!(clients.local_inventory(&search).unwrap().is_empty());
     program(&helper, "mypy", "cannot launch", 1);
     assert!(clients.local_inventory(&search).unwrap().is_empty());
+    program(&helper, "mypy", "mypy", 0);
+    assert!(clients.local_inventory(&search).unwrap().is_empty());
     program(&helper, "mypy", "mypy 2.4.0", 0);
     let tools = clients.local_inventory(&search).unwrap();
     assert_eq!(tools.len(), 1);

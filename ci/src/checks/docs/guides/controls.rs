@@ -1,10 +1,11 @@
 //! A successful guide alone cannot show that its check would catch a bad
 //! example. Exercise the actual checkers in independent scratch packages.
 use super::{
-    Client, Page, Path, Result, Snapshot, Verdict, Work, page::Snippet, schedule_root, select_tool,
-    store, write,
+    Client, Page, Path, Result, Selection, Snapshot, Tools, Verdict, Work, page::Snippet,
+    schedule_root, write,
 };
-use crate::toolchain::local::Search;
+
+pub(in crate::checks) const HOSTS: [&str; 2] = ["ts", "python"];
 
 fn rejects<T>(label: &str, result: Result<T>, diagnostic: &str) -> Result<()> {
     match result {
@@ -83,13 +84,14 @@ fn python(client: &Client<'_>, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(in crate::checks) fn check(root: &Path, tools: &Snapshot) -> Verdict {
+pub(in crate::checks) fn check(root: &Path, tools: &Snapshot, selected: &Tools) -> Verdict {
     let work = Work::acquire(&schedule_root(root)?)?;
-    let search = Search::from_system(&store::resolve(root)?);
     let dir = tools.directory().join("guide-controls");
-    for lang in ["ts", "python"] {
-        let (baseline, tool) = select_tool(&search, lang)?;
-        let tool = tool.ok_or_else(|| format!("missing required {lang} toolchain"))?;
+    for lang in HOSTS {
+        let Selection { baseline, tool } = &selected.0[lang];
+        let tool = tool
+            .as_ref()
+            .ok_or_else(|| format!("missing required {lang} toolchain"))?;
         let client = Client {
             work: &work,
             tools,

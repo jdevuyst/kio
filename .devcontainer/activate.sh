@@ -10,7 +10,7 @@ case $- in
   *i*)
     _kio_checkout=$(git rev-parse --show-toplevel 2>/dev/null) || _kio_checkout=
     if [ -n "$_kio_checkout" ] && [ -d "$_kio_checkout/kio-rs" ]; then
-      PATH="$_kio_checkout/kio-rs/target/release:$_kio_checkout/kio-rs/target/debug:$PATH"
+      PATH="$_kio_checkout/kio-rs/target/debug:$_kio_checkout/ci/target/debug:$PATH"
       export PATH
     fi
     unset _kio_checkout ;;

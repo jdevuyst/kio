@@ -148,6 +148,11 @@ go during unrelated work only once its assigned checks succeeded, logs
 are retained and no retry or reader needs it. Protect failed cases, shared
 inputs, requested logs and supervision records.
 
+For [website browser checks](../../topics/local-tools.md#website-browser-tasks),
+keep requested captures and preserve failure reports and screenshots until
+diagnosis is complete. Verify the run owns any leftover profile and private
+home and the browser has exited before reclaiming them.
+
 ## Containers and VMs
 
 Check [machine records](../../topics/scratchpad.md#ci-machines), including

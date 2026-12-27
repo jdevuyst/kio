@@ -92,7 +92,7 @@ a list of arguments commutes with splitting off the formals. The
 original typing derivation suffices to recover both the tree and the
 bounded measure in either mode (`preserved`).
 
-[The compiler comparison](../../verification/lean/KioSurface/check_aliases.py)
+[The compiler comparison](../../verification/lean/frontends/aliases.rs)
 tries each of eight local types as both initial and recursive fuel. It
 also tests twelve expressions across modules, before and after adding
 declarations and an import and changing the order of independent types.
@@ -158,7 +158,7 @@ word limit, including when a saved callback outlives its original invocation.
 
 ### What runs against the implementation
 
-[Verus](../../verification/verus/structural-fuel/check.py) checks the
+[Verus](../../verification/verus/structural-fuel/check.rs) checks the
 extracted value, projected-type and reflected-type loops against recursive definitions
 for arbitrary finite inputs. At each loop head the weight already counted
 plus the weight of the pending trees must give the original answer.
@@ -181,7 +181,7 @@ the constructor inventories. Negative controls drop fields and arguments,
 miscount holes, open a nested handle, use entry rules on a recursive edge,
 ignore a redirection or local binder, lose weight or weaken either bound.
 
-The [comparison](../../verification/lean/KioSurface/check_fuel.py) compiles
+The [comparison](../../verification/lean/native/fuel.rs) compiles
 the actual value and projected-type walkers with small observation fixtures.
 [Lean](../../verification/lean/KioSurface/FuelExamples.lean) supplies 34
 inputs including the largest representable measure and its successor, all
@@ -234,7 +234,7 @@ The [primitive inventory](../../verification/lean/KioSurface/inventory.rs)
 is compiled against the production `ComptimeBuiltin` enum. Its exhaustive
 match separates type names, finite operations, binder and branch builders,
 conditional thunks, folds and structural recursion. The
-[comparison](../../verification/lean/KioSurface/check_fuel.py) compiles
+[comparison](../../verification/lean/native/fuel.rs) compiles
 the evaluator's dispatch predicates and tests them on every variant.
 For example, only the binder guard should select `TermLet`.
 If it also matches a fold, an earlier return can hide the overlap when
@@ -256,7 +256,7 @@ untouched suffix. The callback cannot replace the iterator.
 
 ### Branch callbacks and residual expressions
 
-The [continuation check](../../verification/verus/structural-fuel/branches.py)
+The [continuation check](../../verification/verus/structural-fuel/branches.rs)
 extracts `Finish` and the match in `Finish::resume`. Its
 [Verus condition](../../verification/verus/structural-fuel/branches.rs.in)
 uses distinct identities for operands, names and types when they differ.
@@ -335,7 +335,7 @@ Induction on the view proves agreement of the accumulating walk with the
 recursive specification for every starting prefix. Each continuation
 descends to a strict subview. On success the callback trace therefore
 visits exactly the specified identities in order (`completes`).
-[The comparison](../../verification/lean/KioSurface/check_extraction.py)
+[The comparison](../../verification/lean/native/evaluation.rs)
 runs both Rust extractors on 1,456 views with distinct identities, mixing
 products, sums and binders above blocked heads, atoms and paths. It
 supplies the observations at each node. A neutral binding and an
@@ -354,7 +354,7 @@ contains every input in order (`order`). If every call on a computable
 accumulator returns a computable accumulator, the loop returns after
 exactly the specified number of direct callbacks (`total`).
 
-[The comparison](../../verification/lean/KioSurface/check_fold.py) compiles
+[The comparison](../../verification/lean/native/evaluation.rs) compiles
 the extracted Rust iterator, initial and resumed calls, suffix frame and
 first-fault recorder. The driver supplies a fixed handler and checks each
 argument packet, final value, saved suffix, first fault and stack balance.
@@ -404,7 +404,7 @@ result would fit after some arguments have been consumed.
   gives no machine bound. The [structural measure](../../kio-rs/src/normalization/structural_recursion.rs)
   checks its own additions and can return an unavailable measurement.
 
-[Verus](../../verification/verus/structural-fuel/check.py) checks the
+[Verus](../../verification/verus/structural-fuel/check.rs) checks the
 increment under its bound and the evaluator's subtraction for all operand
 sizes. After unfolding a reflected type, only a path with one segment can
 refer to a local variable. If the environment binds it, applying `k`
@@ -432,7 +432,7 @@ clears the slot even on unwinding. The proof treats the order of map
 updates under the lock as the sequence of events. Filtering the sequence
 by thread gives exactly that thread's final frame (`isolation`).
 
-[The comparison](../../verification/lean/KioSurface/check_operations.py)
+[The comparison](../../verification/lean/native/evaluation.rs)
 uses the Rust map and operation guards, with distinct small values for
 results and faults. Each of the 15,625 six-event sequences runs through
 both finish methods. A request to close an empty stack does nothing in

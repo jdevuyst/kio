@@ -5,14 +5,8 @@ set -eu
 
 scratch=$PWD
 cd "$scratch/workdir"
-python3 - <<'PY'
-from pathlib import Path
-path = Path("testapi/main.kio")
-source = path.read_bytes()
-needle = b"/// EXPORT-DOC main."
-assert source.count(needle) == 1
-path.write_bytes(source.replace(needle, needle + b" big.Int.\rCR-DOC remains commentary."))
-PY
+"${KIO_CASE_TOOL:?}" docs inject testapi/main.kio '/// EXPORT-DOC main.' \
+  '" big.Int.\rCR-DOC remains commentary."'
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
 javadoc -quiet -Xdoclint:all,-missing -d "$scratch/docs" out/java/native_docs/*.java >"$scratch/javadoc.log" 2>&1 || {
@@ -20,73 +14,40 @@ javadoc -quiet -Xdoclint:all,-missing -d "$scratch/docs" out/java/native_docs/*.
   exit 1
 }
 
-python3 - "$scratch" <<'PY'
-from pathlib import Path
-import re
-import sys
-scratch = Path(sys.argv[1])
-documentation = "\\n".join(p.read_text() for p in (scratch / "docs").rglob("*.html"))
-for marker in ["EXPORT-DOC","FIRST-SAME-DOC","SECOND-SAME-DOC","HOST-FN-DOC","HOST-GENERIC-DOC","OPAQUE-DOC","GENERIC-DOC","EXISTENTIAL-DOC","CR-DOC","NEWTYPE-DOC"]:
-    assert re.search(r"(?<![A-Z-])" + re.escape(marker) + r"(?![A-Z-])", documentation), marker
-for marker in ("PRIVATE-DOC", "MODULE-DOC", "UNBRIDGED-DOC"):
-    assert marker not in documentation, marker
-assert "HOST-TYPE-DOC" not in documentation
-def method(page, selector):
-    html = (scratch / "docs/native_docs" / page).read_text()
-    match = re.search(r'<section class="detail" id="' + re.escape(selector) + r'">(.*?)</section>', html, re.S)
-    assert match, (page, selector)
-    return match.group(1)
-for module, marker, other in (("main", "FIRST-SAME-DOC", "SECOND-SAME-DOC"),
-                              ("other", "SECOND-SAME-DOC", "FIRST-SAME-DOC")):
-    selected = method("NativeDocs.Testapi." + module.capitalize() + ".html", "same()")
-    assert marker in selected and other not in selected, module
-opaque = (scratch / "docs/native_docs/Shapes.Testapi.Opaque.html").read_text()
-assert "OPAQUE-DOC" in opaque and "GENERIC-DOC" not in opaque
-for carrier, marker in (("Testapi.Box.Storage", "HOST-GENERIC-DOC"),
-                        ("Testapi.Box", "HOST-GENERIC-DOC"),
-                        ("Testapi.Token", "NEWTYPE-DOC"),
-                        ("Testapi.Wrapper", "GENERIC-DOC"),
-                        ("Testapi.Packed", "EXISTENTIAL-DOC")):
-    page = (scratch / "docs/native_docs" / ("Shapes." + carrier + ".html")).read_text()
-    selected = re.search(r'<section class="class-description" id="class-description">(.*?)</section>', page, re.S)
-    assert selected and marker in selected.group(1), carrier
-for carrier, note in (("Testapi.Retired.Gone.Storage", "Storage operations for this exact host declaration."),
-                      ("Testapi.Retired.Gone", "Exact constructor marker for `testapi/retired.Gone` (arity 1; kinds: *).")):
-    page = (scratch / "docs/native_docs" / ("Shapes." + carrier + ".html")).read_text()
-    selected = re.search(r'<section class="class-description" id="class-description">(.*?)</section>', page, re.S)
-    assert selected, carrier
-    selected = selected.group(1)
-    assert note in selected, (carrier, selected)
-    assert "@Deprecated" in selected, (carrier, selected)
-    assert "Retained only for source compatibility after removal at contract v2." in selected, (carrier, selected)
-PY
+"${KIO_CASE_TOOL:?}" docs markers html "$scratch/docs" \
+  --require EXPORT-DOC FIRST-SAME-DOC SECOND-SAME-DOC HOST-FN-DOC HOST-GENERIC-DOC \
+    OPAQUE-DOC GENERIC-DOC EXISTENTIAL-DOC CR-DOC NEWTYPE-DOC \
+  --forbid PRIVATE-DOC MODULE-DOC UNBRIDGED-DOC HOST-TYPE-DOC
+pages="$scratch/docs/native_docs"
+"${KIO_CASE_TOOL:?}" docs section javadoc-method "$pages/NativeDocs.Testapi.Main.html" \
+  'same()' FIRST-SAME-DOC -- SECOND-SAME-DOC
+"${KIO_CASE_TOOL:?}" docs section javadoc-method "$pages/NativeDocs.Testapi.Other.html" \
+  'same()' SECOND-SAME-DOC -- FIRST-SAME-DOC
+"${KIO_CASE_TOOL:?}" docs text "$pages/Shapes.Testapi.Opaque.html" OPAQUE-DOC -- GENERIC-DOC
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/Shapes.Testapi.Box.Storage.html" \
+  class-description HOST-GENERIC-DOC
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/Shapes.Testapi.Box.html" \
+  class-description HOST-GENERIC-DOC
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/Shapes.Testapi.Token.html" \
+  class-description NEWTYPE-DOC
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/Shapes.Testapi.Wrapper.html" \
+  class-description GENERIC-DOC
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/Shapes.Testapi.Packed.html" \
+  class-description EXISTENTIAL-DOC
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/Shapes.Testapi.Retired.Gone.Storage.html" \
+  class-description 'Storage operations for this exact host declaration.' '@Deprecated' \
+  'Retained only for source compatibility after removal at contract v2.'
+# The Javadoc includes literal backticks around the retired type name.
+# shellcheck disable=SC2016
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/Shapes.Testapi.Retired.Gone.html" \
+  class-description 'Exact constructor marker for `testapi/retired.Gone` (arity 1; kinds: *).' '@Deprecated' \
+  'Retained only for source compatibility after removal at contract v2.'
 
 cp -R . "$scratch/plain"
-python3 - "$scratch/plain" <<'PY'
-from pathlib import Path
-import sys
-for path in Path(sys.argv[1]).rglob("*.kio"):
-    path.write_bytes(b"\n".join(line for line in path.read_bytes().split(b"\n")
-                               if not line.lstrip().startswith(b"///")))
-PY
+"${KIO_CASE_TOOL:?}" docs strip "$scratch/plain"
 (
   cd "$scratch/plain"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 )
-python3 - "$scratch/plain/out/java" <<'PY'
-from pathlib import Path
-import re
-import sys
-def tree(root):
-    return {p.relative_to(root): p.read_text() for p in root.rglob("*.java")}
-def without_documentation(source):
-    source = re.sub(r"/\*\*.*?\*/", "", source, flags=re.S)
-    return "\n".join(line for line in source.splitlines() if line.strip())
-documented = tree(Path("out/java"))
-plain = tree(Path(sys.argv[1]))
-assert documented and documented.keys() == plain.keys()
-for path in documented:
-    assert not re.search(r"[A-Z]+(?:-[A-Z]+)*-DOC", plain[path]), path
-    assert without_documentation(documented[path]) == without_documentation(plain[path]), path
-PY
+"${KIO_CASE_TOOL:?}" docs compare java out/java "$scratch/plain/out/java"
 printf 'native java docs verified\n'

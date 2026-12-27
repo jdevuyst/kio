@@ -1,2 +1,3 @@
 * text=auto eol=lf
 test-data/goldens/00_success/exec_dyn_load_string_escapes/expected.stdout -text
+test-data/goldens/00_success/exec_read_ascii_line_stdin/input.stdin -text whitespace=-blank-at-eol

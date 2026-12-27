@@ -114,7 +114,10 @@ For one-time warmup, use a narrow build-only command matching the intended check
 
 `sccache` is still useful, but it does not replace `target/`: a warm sccache with an empty `target/` still has to rebuild and link local crate artifacts, test harnesses, and feature configurations. For repeated checks in one warm worktree, do not force `CARGO_INCREMENTAL=0` unless measurement says it helps; that setting favors cross-worktree sccache reuse over Cargo's local incremental rebuilds. Clear `target/` only for disk pressure or a specific stale-artifact investigation.
 
-If a launched `cargo` build, test, or `ci/` script becomes redundant, kill the specific process you launched by PID. Letting an obsolete run finish burns local CPU and memory, and blanket name-matches such as `pkill -f cargo` can terminate unrelated work in another worktree.
+Before stopping redundant work, identify the run and its children. Follow
+[the cancellation checks](local-ci.md#stop-the-line-on-failures) and verify
+that its workers have exited. A launcher can exit while a compiler is
+still running. Avoid name-based signals that could stop another checkout.
 
 ## Cache visibility
 

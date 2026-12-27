@@ -440,7 +440,7 @@ proves termination. Every complete walk therefore gives precisely the
 sequence in §4.3, even when an earlier argument or a left component is
 itself a pair. Component comparison is a separate operation.
 
-[The comparison driver](../../verification/lean/KioSurface/check_equiv.py)
+[The comparison driver](../../verification/lean/frontends/equiv.rs)
 compiles the extracted Rust loop and cursor against test values. It checks
 the exact source indices, injected comparison faults and argument streams
 against Lean. The model takes residual values as given. Its grouping
@@ -481,7 +481,7 @@ when the canonical trees agree (`alpha`, `canonical`). Using these trees
 as keys in §5.7 proves the one-class criterion for this representation
 (`alpha_classes`). Equal interpretations alone do not imply equal trees.
 
-[The executable comparison](../../verification/lean/KioSurface/check_residual.py)
+[The executable comparison](../../verification/lean/native/comparison.rs)
 extracts the Rust operations for entering and restoring a branch, orienting
 the maps and comparing atom names. A driver supplies the tree traversal
 and checks both the result and remaining state, including exchanges of the

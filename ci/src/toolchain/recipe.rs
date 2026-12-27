@@ -50,6 +50,10 @@ impl Config {
         }
         Ok(v.to_owned())
     }
+
+    pub(super) fn contains(&self, name: &str) -> bool {
+        self.declared["tools"].get(name).is_some() || self.locked["tools"].get(name).is_some()
+    }
 }
 
 // mise writes comma-separated component and target sets in sorted order.

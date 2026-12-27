@@ -62,7 +62,7 @@ channel implementations, or require results after `Stop`.
 
 ## Production-linked check
 
-`prepare_scheduling_proof.py` reads the live branches of `worker.rs` and checks
+`schedule.rs` reads the live branches of `worker.rs` and checks
 both result consumers in `mod.rs`. Its projection uses value IDs for exact
 roots and focuses, logical maps for the locked registry and per-root debounce
 map, and a sequence for the worker backlog. Removing a registry ID uses map
@@ -77,7 +77,7 @@ eligibility predicates; the loop-to-map argument is the first two points
 above. Source fences tie the claims to the cancellation message's request
 root and ID, focused preserving mode, the watermark update after admission,
 and the forwarding of the exact request removed at a deadline.
-[Extraction and source fences](prepare_scheduling_proof.py)
+[Extraction and source fences](schedule.rs)
 
 The contracts range over arbitrary pending maps, retained leases and worker
 backlogs. Two independent scopes preserve both work items and every prior

@@ -20,6 +20,7 @@ brush-builtins = { version = "0.3.0", default-features = false, features = [
 ] }
 brush-core = "0.6.0"
 brush-parser = "0.5.0"
+fancy-regex = "0.20.2"
 tokio = { version = "1", features = ["rt", "process", "time"] }
 kio-ci-scheduler = { path = "infra/kio-ci-scheduler-rs" }
 kio-prime-check = { path = "infra/kio-prime-check-rs" }

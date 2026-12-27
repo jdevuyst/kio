@@ -66,10 +66,8 @@ Discharged pattern — multi-reading resolution over the parser-validated module
 
 Run `git log --since="3 months ago" -- specs/ kio-rs/src/` and look at commits that introduced features touching resolution, dispatch, inference, or import. For each:
 
-- Does the commit message or the spec section it lands state the open-world argument explicitly?
-- If not, derive it yourself and flag the missing argument.
-
-The AGENTS.md rule is: "When sketching a feature that touches name resolution, imports, dispatch, or inference, state the open-world argument explicitly." A landed feature with no recorded argument is a finding regardless of whether the feature is actually fine.
+- Look for the explicit open-world argument in the design record, commit, specification or supporting evidence. Check it against the implementation.
+- If the argument is missing from the available record, report the gap and reconstruct the argument. Distinguish a missing record from a counterexample.
 
 ## 4. Scope check
 

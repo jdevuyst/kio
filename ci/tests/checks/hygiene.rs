@@ -93,10 +93,12 @@ fn workspace_selection_can_isolate_a_failure_without_running_cargo() {
         "kio-rs",
         "kio-ci",
         "kio-ci-scheduler-rs",
-        "kio-test-runner-rs",
+        "kio-test-runner-rs/common",
+        "kio-test-runner-rs/python",
         "kio-repl-wasm",
         "kio-gen-rs",
         "kio-prime-check-rs",
+        "verification",
     ] {
         let leaf = format!("hygiene/{name}");
         assert_eq!(list.lines().filter(|l| *l == leaf).count(), 1);
@@ -121,6 +123,7 @@ fn scheduler_and_runner_workspaces_preserve_all_invocations() {
     for path in [
         "ci/infra/kio-test-runner-rs",
         "ci/infra/kio-ci-scheduler-rs",
+        "verification",
         "kio-repl-wasm",
     ] {
         fs::create_dir_all(p.0.join(path)).unwrap();
@@ -132,6 +135,9 @@ fn scheduler_and_runner_workspaces_preserve_all_invocations() {
             r#"#!/bin/sh
 set -eu
 test "$KIO_CI_SCHEDULE_HELD" = work,cargo,compiler
+if [ "$*" = 'test --no-default-features --features python' ]; then
+    test "$(python3 --version)" = 'Python 1.0.0'
+fi
 printf '%s %s\n' "${0##*/}" "$*" >> calls
 if [ "$1" = "$FAIL" ]; then echo 'forced failure' >&2; exit 4; fi
 "#,
@@ -174,12 +180,25 @@ if [ "$1" = "$FAIL" ]; then echo 'forced failure' >&2; exit 4; fi
         text
     };
     let calls = |dir: &str| fs::read_to_string(p.0.join(dir).join("calls")).unwrap();
-    run("hygiene/kio-ci-scheduler-rs", "");
+    for (leaf, dir) in [
+        (
+            "hygiene/kio-ci-scheduler-rs",
+            "ci/infra/kio-ci-scheduler-rs",
+        ),
+        ("hygiene/verification", "verification"),
+    ] {
+        run(leaf, "");
+        assert_eq!(
+            calls(dir),
+            "cargo fmt --check\ncargo clippy --locked --all-targets -- -D warnings\ncargo test --locked\n"
+        );
+    }
+    let group = "hygiene/kio-test-runner-rs";
     assert_eq!(
-        calls("ci/infra/kio-ci-scheduler-rs"),
-        "cargo fmt --check\ncargo clippy --locked --all-targets -- -D warnings\ncargo test --locked\n"
+        p.test(&["preview", group], 0),
+        format!("{group}/common\n{group}/python\n")
     );
-    run("hygiene/kio-test-runner-rs", "");
+    run(&format!("{group}/common"), "");
     let runners = calls("ci/infra/kio-test-runner-rs");
     let mut expected = "cargo fmt --check\n".to_string();
     for (op, tail) in [("clippy", " --all-targets -- -D warnings"), ("test", "")] {
@@ -188,12 +207,19 @@ if [ "$1" = "$FAIL" ]; then echo 'forced failure' >&2; exit 4; fi
             .map(|h| h.name)
             .chain(["dyn-load-prime"])
         {
+            if op == "test" && host == "python" {
+                continue;
+            }
             expected.push_str(&format!(
                 "cargo {op} --no-default-features --features {host}{tail}\n"
             ));
         }
     }
     assert_eq!(runners, expected);
+    super::bootstrap::proof_tools(&p);
+    run(&format!("{group}/python"), "");
+    expected.push_str("cargo test --no-default-features --features python\n");
+    assert_eq!(calls("ci/infra/kio-test-runner-rs"), expected);
     run("hygiene/kio-repl-wasm", "");
     assert_eq!(
         calls("kio-repl-wasm"),
@@ -317,8 +343,53 @@ fn coverage_report_runs_the_measured_kio_with_an_uninstrumented_companion() {
         fs::set_permissions(p.0.join(path), fs::Permissions::from_mode(0o755)).unwrap();
     };
     exe(
+        ".toolchains/rustup/fixture-component",
+        r#"#!/bin/sh
+set -eu
+root="$RUSTUP_HOME/toolchains/test"
+case "$*" in
+  'component add llvm-tools --toolchain 1.0.0')
+    dir="$root/lib/rustlib/fixture/bin"
+    mkdir -p "$dir"
+    for tool in llvm-cov llvm-profdata; do
+      printf '%s\n' '#!/bin/sh' 'test "$*" = --version && echo LLVM' > "$dir/$tool"
+      chmod +x "$dir/$tool"
+    done
+    echo llvm-tools-fixture > "$root/installed" ;;
+  'component list --installed --toolchain 1.0.0') cat "$root/installed" ;;
+  *) exit 42 ;;
+esac
+"#,
+    );
+    exe(
+        ".toolchains/rustup/toolchains/test/bin/rustc",
+        r#"#!/bin/sh
+case "$*" in
+  '--print target-libdir') echo "$RUSTUP_HOME/toolchains/test/lib/rustlib/fixture/lib" ;;
+  *) echo 'rustc 1.0.0 test' ;;
+esac
+"#,
+    );
+    exe(
         ".toolchains/mise/helpers/installs/cargo-cargo-llvm-cov/bin/cargo-llvm-cov",
-        "#!/bin/sh\nexit 1\n",
+        r#"#!/bin/sh
+set -eu
+if test "$*" = "llvm-cov --version"; then echo "cargo-llvm-cov 1.0.0"; exit 0; fi
+test "$CARGO" = "$RUSTUP_HOME/toolchains/test/bin/cargo"
+test -f "$CARGO_HOME/bin/cargo-llvm-cov"
+case "$*" in
+    'llvm-cov --release show-env --export-prefix')
+        test "$CARGO_LLVM_COV_SETUP" = no
+        test "$LLVM_COV" = "$RUSTUP_HOME/toolchains/test/lib/rustlib/fixture/bin/llvm-cov"
+        test "$LLVM_PROFDATA" = "$RUSTUP_HOME/toolchains/test/lib/rustlib/fixture/bin/llvm-profdata"
+        echo "export RUSTFLAGS='-C instrument-coverage'"
+        echo "export CARGO_LLVM_COV_TARGET_DIR='$CARGO_TARGET_DIR'"
+        echo "export LLVM_PROFILE_FILE='$CARGO_TARGET_DIR/kio-%m.profraw'" ;;
+    'llvm-cov --release report --lcov --failure-mode=any')
+        printf 'SF:lib.rs\nLF:10\nLH:5\nend_of_record\n' ;;
+    *) exit 75 ;;
+esac
+"#,
     );
     let ci = env!("CARGO_BIN_EXE_kio-ci");
     let setup = p
@@ -332,17 +403,61 @@ fn coverage_report_runs_the_measured_kio_with_an_uninstrumented_companion() {
         .output()
         .unwrap();
     assert!(setup.status.success(), "{setup:?}");
+    // Cargo dispatch prefers a user-installed plugin over the verified PATH.
+    exe(
+        "user-home/bin/cargo-llvm-cov",
+        "#!/bin/sh\necho wrong-plugin >&2\nexit 78\n",
+    );
+    let root = p.0.join(".toolchains/rustup/toolchains/test");
+    let installed = root.join("installed");
+    assert!(
+        installed.is_file(),
+        "coverage setup must install llvm-tools"
+    );
+    let check_missing = |name: &str| {
+        for args in [
+            &[
+                "toolchain",
+                "verify",
+                "rust",
+                "--helpers=cargo:cargo-llvm-cov",
+            ][..],
+            &[
+                "report",
+                "run",
+                "kio-gen-coverage-delta",
+                "--count=0",
+                "--impls=js",
+            ],
+        ] {
+            let missing = p.command(ci).args(args).output().unwrap();
+            assert!(
+                !missing.status.success()
+                    && String::from_utf8_lossy(&missing.stderr).contains(name),
+                "{args:?}: {missing:?}"
+            );
+            assert!(
+                !p.0.join("scratchpad/reports/kio-gen-coverage-delta")
+                    .exists()
+            );
+        }
+    };
+    fs::write(&installed, "rustc-fixture\n").unwrap();
+    check_missing("llvm-tools");
+    assert_eq!(fs::read_to_string(&installed).unwrap(), "rustc-fixture\n");
+    fs::write(&installed, "llvm-tools-fixture\n").unwrap();
+    let tool = root.join("lib/rustlib/fixture/bin/llvm-profdata");
+    let saved = root.join("saved");
+    fs::rename(&tool, &saved).unwrap();
+    check_missing("llvm-profdata");
+    assert!(!tool.exists());
+    fs::rename(&saved, &tool).unwrap();
     exe(
         ".toolchains/rustup/toolchains/test/bin/cargo",
         r#"#!/bin/sh
 set -eu
 case "$*" in
-    'llvm-cov --release show-env --export-prefix')
-        echo "export RUSTFLAGS='-C instrument-coverage'"
-        echo "export CARGO_LLVM_COV_TARGET_DIR='$CARGO_TARGET_DIR'"
-        echo "export LLVM_PROFILE_FILE='$CARGO_TARGET_DIR/kio-%m.profraw'" ;;
-    'llvm-cov --release report --lcov --failure-mode=any')
-        printf 'SF:lib.rs\nLF:10\nLH:5\nend_of_record\n' ;;
+    'llvm-cov '*) exec "$CARGO_HOME/bin/cargo-llvm-cov" "$@" ;;
     'build --release --locked --bin kio')
         test "$RUSTFLAGS" = '-C instrument-coverage'
         mkdir -p "$CARGO_TARGET_DIR/release"
@@ -419,6 +534,11 @@ printf '{"package":"demo","root":"%s","warnings":[],"operational":{}}\n' "$PWD" 
         ])
         .env("PATH", path)
         .env("KIO_PRIME_BIN", "ignored")
+        .env("CARGO_HOME", p.0.join("user-home"))
+        .env("CARGO", "unrelated")
+        .env("CARGO_LLVM_COV_SETUP", "yes")
+        .env("LLVM_COV", "unrelated")
+        .env("LLVM_PROFDATA", "unrelated")
         .env("KIO_CI_SCHEDULE_READINESS", "SKIP")
         .output()
         .unwrap();
@@ -428,9 +548,17 @@ printf '{"package":"demo","root":"%s","warnings":[],"operational":{}}\n' "$PWD" 
         .unwrap()
         .unwrap()
         .path();
-    let logs = ["baseline-goldens.log", "compiler-build.log"]
+    let logs = ["show-env.log", "baseline-goldens.log", "compiler-build.log"]
         .map(|file| fs::read_to_string(evidence.join(file)).unwrap_or_default());
     assert!(out.status.success(), "{out:?}\n{logs:?}");
+    assert!(logs[1].contains("Selected 2 checks."), "{}", logs[1]);
+    let summary = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        summary.matches("5 of 10 lines (50.0000%)").count(),
+        2,
+        "{summary}"
+    );
+    assert!(summary.contains("+0.0000 percentage points"), "{summary}");
 }
 
 #[cfg(unix)]
@@ -757,7 +885,7 @@ esac
 "#,
     );
     fs::set_permissions(p.0.join("bin/cargo"), fs::Permissions::from_mode(0o755)).unwrap();
-    for name in ["-leading space.kio", "invalid.kio", "test-data/skipped.kio"] {
+    for name in ["-leading space.kio", "test-data/skipped.kio"] {
         p.put(name, "");
     }
     p.git(&["add", "--", "."]);
@@ -799,7 +927,7 @@ esac
     run("preview", 0);
     assert!(!calls.exists());
     let success = run("run", 0);
-    assert!(success.contains("2 canonical, 1 non-parsing"), "{success}");
+    assert!(success.contains("2 canonical"), "{success}");
     assert_eq!(fs::read_to_string(&calls).unwrap(), "build\n");
     let exe = fs::read_to_string(p.0.join("kio-rs/cli")).unwrap();
     assert!(!std::path::Path::new(&exe).exists());
@@ -814,7 +942,8 @@ esac
     p.put("README.md", "~~~kio\n// incomplete\n~~~\n");
     p.put("docs/stale", "");
     p.put("stale.kio", "");
-    p.git(&["add", "--", "stale.kio"]);
+    p.put("invalid.kio", "");
+    p.git(&["add", "--", "stale.kio", "invalid.kio"]);
     p.put("docs/guides/builtin-modules.md", "wrong\n");
     let errors = run("run", 1);
     for expected in [
@@ -823,6 +952,7 @@ esac
         "kio doc fmt --check failed",
         "beta: out/rust/src/lib.rs changed between cold builds at line 2",
         "non-canonical tracked source: stale.kio",
+        "kio fmt --check invalid.kio failed",
         "builtin-modules.md is stale",
     ] {
         assert!(errors.contains(expected), "{errors}");
@@ -1108,7 +1238,7 @@ fn editor_refresh_uses_the_active_launcher_or_bootstraps_once() {
         .join(hook);
     p.put(hook, &fs::read_to_string(&path).unwrap());
     p.put("kio-rs/Cargo.toml", "");
-    for script in ["on-create.sh", "update-content.sh"] {
+    for script in ["on-create.sh", "update-content.sh", "post-attach.sh"] {
         let file = format!(".devcontainer/{script}");
         p.put(
             &file,
@@ -1127,7 +1257,11 @@ printf '%s\n' "$PWD/test launcher"
         r#"#!/bin/sh
 case "$*" in
   'toolchain install --minimal') echo install >> setup; exit "${INSTALL_EXIT:-0}" ;;
-  'toolchain env --minimal --format=sh') echo env >> setup; echo 'export CHECKED_RUST=1'; exit "${ENV_EXIT:-0}" ;;
+  'toolchain env --minimal --format=sh')
+    echo env >> setup
+    if test "${ENV_EXIT:-0}" != 0; then echo 'missing toolchain snapshot' >&2; fi
+    echo 'export CHECKED_RUST=1'
+    exit "${ENV_EXIT:-0}" ;;
 esac
 test "$CHECKED_RUST" = 1 && test -f Cargo.toml || exit 20
 printf '%s\n' "$@" >> ../invocations
@@ -1159,26 +1293,40 @@ exit "$RESULT"
         let out = p
             .command("sh")
             .arg(format!(".devcontainer/{script}.sh"))
+            .env("KIO_DEVCONTAINER_VSIX", p.0.join("absent.vsix"))
             .env("INSTALL_EXIT", install)
             .env("ENV_EXIT", export)
             .env("RESULT", "0")
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(expected), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
     };
     invoke("on-create", "21", "0", 21);
-    invoke("update-content", "0", "22", 22);
+    let refresh = invoke("update-content", "0", "22", 22);
+    assert!(!refresh.contains("sh .devcontainer/update-content.sh"));
     assert!(fs::read(p.0.join("invocations")).unwrap().is_empty());
     invoke("on-create", "0", "0", 0);
-    invoke("update-content", "0", "0", 0);
     let log = |name: &str| fs::read_to_string(p.0.join(name)).unwrap();
-    assert_eq!(log("bootstraps"), "ready\n".repeat(5));
-    assert_eq!(
-        log("setup"),
-        "install\ninstall\nenv\ninstall\nenv\ninstall\nenv\nenv\n"
+    assert_eq!(log("setup"), "install\ninstall\nenv\ninstall\nenv\n");
+    assert_eq!(log("invocations"), "exec\ncargo\nfetch\n");
+
+    p.put("setup", "");
+    p.put("invocations", "");
+    let error = invoke("post-attach", "0", "23", 23);
+    assert!(error.contains("missing toolchain snapshot"), "{error}");
+    assert!(
+        error.contains("sh .devcontainer/update-content.sh"),
+        "{error}"
     );
+    assert_eq!(log("setup"), "env\n");
+    assert!(log("invocations").is_empty());
+    invoke("update-content", "0", "0", 0);
+    invoke("post-attach", "0", "0", 0);
+    assert_eq!(log("bootstraps"), "ready\n".repeat(7));
+    assert_eq!(log("setup"), "env\ninstall\nenv\nenv\n");
     assert_eq!(
         log("invocations"),
-        "exec\ncargo\nfetch\nexec\ncargo\nbuild\n--tests\nexec\ncargo\nbuild\n--bin\nkio\n"
+        "exec\ncargo\nbuild\n--bin\nkio\n".repeat(2)
     );
 }

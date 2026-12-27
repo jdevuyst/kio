@@ -47,7 +47,7 @@ or full dynamic-Prime coverage.
 - **AGENTS.md § Universal rules — "Bugs surface; never hide them."** The violation tests: a bug-exposing case deleted, skipped, or bucket-demoted instead of staying in place as a failing case (the error buckets, a `case.txt` naming the bug, or a contrib `KNOWN_FAILING` marker are the sanctioned forms); or a backend dropped from a case's `build { ... }` block instead of the backend being made capable.
 - **AGENTS.md § Universal rules — "Goldens demonstrate behavior, not workarounds."** The violation test: a case's source carries scaffolding a user wouldn't naturally write — explicit annotations dodging an inference gap, a polymorphic newtype split monomorphic, monomorphisation skipping a codegen path, `alias` scaffolding peers don't carry — present only to make a failing backend pass.
 
-This skill also enforces two further universal rules on the corpora it audits: **AGENTS.md § Universal rules — "No partial implementations"** (a castle- or POC-discovered bug is fixed in the same change and pinned by a focused regression golden) and **AGENTS.md § Universal rules — "Per-backend limitations: only the genuinely impossible, mutual-cited"** (a per-backend opt-out that defangs the cross-backend consistency promise without the required matching spec/guide banners and emitter citation is a finding).
+Check each POC discovery against the dedicated regression rule in AGENTS.md. The [castle contract](../../../test-data/castles/README.md) also requires a focused golden in the same change as the fix. For any backend opt-out, verify the required matching spec and guide banners and the emitter citation.
 
 Check that each `KIO_TEST_WARNING_INPUT=emitted-prime` invocation recompiles
 unmodified compiler output. Authored or edited inputs, including hand-written
@@ -573,63 +573,24 @@ Private helpers do not need `///`. If an item is not worth documenting for copya
 
 Deduplicate symlinked shared files by canonical realpath before reporting, so one shared module produces one finding:
 
+Run the [shared inventory](poc.rs) from the repository root. It also checks
+library imports and reports sizes for POC 3 and 4.
+
 ```sh
-python3 - <<'PY'
-from pathlib import Path
-import os
-import re
-import sys
-
-dependency_roots = set()
-for dep in Path("test-data/poc").glob("*/workdir/**/*.dep.kio"):
-    dependency_roots.add(dep.parent / dep.name.removesuffix(".dep.kio"))
-
-paths = []
-seen = set()
-for path in sorted(Path("test-data/poc").glob("*/workdir/**/*.kio")):
-    if path.name.endswith((".pkg.kio", ".sig.kio", ".dep.kio")):
-        continue
-    if "/demo/" in path.as_posix():
-        continue
-    if path.name == "testapi.kio" or "/testapi/" in path.as_posix():
-        continue
-    if any(path.is_relative_to(root) for root in dependency_roots):
-        continue
-    real = Path(os.path.realpath(path))
-    if real in seen:
-        continue
-    seen.add(real)
-    paths.append(path)
-
-public_decl = re.compile(r"^pub\s+(?:pure\s+)?(?:fn|type|lit|op|op_macro|op_var|macro|rec)\b")
-failures = []
-
-for path in paths:
-    lines = path.read_text().splitlines()
-    for index, line in enumerate(lines):
-        if re.match(r"^mod\b", line):
-            if index == 0 or not lines[index - 1].lstrip().startswith("///"):
-                failures.append((path, index + 1, "missing module-level /// docs"))
-            break
-    else:
-        failures.append((path, 1, "missing module directive"))
-
-    for index, line in enumerate(lines):
-        if public_decl.match(line):
-            if index == 0 or not lines[index - 1].lstrip().startswith("///"):
-                failures.append((path, index + 1, line.strip()))
-
-for path, line, message in failures:
-    print(f"{path}:{line}: {message}")
-
-sys.exit(1 if failures else 0)
-PY
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  printf 'Temporary directory: %s\n' "$work" >&2
+  ci/target/debug/kio-ci exec --toolchain=rust -- rustc --edition=2024 ai/skills/audit-corpus/poc.rs -o "$work/poc"
+  "$work/poc" corpus
+)
 ```
 
-This textual scan is a candidate inventory, not a Kio parser. Manually check
-scoped visibility, recursive-group members, multiline declarations and doc
-attachment against the current declaration structure; an absent regex hit does
-not exempt an exported item.
+Review the listed rehost targets. Only declarations serving as host adapters
+are exempt. Check the public API of a module that also serves other purposes.
+Check scoped visibility, recursive groups, multiline declarations and doc
+attachment by hand. The inventory can miss declarations split across lines.
 
 ### POC 3. No `__intrinsics__` (library POCs)
 
@@ -637,35 +598,8 @@ Library POCs must not import `__intrinsics__` from their own root library or dem
 
 Materialized dependency roots named by `*.dep.kio` are out of scope for this POC-owned scan; those modules are audited at their source package. For example, a library POC may carry a materialized `macros/` dependency whose own worked-example package imports `__intrinsics__`.
 
-```sh
-python3 - <<'PY'
-from pathlib import Path
-import sys
-
-workdir = Path("test-data/poc/<topic>/workdir")
-if (workdir.parent / "WORKED_EXAMPLE").exists():
-    sys.exit(0)
-
-dependency_roots = {dep.parent / dep.name.removesuffix(".dep.kio") for dep in workdir.rglob("*.dep.kio")}
-failures = []
-
-for path in sorted(workdir.rglob("*.kio")):
-    if path.name.endswith((".pkg.kio", ".sig.kio", ".dep.kio")):
-        continue
-    if path.name == "testapi.kio" or "/testapi/" in path.as_posix():
-        continue
-    if any(path.is_relative_to(root) for root in dependency_roots):
-        continue
-    for line_no, line in enumerate(path.read_text().splitlines(), start=1):
-        if line == "import __intrinsics__;":
-            failures.append((path, line_no))
-
-for path, line_no in failures:
-    print(f"{path}:{line_no}: imports __intrinsics__")
-
-sys.exit(1 if failures else 0)
-PY
-```
+Review the import findings from the inventory in POC 2. Include demos and
+exclude test API scaffolding. Check multiline and grouped imports by hand.
 
 Worked-example POCs are exempt from the library-surface contract — their subject is a language mechanism demonstrated end-to-end, not a drop-in API. A worked example may still import `__intrinsics__` when the intrinsics surface is its subject; finding an `__intrinsics__` import in a marked case is expected, not a violation. (A worked example need not import intrinsics — the current `hkt` POC demonstrates the HKT vocabulary entirely in surface forms.)
 
@@ -697,30 +631,9 @@ The shared contract sets size guardrails:
 - 15 to 30 `equiv` blocks (see § POC 5 below).
 - Primary library source size 400 to 800 lines (1000 ceiling for tree-backed structures like `vec` / `dict`).
 
-```sh
-python3 - <<'PY'
-from pathlib import Path
-import re
-
-workdir = Path("test-data/poc/<topic>/workdir")
-dependency_roots = {dep.parent / dep.name.removesuffix(".dep.kio") for dep in workdir.rglob("*.dep.kio")}
-
-def owned_root_source(path: Path) -> bool:
-    if path.name.endswith((".pkg.kio", ".sig.kio", ".dep.kio")):
-        return False
-    if "/demo/" in path.as_posix():
-        return False
-    return not any(path.is_relative_to(root) for root in dependency_roots)
-
-sources = [path for path in sorted(workdir.rglob("*.kio")) if owned_root_source(path)]
-text = "\n".join(path.read_text() for path in sources)
-print("ops", len(re.findall(r"^pub op ", text, flags=re.M)))
-print("fns", len(re.findall(r"^(pub fn|fn) ", text, flags=re.M)))
-print("equivs", len(re.findall(r"^equiv ", text, flags=re.M)))
-for path in sources:
-    print(path, len(path.read_text().splitlines()))
-PY
-```
+Use the per-file line counts and per-package totals from POC 2 to find
+candidates. Inspect grouped declarations and distinguish private helpers
+from public functions before judging the size of a library.
 
 A count outside the guardrails is a finding, but not a hard one — the contract says "stop when the next entry wouldn't add anything new." A module 50 lines over the ceiling on a single justified addition is fine; a module hitting the floor because half the obvious operations are missing is a finding.
 
@@ -930,7 +843,7 @@ The orchestrator resolves compiler/runner artifacts using the shared tooling and
 
 ### Castle 8. Castle-discovered bugs have focused regression goldens
 
-When a castle exposes a Kio bug, AGENTS.md § Universal rules requires the fix to land in the same change with a **focused regression golden** under `test-data/goldens/` that exercises the bug's shape directly — the castle is never the only coverage for the bug, and the bug is never papered over in the castle source. This is the hardest check to mechanize (it asks about history, not current files), so it is a manual review backed by signals:
+When a castle exposes a Kio bug, the [castle contract](../../../test-data/castles/README.md) requires the fix to land in the same change with a **focused regression golden** under `test-data/goldens/` that exercises the bug's shape directly — the castle is never the only coverage for the bug, and the bug is never papered over in the castle source. This is the hardest check to mechanize (it asks about history, not current files), so it is a manual review backed by signals:
 
 - For any castle whose `README.md` § "What this adds to the corpus" names a compiler shape it was the first to stress (e.g. `maze_replay` cites `rec(loop)` recursion in a `match` clause body), check that a focused golden under `test-data/goldens/00_success/` (or the relevant exit-code bucket) exercises that shape directly. `maze_replay`'s `rec`-in-`match`-clause shape is pinned by `test-data/goldens/00_success/exec_rec_in_match_clause/`.
 - Walk the castle-track commits (`git log -- test-data/castles/`) and confirm any "Fix …" commit that landed alongside a castle also added a `test-data/goldens/` case.

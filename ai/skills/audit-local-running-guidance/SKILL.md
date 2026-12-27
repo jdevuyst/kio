@@ -560,10 +560,19 @@ in the following situations.
 
 - For release preparation, follow the [dependency and compatibility review](../audit-upgrade-deps/SKILL.md#4-advisory-disposition-and-release-coherence)
   first. Check the tool versions behind earlier results before reusing them.
-- With no recent results, expect an offer of a full audit with optional reports
-  left out by default. For a compiler change, expect a performance comparison
-  after audit fixes and a local gate on the resulting tree. Allow an earlier
-  baseline when the workload could change.
+- With no recent results, expect a standard audit recommendation for routine
+  work and a thorough one for release preparation. For a compiler change,
+  expect a performance comparison after audit fixes and a local gate on the
+  resulting tree. Allow an earlier baseline when the workload could change.
+- Trace the [audit modes](../audit/SKILL.md#choose-a-mode) without starting
+  any campaigns. Check a bare request, an ambiguous “full” request and an
+  explicit mode with a report excluded. A slow machine should change the cost
+  estimate without silently shrinking the evidence required. Try an extreme
+  run with too few completed mutation verdicts. Expect an inconclusive
+  result, elapsed time and the estimated cost of useful completion.
+- Compare an unchanged proof with current evidence against a changed proof
+  with only older results. Expect review in both cases and fresh checks for
+  the affected change. Neither case alone requests a full test gate.
 - With a recent audit, performance comparison and full local gate sampling
   discovered backends, expect the agent to report and reuse all three when
   inputs are unchanged.
@@ -690,6 +699,10 @@ Run two `--jobs=1` commands sharing two work slots. Check that each uses
 one worker and both can hold a slot together. An inherited single slot
 must still constrain `--jobs=2`. Verify that `--scheduler-compiler-jobs` sets
 the shared limit once and a second run can join without resetting it.
+Run `kio-ci scratchpad path` from the primary checkout and a subdirectory
+of a linked checkout with spaces in its path. Check that both return the
+same absolute path even before the scratchpad exists, without creating
+anything. Reports and temporary runs remain local to their checkout.
 Exercise the scheduler from two linked worktrees. Verify a single queue
 under the primary checkout's [machine directory](../../topics/scratchpad.md#ci-machines),
 no new files in Git metadata and no trace unless requested. Check a named

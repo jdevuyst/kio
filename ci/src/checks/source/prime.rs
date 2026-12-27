@@ -2,12 +2,7 @@
 //! package or an interrupted fetch must not change a tracked verdict.
 use super::Mode;
 use kio_ci_scheduler::Work;
-use std::{
-    collections::BTreeSet,
-    fs, io,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 pub(super) fn tracked(work: &Work, dir: &Path, mode: Mode) -> Result<(), String> {
     let case = dir.parent().expect("case workdir");
@@ -44,10 +39,7 @@ fn verify(
     include: impl Fn(&Path) -> Result<bool, String>,
 ) -> Result<(), String> {
     let case = dir.parent().expect("case workdir");
-    let mut files = Vec::new();
-    discover(dir, dir, &mut Vec::new(), &mut files)
-        .map_err(|e| format!("cannot discover sources in {}: {e}", dir.display()))?;
-    files.sort();
+    let files = super::files::collect(dir, super::files::Purpose::Prime)?;
 
     let mut found = false;
     let mut rejection = None;
@@ -116,42 +108,6 @@ fn git_matches(work: &Work, case: &Path, relative: &Path) -> Result<bool, String
             String::from_utf8_lossy(&output.stderr)
         )),
     }
-}
-
-fn discover(
-    root: &Path,
-    dir: &Path,
-    ancestors: &mut Vec<PathBuf>,
-    files: &mut Vec<PathBuf>,
-) -> io::Result<()> {
-    let target = dir.canonicalize()?;
-    if ancestors.contains(&target) {
-        return Err(io::Error::other(format!(
-            "directory cycle at {}",
-            dir.display()
-        )));
-    }
-    ancestors.push(target);
-    for item in fs::read_dir(dir)? {
-        let item = item?;
-        let name = item.file_name();
-        if dir == root && name == "out" {
-            continue;
-        }
-        let path = item.path();
-        let metadata = fs::metadata(&path)
-            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-        if metadata.is_dir() {
-            discover(root, &path, ancestors, files)?;
-        } else if metadata.is_file()
-            && name.as_encoded_bytes().ends_with(b".kio")
-            && !name.as_encoded_bytes().ends_with(b".pkg.kio")
-        {
-            files.push(path);
-        }
-    }
-    ancestors.pop();
-    Ok(())
 }
 
 fn regular_module(source: &str) -> bool {

@@ -95,18 +95,13 @@ impl Request {
         };
         let mut helpers = Vec::new();
         if let Some(profile) = profile {
-            let names = if os == "windows" {
-                "rust"
-            } else {
-                "js,ts,python,rust"
-            };
-            for host in languages(names.split(','))? {
+            for host in languages(profile.languages(os).iter().copied())? {
                 if !hosts.iter().any(|h| h.name == host.name) {
                     hosts.push(host);
                 }
             }
             if os != "windows" {
-                helpers.extend(profile.helpers());
+                helpers.extend(profile.helpers(&super::recipe::platform()?));
             }
         }
         if let Some(names) = extra {
@@ -248,22 +243,39 @@ mod tests {
     }
 
     #[test]
-    fn minimal_omits_only_the_proof_helpers() {
+    fn minimal_supports_editing_without_python_browser_or_proofs() {
         let minimal = Request::parse("install", &["--minimal".into()]).unwrap();
         let core = Request::parse("install", &["--core".into()]).unwrap();
-        assert_eq!(minimal.groups, core.groups);
+        let names = minimal.hosts.iter().map(|h| h.name).collect::<Vec<_>>();
         if cfg!(windows) {
+            assert_eq!(names, ["rust"]);
             assert!(minimal.helpers.is_empty());
         } else {
-            let mut combined = minimal.helpers.clone();
-            for id in ["http:kio-lean", "http:kio-verus"] {
-                assert!(!combined.contains(&id));
-                combined.push(id);
+            assert_eq!(names, ["js", "ts", "rust"]);
+            let linter = if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+                "cargo:ryl"
+            } else {
+                "github:owenlamont/ryl"
+            };
+            assert!(minimal.helpers.contains(&linter));
+            let extras = [
+                "pipx",
+                "pipx:mypy",
+                "http:kio-firefox",
+                "http:kio-lean",
+                "http:kio-verus",
+            ];
+            for id in extras {
+                assert!(!minimal.helpers.contains(&id));
+                assert!(core.helpers.contains(&id));
             }
-            assert_eq!(combined, core.helpers);
-            for id in ["http:kio-firefox", "pipx:mypy", "yamllint"] {
-                assert!(minimal.helpers.contains(&id));
-            }
+            assert!(minimal.helpers.iter().all(|h| core.helpers.contains(h)));
+            assert_eq!(core.helpers.len(), minimal.helpers.len() + extras.len());
+            let python = Request::parse("install", &["--minimal".into(), "python".into()]).unwrap();
+            assert_eq!(
+                python.hosts.iter().filter(|h| h.name == "python").count(),
+                1
+            );
         }
         for flags in [
             ["--minimal", "--core"],

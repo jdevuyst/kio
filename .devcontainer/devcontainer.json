@@ -1,12 +1,8 @@
 // Kio dev container manifest.
 //
-// Consumed by VS Code's "Dev Containers" extension and by GitHub
-// Codespaces. We pull the pre-built image from GHCR rather than
-// building the local Dockerfile here, so the image is built exactly
-// once (by `.github/workflows/devcontainer-publish.yml`) and pulled
-// by every consumer (CI Linux jobs, local "Reopen in Container",
-// Codespaces prebuilds). The Dockerfile is the source-of-truth entry
-// point: it uses the repository provisioning owner and native mise pins.
+// VS Code Dev Containers and GitHub Codespaces pull the published
+// image from GHCR. Release and standalone image publication both use
+// .github/workflows/devcontainer-candidate.yml to build and test it.
 //
 // Lifecycle hooks (onCreateCommand / updateContentCommand /
 // postAttachCommand) reconcile the mounted checkout's minimal environment, warm Cargo
@@ -30,20 +26,9 @@
   "containerEnv": {
     "CARGO_HOME": "/home/vscode/.cargo"
   },
-  // Put the built `kio` / `kio-prime` binaries on PATH so they run by
-  // name in interactive terminals after a build: activate.sh adds release
-  // then debug directories. Keep the probed shell PATH rather than replace
-  // it with the image's unactivated base PATH.
-  // `KIO_BIN` names the binary the vscode-kio extension spawns for
-  // `kio lsp` — its resolution order is `kio.server.path` → `KIO_BIN`
-  // → `PATH`. Naming it explicitly keeps the language server off the
-  // `PATH` lottery: `target/release` is first on `PATH`, so a release
-  // artifact from any past build shadows every later debug build, and
-  // `target/` is git-ignored, so nothing about pulling new sources
-  // disturbs it. `refresh-kio.sh` (run by the lifecycle hooks) builds
-  // exactly this path on every attach, which is what keeps the server
-  // in step with the checkout. A developer who wants a different
-  // server sets `kio.server.path`.
+  // Interactive terminals get the checkout's debug builds from activate.sh.
+  // Point the language server at the compiler refreshed by the lifecycle
+  // hooks even when no terminal has started. kio.server.path takes precedence.
   "remoteEnv": {
     "KIO_BIN": "${containerWorkspaceFolder}/kio-rs/target/debug/kio"
   },

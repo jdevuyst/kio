@@ -1,5 +1,5 @@
 //! Supply leaves and an observable comparison to the production grouping
-//! loop and final argument iterator extracted by check_equiv.py.
+//! loop and final argument iterator extracted by the comparison driver.
 use std::io::{self, BufRead};
 use std::rc::Rc;
 

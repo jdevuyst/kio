@@ -13,9 +13,20 @@ export GOENV=off GOEXPERIMENT='' GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMD
 export GOTMPDIR="$scratch/gotmp"
 mkdir -p probes/control "$scratch/bin"
 cp "$scratch/host/main.go" probes/control/
+set --
 for source in "$scratch/host/"*.go.txt; do
   name=${source##*/}
-  probe=probes/${name%.go.txt}
+  name=${name%.go.txt}
+  probe=probes/$name
+  case "$name" in
+    wrong_kind) diagnostic='does not satisfy.*KioIndexKind' ;;
+    private_constructor) diagnostic='Mk undefined' ;;
+    private_projector) diagnostic='Get undefined' ;;
+    hidden_witness) diagnostic='not enough type arguments|too many type arguments' ;;
+    explicit_*) diagnostic='cannot convert' ;;
+    *) diagnostic='cannot use|does not match inferred type' ;;
+  esac
+  set -- "$@" "driver/$probe" "$diagnostic"
   mkdir "$probe"
   cp "$scratch/host/main.go" "$probe/"
   cp "$source" "$probe/negative.go"
@@ -26,51 +37,7 @@ if go build -p=1 -json -o "$scratch/bin/" ./probes/... >"$scratch/build.jsonl"; 
   printf '%s\n' 'expected the invalid Go clients to fail compilation' >&2
   exit 1
 fi
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) python=python ;; *) python=python3 ;; esac
-"$python" - "$scratch/host" "$scratch/build.jsonl" <<'PYTHON'
-from collections import defaultdict
-import json
-from pathlib import Path
-import re
-import sys
-
-
-host, build_log = map(Path, sys.argv[1:])
-failures = set()
-output = defaultdict(list)
-with build_log.open(encoding="utf-8") as events:
-    for line in events:
-        event = json.loads(line)
-        package = event["ImportPath"]
-        if event["Action"] == "build-fail":
-            failures.add(package)
-        elif event["Action"] == "build-output":
-            output[package].append(event["Output"])
-
-diagnostics = {
-    "wrong_kind": "does not satisfy.*KioIndexKind",
-    "private_constructor": "Mk undefined",
-    "private_projector": "Get undefined",
-    "hidden_witness": "not enough type arguments|too many type arguments",
-}
-for source in sorted(host.glob("*.go.txt")):
-    name = source.name.removesuffix(".go.txt")
-    package = f"driver/probes/{name}"
-    if package not in failures:
-        sys.exit(f"{source.name}: expected a compile failure for {package}")
-    failures.remove(package)
-    pattern = diagnostics.get(name, "cannot use|does not match inferred type")
-    if name.startswith("explicit_"):
-        pattern = "cannot convert"
-    lines = "".join(output[package]).splitlines()
-    if not any("negative.go:" in line and re.search(pattern, line) for line in lines):
-        sys.exit(f"{source.name}: expected {pattern!r}\n" + "\n".join(lines))
-
-if failures:
-    for package in sorted(failures):
-        print("".join(output[package]), file=sys.stderr)
-    sys.exit(f"unexpected failed packages: {', '.join(sorted(failures))}")
-PYTHON
+"${KIO_CASE_TOOL:?}" inspect go-build-failures "$scratch/build.jsonl" negative.go: "$@"
 control=$scratch/bin/control
 [ -f "$control" ] || control=$control.exe
 "$control"

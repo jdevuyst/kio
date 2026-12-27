@@ -4,7 +4,14 @@ use crate::{exec::schedule_root, scratch::Scratch};
 use kio_ci_scheduler::Work;
 use std::{fs, path::Path};
 
-const GOLDENS: &str = "PASS goldens/00_success/a/full: built\nPASS goldens/00_success/a/source: checked\nPASS goldens/11_error/b/full: kio check\nPASS goldens/11_error/b/source: checked\n4 checks finished, 0 failed in 1s\n";
+const GOLDENS: &str = "\
+PASS goldens/00_success/a/full [js]: built
+PASS goldens/00_success/a/source: checked
+PASS goldens/00_success/other/source: checked
+PASS goldens/11_error/b/full: kio check
+PASS goldens/11_error/b/source: checked
+5 checks finished, 0 failed in 61.00s
+";
 const GENERATED: &str =
     "PASS generative-tests/00_success/prog_000000: built\n1 check finished, 0 failed in 1s\n";
 
@@ -94,9 +101,20 @@ pub(crate) fn self_test(root: &Path) -> Result<String, String> {
             "accepted missing verdicts",
         )?;
     }
+    let progress = "60s elapsed  4/5 done  1 active  0 queued  3s since progress  longest goldens/00_success/a/full [js] (20s)";
     require(
-        evidence::selection(&GOLDENS.replace("a/source", "a/full"), Cohort::Authored).is_err(),
+        evidence::selection(&format!("{progress}\n{GOLDENS}"), Cohort::Authored)?
+            == evidence::selection(GOLDENS, Cohort::Authored)?,
+        "progress changed the measured checks",
+    )?;
+    let repeated = format!("PASS goldens/11_error/b/full: kio check\n{GOLDENS}");
+    require(
+        evidence::selection(&repeated, Cohort::Authored).is_err(),
         "accepted duplicate check",
+    )?;
+    require(
+        evidence::selection(&GOLDENS.replace("a/source", "c/source"), Cohort::Authored).is_err(),
+        "accepted a missing golden source check",
     )?;
     let rejected = GENERATED.replace("00_success", "11_parse_error");
     require(

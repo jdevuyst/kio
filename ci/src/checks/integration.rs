@@ -10,8 +10,7 @@ pub(super) fn format_tree(root: &Path, tools: &Snapshot) -> Verdict {
     if paths.is_empty() {
         return Err("no tracked Kio files outside test-data".into());
     }
-    let mut checked = 0;
-    let mut skipped = 0;
+    let checked = paths.len();
     let mut errors = Vec::new();
     for path in paths {
         let mut fmt = Command::new(&tools.kio);
@@ -20,8 +19,7 @@ pub(super) fn format_tree(root: &Path, tools: &Snapshot) -> Verdict {
             .arg(Path::new(".").join(&path));
         let result = work.output(fmt)?;
         match result.status.code() {
-            Some(0) => checked += 1,
-            Some(11) => skipped += 1,
+            Some(0) => (),
             Some(60) => errors.push(format!("non-canonical tracked source: {}", path.display())),
             _ => errors.push(format!(
                 "kio fmt --check {} failed ({}): {}{}",
@@ -35,9 +33,7 @@ pub(super) fn format_tree(root: &Path, tools: &Snapshot) -> Verdict {
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    Ok(format!(
-        "{checked} canonical, {skipped} non-parsing files skipped"
-    ))
+    Ok(format!("{checked} canonical tracked files"))
 }
 
 pub(super) fn rust_output(root: &Path, tools: &Snapshot) -> Verdict {

@@ -38,11 +38,12 @@ The user-facing surface of the language server is documented in [`specs/cli.md` 
 
 ## Installing the VS Code extension from source
 
-From the repository root:
+Run these commands from the repository root. In Git Bash on Windows,
+replace `npm` with `npm.cmd` in both commands that use it. The
+`package` script builds the extension and creates `kio.vsix`.
 
 ```sh
-ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio install
-ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio run build
+ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio ci
 ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio run package
 code --install-extension tools/vscode-kio/kio.vsix
 ```
