@@ -6,38 +6,26 @@ import packet_frame_decoder/frame as frame;
 import packet_frame_decoder/text as s;
 import testapi { type String }
 
+op _ ++ __ { impl s.cat }
+
 fn render_packet(label: String, packet: String) -> String {
-  s.cat5 (
-    , "frame "
-    , label
-    , " id="
-    , frame.ident(packet)
-    , s.cat5 (
-        , " seq="
-        , frame.sequence(packet)
-        , " kind="
-        , frame.kind_name(packet)
-        , s.cat5 (
-            , " len="
-            , frame.length_text(packet)
-            , " first="
-            , frame.first_marker(packet)
-            , s.cat5 (
-                , " kind_byte="
-                , frame.kind_marker(packet)
-                , " checksum="
-                , frame.checksum(packet)
-                , s.cat5 (
-                    , " expected="
-                    , checksum.expected(packet)
-                    , " result="
-                    , checksum.status(packet)
-                    , "\n"
-                    )
-                )
-            )
-        )
-    );
+  "frame "
+    ++ label
+    ++ " id="
+    ++ frame.ident(packet)
+    ++ " seq="
+    ++ frame.sequence(packet)
+    ++ " kind="
+    ++ frame.kind_name(packet)
+    ++ " len="
+    ++ frame.length_text(packet)
+    ++ " first="
+    ++ frame.first_marker(packet)
+    ++ " kind_byte="
+    ++ frame.kind_marker(packet)
+    ++ " checksum="
+    ++ frame.checksum(packet)
+    ++ s.cat5(" expected=", checksum.expected(packet), " result=", checksum.status(packet), "\n");
 }
 
 fn header() -> String {

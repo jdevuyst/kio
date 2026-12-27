@@ -13,6 +13,8 @@ import testapi/fmt as fmt;
 import testapi/iter { fn loop }
 import testapi/text as text;
 
+op _ ++ __ { impl text.string_concat }
+
 pub type Evaluation = { Result: model.Status; State: memory.State };
 
 pub fn status_name(status: model.Status) -> String {
@@ -37,22 +39,13 @@ fn tick_action(task: model.Job, state: memory.State) -> Evaluation {
       , memory.visit(id, state)
       );
   let message =
-    text.string_concat (
-      , task.>select { model.Task_name.get }
-      , text.string_concat (
-          , " "
-          , text.string_concat (
-              , fmt.int_to_string(progress)
-              , text.string_concat (
-                  , "/"
-                  , text.string_concat (
-                      , fmt.int_to_string(task.>select { model.Duration.get })
-                      , text.string_concat(" ", status_name(result))
-                      )
-                  )
-              )
-          )
-      );
+    task.>select { model.Task_name.get }
+      ++ " "
+      ++ fmt.int_to_string(progress)
+      ++ "/"
+      ++ fmt.int_to_string(task.>select { model.Duration.get })
+      ++ " "
+      ++ status_name(result);
   (Result.mk(result), State.mk(memory.event(message, memory.worked(done, next))));
 }
 

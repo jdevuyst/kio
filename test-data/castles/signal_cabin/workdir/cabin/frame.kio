@@ -1,0 +1,105 @@
+mod cabin/frame;
+
+import macros/control { fn not; macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/arith as a;
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+pub op __ ++ _ { impl text.string_concat }
+
+pub type { Key: String & I32; Setting: I32 }
+
+pub rec type Guards = { Need: Key & Bool & Guards } | .;
+
+pub type { Lever: Key & Guards & Guards }
+
+pub rec type Rack = { Slot: Lever & Rack } | .;
+
+pub fn name(key: Key) -> String { let .(label, _) = key.>Key.get; label }
+
+fn weight(key: Key) -> I32 { let .(_, bit) = key.>Key.get; bit }
+
+pub fn handle(lever: Lever) -> Key { let .(key, _, _) = lever.>Lever.get; key }
+
+pub fn raised(setting: Setting, key: Key) -> Bool {
+  let bit = a.div_i32(setting.>Setting.get, weight(key));
+  a.lt_i32(0, a.mod_i32(bit, 2));
+}
+
+pub fn position(up: Bool) -> String {
+  if (up) { "up" } else { "down" };
+}
+
+pub fn flip(setting: Setting, key: Key) -> Setting {
+  let code = setting.>Setting.get;
+  let delta = weight(key);
+  if (raised(setting, key)) {
+    Setting.mk(a.sub_i32(code, delta));
+  } else {
+    Setting.mk(a.add_i32(code, delta));
+  };
+}
+
+pub rec(loop) fn missing(setting: Setting, guards: Guards) -> String | . {
+  match (guards) {
+    .(need: Need) {
+      let .(key, up, rest) = need.>Need.get;
+      let actual = raised(setting, key);
+      let aligned = if (up) { actual } else { not(actual) };
+      if (aligned) {
+        recur missing(setting, rest);
+      } else {
+        widen_sum("needs " ++ name(key) ++ " " ++ position(up));
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub rec(loop) fn holds(guards: Guards, key: Key) -> Bool {
+  match (guards) {
+    .(need: Need) {
+      let .(required, _, rest) = need.>Need.get;
+      if (text.string_eq(name(required), name(key))) { .t } else { recur holds(rest, key) };
+    };
+    .() { .f };
+  };
+}
+
+pub fn interlock(setting: Setting, lever: Lever) -> String | . {
+  let .(key, raise, lower) = lever.>Lever.get;
+  missing(setting, if (raised(setting, key)) { lower } else { raise });
+}
+
+pub rec(loop) fn lookup(rack: Rack, label: String) -> Lever | . {
+  match (rack) {
+    .(slot: Slot) {
+      let .(lever, rest) = slot.>Slot.get;
+      if (text.string_eq(name(handle(lever)), label)) {
+        widen_sum(lever);
+      } else {
+        recur lookup(rest, label);
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+rec(loop) fn list_up(rack: Rack, setting: Setting, labels: String) -> String {
+  match (rack) {
+    .(slot: Slot) {
+      let .(lever, rest) = slot.>Slot.get;
+      let key = handle(lever);
+      let more = if (raised(setting, key)) { labels ++ " " ++ name(key) } else { labels };
+      recur list_up(rest, setting, more);
+    };
+    .() {
+      if (text.string_eq(labels, "")) { " -" } else { labels };
+    };
+  };
+}
+
+pub fn display(rack: Rack, setting: Setting) -> String { "up" ++ list_up(rack, setting, "") }

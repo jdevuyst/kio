@@ -70,17 +70,11 @@ pub fn is_alert(reading: Reading) -> Bool { text.string_eq(state(reading), "ALER
 
 pub fn has_expected_layout(line: String) -> Bool {
   let scanned = scan(line);
-  both (
-    , same_i32_text(line_len(scanned), "29")
-    , both (
-        , text.string_eq(text.string_slice(line, 5, 6), "|")
-        , both (
-            , text.string_eq(text.string_slice(line, 8, 9), "|")
-            , both (
-                , text.string_eq(text.string_slice(line, 14, 15), "|")
-                , text.string_eq(text.string_slice(line, 22, 23), "|")
-                )
-            )
-        )
-    );
+  let length_ok = same_i32_text(line_len(scanned), "29");
+  let first_bar = text.string_eq(text.string_slice(line, 5, 6), "|");
+  let second_bar = text.string_eq(text.string_slice(line, 8, 9), "|");
+  let third_bar = text.string_eq(text.string_slice(line, 14, 15), "|");
+  let fourth_bar = text.string_eq(text.string_slice(line, 22, 23), "|");
+  let last_two = both(third_bar, fourth_bar);
+  both(length_ok, both(first_bar, both(second_bar, last_two)));
 }

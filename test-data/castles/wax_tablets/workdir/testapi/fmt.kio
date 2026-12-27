@@ -1,0 +1,9 @@
+mod testapi/fmt;
+
+import testapi { type I32; type String }
+
+host fn int_to_string(v: I32) -> String;
+
+host fn i32_to_string(v: I32) -> String;
+
+host fn string_to_int(s: String) -> I32 | .;

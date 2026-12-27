@@ -9,5 +9,5 @@ build {
 
 bridge {
   main;
-  macros/control;
+  macros/types;
 }

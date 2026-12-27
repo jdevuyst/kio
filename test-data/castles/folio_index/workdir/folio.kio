@@ -1,0 +1,33 @@
+mod folio;
+
+import dict/dict as d;
+import list/core { type List; fn cons; fn nil }
+import list/list as l;
+import macros/control { macro if }
+import testapi { type I32; type String }
+import testapi/arith { fn eq_i32; fn lt_i32 }
+import testapi/text { fn string_concat }
+
+pub op _ ++ __ { impl string_concat }
+
+pub type Ids = List[I32];
+
+pub type Table[A] = d.Dict[I32][A];
+
+pub fn compare(a: I32, b: I32) -> d.Ordering {
+  if (lt_i32(a, b)) { d.lt() } else if (eq_i32(a, b)) { d.eq() } else { d.gt() };
+}
+
+pub type { Leaf: I32 & String & Ids & Ids }
+
+fn mark(topic: I32, rest: Ids) -> Ids {
+  if (l.elem(eq_i32, topic, rest)) { rest } else { cons(topic, rest) };
+}
+
+pub fn leaf(id: I32, title: String, topics: Ids, links: Ids) -> Leaf {
+  Leaf.mk(id, title, l.foldr(mark, nil[_], topics), links);
+}
+
+pub fn code(item: Leaf) -> I32 { let .(id, _, _, _) = Leaf.get(item); id }
+
+pub fn subjects(item: Leaf) -> Ids { let .(_, _, topics, _) = Leaf.get(item); topics }

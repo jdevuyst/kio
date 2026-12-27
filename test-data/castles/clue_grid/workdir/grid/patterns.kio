@@ -1,0 +1,67 @@
+mod grid/patterns;
+
+import grid/ops { op _ + _; op _ - _; op _ <= _ }
+import grid/puzzle as p;
+import macros/control { macro if }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Pattern = Array[Bool];
+
+pub type Domain = Array[Pattern];
+
+pub type Catalogue = Array[Domain];
+
+rec(loop) fn room_for(clue: p.Clue, i: I32, space: I32) -> I32 {
+  if (a.array_len(clue) <= i) {
+    space;
+  } else {
+    let gap = if (i <= 0) { 0[I32] } else { 1 };
+    recur room_for(clue, i + 1, (space + gap) + a.array_get(clue, i));
+  };
+}
+
+rec(loop) fn paint(pattern: Pattern, pos: I32, end: I32) {
+  if (end <= pos) { () } else { a.array_set(pattern, pos, .t); recur paint(pattern, pos + 1, end) };
+}
+
+// Slack excludes the mandatory blank between each pair of runs.
+rec(loop) fn place (
+  , clue: p.Clue
+  , index: I32
+  , start: I32
+  , slack: I32
+  , prefix: Pattern
+  , choices: Domain
+  ) {
+  if (a.array_len(clue) <= index) {
+    a.array_push(choices, prefix);
+  } else {
+    let end = start + a.array_get(clue, index);
+    let painted = a.array_clone(prefix);
+    paint(painted, start, end);
+    recur(cont) place(clue, index + 1, end + 1, slack, painted, choices);
+    if (slack <= 0) { () } else { recur place(clue, index, start + 1, slack - 1, prefix, choices) };
+  };
+}
+
+fn enumerate(clue: p.Clue, length: I32) -> Domain {
+  let choices = a.array_make_empty[Pattern]();
+  let slack = length - room_for(clue, 0, 0);
+  if (0 <= slack) { place(clue, 0, 0, slack, a.array_make_filled(length, .f), choices) } else { () };
+  choices;
+}
+
+rec(loop) fn generate(puzzle: p.Puzzle, index: I32, book: Catalogue) -> Catalogue {
+  if ((p.width(puzzle) + p.height(puzzle)) <= index) {
+    book;
+  } else {
+    let which = p.line(puzzle, index);
+    let choices = enumerate(p.clue(puzzle, which), p.length(puzzle, which));
+    a.array_push(book, choices);
+    recur generate(puzzle, index + 1, book);
+  };
+}
+
+pub fn catalogue(puzzle: p.Puzzle) -> Catalogue { generate(puzzle, 0, a.array_make_empty()) }

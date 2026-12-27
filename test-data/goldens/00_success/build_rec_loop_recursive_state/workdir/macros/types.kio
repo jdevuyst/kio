@@ -1,0 +1,6 @@
+/// Host types for the macro library.
+mod macros/types;
+
+import build_rec_loop_recursive_state as _rehost_gchfgjgmgefphcgfgdfpgmgpgphafphcgfgdhfhchdgjhggffphdhegbhegf;
+
+pub type Bool = _rehost_gchfgjgmgefphcgfgdfpgmgpgphafphcgfgdhfhchdgjhggffphdhegbhegf.Bool;

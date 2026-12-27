@@ -39,7 +39,12 @@ and deeper ordinary chains inside an explicit block, retain ordinary elision.
 
 **Consider UFCS for nested ordinary calls.** When a value flows through several ordinary functions, use the receiver-first or receiver-last splice if it makes that flow easier to read; see [`docs/guides/ufcs.md` § Choosing a spelling](../../docs/guides/ufcs.md#choosing-a-spelling). Prefix calls remain appropriate when they show the argument roles more clearly or the call spelling itself is the test subject. Preserve the original argument grouping and evaluation order: a chain that reassociates nested calls can change host-visible behavior.
 
-**`let _ = e;` is an antipattern; use the expression-statement form instead.** Kio block bodies admit both `LetStmt` (`let name = e;`) and `ExprStmt` (`e;`). The expression-statement form discards `e`'s value directly — the typer requires `e : .`, which most side-effecting calls already produce. Write `print(s); print(rest)` (one expression statement followed by the trailing expression `print(rest)`), not `let _ = print(s); print(rest)`. The bound name `_` carries no information, the `let` adds visual noise, and the surrounding code reads less clearly. Use `let _ = e;` only when `e`'s type is genuinely non-unit and you need to deliberately discard the value — those cases are rare.
+**Use expression statements to discard Unit in ordinary blocks.**
+Write `print(s); print(rest)` when `print(s)` returns Unit. Use
+`let _ = e;` to discard a non-Unit result. In a sequenced block,
+`e;` participates in the sequence, while `let _ = e;` evaluates
+a local binding. Keep the binding when that distinction matters,
+even if `e` returns Unit.
 
 **Prefer omitted type arguments when local inference determines them.**
 For a typed value `text: String` and `fn f[A](value: A) -> A`, prefer

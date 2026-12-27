@@ -1184,7 +1184,7 @@ across its binding boundary. A sequenced expression requires `F[.]`, whereas
 
 The reference `if`, `scope`, `do`, and `match` are ordinary library
 declarations using these projections. `if` relates its two thunk results
-through the repeated result in its public type. Its condition is checked against the library's concrete `control.Bool`
+through the repeated result in its public type. Its condition is checked against the library's concrete `types.Bool`
 host identity, or its ordinary rehosted replacement; the common result
 does not select that condition type. The generated branching intrinsic checks
 that exact concrete Boolean specialization. A surrounding result checks both

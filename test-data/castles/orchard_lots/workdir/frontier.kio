@@ -1,0 +1,117 @@
+mod frontier;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import numbers { op _ + _; op _ - _; op _ < _; op _ <= _ }
+import orchard as o;
+import plans as p;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_filled as filled;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+pub type Row = Array[p.Cell];
+
+fn propose(row: Row, days: I32, candidate: p.Cell) {
+  if (days < len(row)) { set(row, days, p.better(get(row, days), candidate)) } else { () };
+}
+
+rec(loop) fn extend(row: Row, left: p.Offers, spent: I32, right: Row, days: I32) {
+  let total = spent + days;
+  if (total < len(row)) {
+    match (get(right, days)) {
+      .(offer: p.Offers) { propose(row, total, p.combine(left, offer)) };
+      .() { () };
+    };
+    recur extend(row, left, spent, right, days + 1);
+  } else {
+    ();
+  };
+}
+
+rec(loop) fn merge(left: Row, right: Row, spent: I32, row: Row) -> Row {
+  if (spent < len(row)) {
+    match (get(left, spent)) {
+      .(offer: p.Offers) { extend(row, offer, spent, right, 0) };
+      .() { () };
+    };
+    recur merge(left, right, spent + 1, row);
+  } else {
+    row;
+  };
+}
+
+fn together(left: Row, right: Row) -> Row { merge(left, right, 0, filled(len(left), p.missing())) }
+
+fn permissions(rule: o.Rule) -> Bool & Bool {
+  match (rule) {
+    .(_free: o.Free) { (.t, .t) };
+    .(_required: o.Required) { (.f, .t) };
+    .(_closed: o.Closed) { (.t, .f) };
+  };
+}
+
+fn branch(index: I32, lot: o.Lot, rule: o.Rule, children: Row) -> Row {
+  let .(can_rest, can_work) = permissions(rule);
+  let row = filled(len(children), p.missing());
+  let result =
+    if (can_work) {
+      let .(days, crates) = lot.>select { o.Irrigation.get };
+      propose(row, days, p.single(index, o.pipe(), crates));
+      together(row, children);
+    } else {
+      row;
+    };
+  // All jobs cost at least one day. Only column zero permits shutting off the feed.
+  match (get(children, 0)) {
+    .(_idle: p.Offers) {
+      if (can_rest) { set(result, 0, p.idle()) } else { () };
+      if (can_work) {
+        let .(days, crates) = lot.>select { o.Grafting.get };
+        propose(result, days, p.single(index, o.graft(), crates));
+      } else {
+        ();
+      };
+    };
+    .() { () };
+  };
+  result;
+}
+
+rec(loop) fn fold(lots: Array[o.Lot], rules: Array[o.Rule], rows: Array[Row], i: I32) -> Row {
+  if (0 <= i) {
+    let lot = get(lots, i);
+    let upstream = lot.>select { o.Feed.get } + 1;
+    let downstream = branch(i, lot, get(rules, i), get(rows, i + 1));
+    let combined = together(get(rows, upstream), downstream);
+    set(rows, upstream, combined);
+    recur fold(lots, rules, rows, i - 1);
+  } else {
+    get(rows, 0);
+  };
+}
+
+// Delay prefix maxima until the whole forest is merged, so spare days cannot
+// be allocated to several different children and counted as distinct plans.
+rec(loop) fn limits(row: Row, days: I32) -> Row {
+  if (days < len(row)) {
+    propose(row, days, get(row, days - 1));
+    recur limits(row, days + 1);
+  } else {
+    row;
+  };
+}
+
+pub fn solve(lots: Array[o.Lot], rules: Array[o.Rule], cap: I32) -> Row {
+  let empty = filled(cap + 1, p.missing());
+  set(empty, 0, p.idle());
+  // Slot zero belongs to the common water supply. The shared initial row
+  // stays immutable because each merge allocates its own destination.
+  let rows = filled(len(lots) + 1, empty);
+  limits(fold(lots, rules, rows, len(lots) - 1), 1);
+}

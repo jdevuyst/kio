@@ -1,0 +1,70 @@
+shift
+-500
+cue
+0
+500
+Leader
+cue
+400
+2250
+A distant horn.
+cue
+oops
+1900
+shift
+cue
+1700
+3678
+Doors open.
+cue
+1700
+5000
+Duplicate start
+cue
+1280
+1960
+Earlier arrival
+shift
+250
+cue
+2928
+4100
+All aboard!
+cue
+5000
+4900
+Backwards
+cue
+4700
+4900
+
+cue
+5000
+2147483648
+Overflow
+shift
+86400001
+shift
+later
+pause
+cue
+59654
+60100
+The whistle blows.
+cue
+59850
+61200
+Wheels turn.
+shift
+-100
+cue
+3599999
+3600103
+A bell rings.
+cue
+3600123
+3602010
+Last stop.
+cue
+3602300
+3602400

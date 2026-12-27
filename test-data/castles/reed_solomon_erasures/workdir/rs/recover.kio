@@ -34,7 +34,10 @@ rec(loop) fn valid_coordinates(rest: c.List[I32], seen: c.List[I32]) -> String |
   };
 }
 
-rec(loop) fn valid_samples(rest: s.Word, coordinates: c.List[I32], seen: c.List[I32]) -> String | . {
+rec(loop) fn valid_samples(rest: s.Word, coordinates: c.List[I32], seen: c.List[I32]) ->
+  | String
+  | .
+  {
   match (c.uncons(rest)) {
     .(sample: s.Sample, tail: s.Word) {
       let coordinate = sample.>select { s.Coordinate.get };
@@ -89,7 +92,10 @@ fn term(sample: s.Sample, basis: s.Word) -> p.Polynomial | String {
   };
 }
 
-rec(loop) fn interpolate(rest: s.Word, basis: s.Word, total: p.Polynomial) -> p.Polynomial | String {
+rec(loop) fn interpolate(rest: s.Word, basis: s.Word, total: p.Polynomial) ->
+  | p.Polynomial
+  | String
+  {
   match (c.uncons(rest)) {
     .(sample: s.Sample, tail: s.Word) {
       match (term(sample, basis)) {

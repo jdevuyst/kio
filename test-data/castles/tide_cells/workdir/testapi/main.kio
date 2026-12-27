@@ -1,0 +1,26 @@
+mod testapi/main;
+
+import basin as b;
+import macros/control { macro and }
+import replay as r;
+import sweep as s;
+import testapi/array { fn array_len }
+import testapi/fmt { fn bool_to_string }
+import testapi/io { fn print }
+import testapi/text { fn string_eq }
+
+pub fn main() {
+  let .(chart, start) = b.inlet();
+  let order = s.forward(array_len(chart));
+  let .(trace, conserved) = r.run(chart, start, order);
+  let .(again, preserved) = r.run(chart, start, s.backward(order));
+  print("Tide cells 6x4   coral A-I   indigo a-k\n");
+  print("Source marks   > convoy   o orbit   ! clash   x jam   - still   . empty\n");
+  print("Tide and source marks | counters after tide | reversed outlets\n");
+  print(trace);
+  print("Counters conserved ");
+  print(bool_to_string(and (conserved) { preserved }));
+  print("   reverse scan agrees ");
+  print(bool_to_string(string_eq(trace, again)));
+  print("\n");
+}

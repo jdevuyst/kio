@@ -1,0 +1,143 @@
+mod index/live;
+
+import index/math { op _ * _; op _ + __; op _ - _; op _ <= _; op _ == _ }
+import index/request as q;
+import index/table as t;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32 }
+import testapi/array { fn array_get as get; fn array_len as len }
+
+pub type Source = { Copy: t.Table & I32 } | .;
+
+pub type Map = t.Table & Source & I32;
+
+pub type Motion = { Idle: . } | { Skipped: . } | { Moved: I32 & Bool } | { Conflict: I32 };
+
+pub type Step = Map & q.Answer & Motion & Bool;
+
+fn idle() -> Source { widen_sum(()) }
+
+fn copying(old: t.Table, cursor: I32) -> Source { Copy.mk(old, cursor).>widen_sum }
+
+pub fn empty() -> Map { (t.empty(8), idle(), 0) }
+
+pub fn pending(source: Source) -> I32 {
+  match (source) {
+    .(copy: Copy) { let .(old, pos) = Copy.get(copy); len(old) - pos };
+    .() { 0 };
+  };
+}
+
+fn schedule(active: t.Table, source: Source, size: I32) -> Map {
+  match (source) {
+    .(_c: Copy) { (active, source, size) };
+    .() {
+      let n = len(active);
+      if ((3 * n) <= (4 * size)) {
+        (t.empty(2 * n), copying(active, 0), size);
+      } else {
+        (active, source, size);
+      };
+    };
+  };
+}
+
+fn transfer(active: t.Table, old: t.Table, i: I32) -> Motion {
+  match (get(old, i)) {
+    .(entry: t.Entry) {
+      let .(key, v) = t.Entry.get(entry);
+      match (t.find(active, key)) {
+        .(gap: t.Gap) {
+          let recycled = t.store(active, t.Gap.get(gap), key, v);
+          t.erase(old, i);
+          Moved.mk(key, recycled).>widen_sum;
+        };
+        .() { Conflict.mk(key).>widen_sum };
+      };
+    };
+    .() { Skipped.mk(()).>widen_sum };
+  };
+}
+
+fn advance(active: t.Table, source: Source) -> Source & Motion {
+  match (source) {
+    .(copy: Copy) {
+      let .(old, i) = Copy.get(copy);
+      let motion = transfer(active, old, i);
+      let next = if ((i + 1) == len(old)) { idle() } else { copying(old, i + 1) };
+      (next, motion);
+    };
+    .() { (source, Idle.mk(()).>widen_sum) };
+  };
+}
+
+fn locate(active: t.Table, source: Source, key: I32) -> t.Target {
+  let first = t.find(active, key);
+  match (first) {
+    .(_here: t.Hit) { first };
+    .() {
+      match (source) {
+        .(copy: Copy) {
+          let .(old, _i) = Copy.get(copy);
+          let second = t.find(old, key);
+          match (second) {
+            .(_there: t.Hit) { second };
+            .() { first };
+          };
+        };
+        .() { first };
+      };
+    };
+  };
+}
+
+type Edit = q.Answer & I32 & Bool;
+
+fn unchanged(previous: q.Value) -> Edit { ((previous, .f), 0, .f) }
+
+fn overwrite(tgt: t.Table, i: I32, key: I32, v: I32, previous: q.Value, delta: I32) -> Edit {
+  let reused = t.store(tgt, i, key, v);
+  ((previous, .t), delta, reused);
+}
+
+fn existing(hit: t.Hit, key: I32, action: q.Action) -> Edit {
+  let .(table, i, v) = t.Hit.get(hit);
+  let previous = q.some(v);
+  match (action) {
+    .(_r: q.Read) { unchanged(previous) };
+    .(p: q.Put) { overwrite(table, i, key, q.Put.get(p), previous, 0) };
+    .(_d: q.Remove) { t.erase(table, i); ((previous, .t), -1, .f) };
+    .(r: q.Replace) {
+      let .(expected, value) = q.Replace.get(r);
+      if (v == expected) {
+        overwrite(table, i, key, value, previous, 0);
+      } else {
+        unchanged(previous);
+      };
+    };
+  };
+}
+
+fn apply(active: t.Table, source: Source, key: I32, action: q.Action) -> Edit {
+  match (locate(active, source, key)) {
+    .(hit: t.Hit) { existing(hit, key, action) };
+    .(gap: t.Gap) {
+      match (action) {
+        .(p: q.Put) { overwrite(active, t.Gap.get(gap), key, q.Put.get(p), q.none(), 1) };
+        .() { unchanged(q.none()) };
+      };
+    };
+    .(_full: t.Full) { unchanged(q.none()) };
+  };
+}
+
+// Resolve the request after the transfer so an update sees the current owner.
+pub fn step(map: Map, request: q.Request) -> Step {
+  let .(active, source, size) = map;
+  let .(key, action) = request;
+  let .(remaining, motion) = advance(active, source);
+  let .(answer, delta, reused) = apply(active, remaining, key, action);
+  (schedule(active, remaining, size + delta), answer, motion, reused);
+}

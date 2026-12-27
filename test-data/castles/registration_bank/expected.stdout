@@ -1,0 +1,49 @@
+Two manuals | F flute 60-96, R reed 60-84 | + open, - close, ~ stay open with new claims
+
+Set the pistons over two held octaves
+Great 8' on  |  pipes 0, claims 0
+Swell 8' on  |  pipes 0, claims 0
+Store verse  |  pipes 0, claims 0
+Great down 60 +F60  |  pipes 1, claims 1
+Great down 72 +F72  |  pipes 2, claims 2
+Swell down 60 +R60  |  pipes 3, claims 3
+Swell down 72 +R72  |  pipes 4, claims 4
+Edit chorus / toggle Great 8'  |  pipes 4, claims 4
+Recall chorus  |  pipes 4, claims 4
+Great 4' on ~F72x2 +F84  |  pipes 5, claims 6
+Swell to Great on ~R60x2 ~R72x2  |  pipes 5, claims 8
+Swell 4' on ~R72x4 +R84x2  |  pipes 6, claims 12
+Great 8' off -F60 ~F72  |  pipes 5, claims 10
+Store chorus  |  pipes 5, claims 10
+
+Keep the Swell stops through a change of coupler
+Recall verse +F60 ~F72 -F84 ~R60 ~R72 -R84  |  pipes 4, claims 4
+Swell latch on  |  pipes 4, claims 4
+Recall chorus -F60 ~F72 +F84 ~R60x2 ~R72x2  |  pipes 4, claims 6
+Swell latch off  |  pipes 4, claims 6
+Recall chorus ~R72x4 +R84x2  |  pipes 5, claims 10
+Great up 60 -F72 ~R60 ~R72x3  |  pipes 4, claims 7
+Swell up 60 -R60 ~R72x2  |  pipes 3, claims 5
+Edit verse / toggle Great 4'  |  pipes 3, claims 5
+Great latch on  |  pipes 3, claims 5
+Recall verse ~R72 -R84  |  pipes 2, claims 2
+Great latch off  |  pipes 2, claims 2
+Great up 72 -F84  |  pipes 1, claims 1
+Swell up 72 -R72  |  pipes 0, claims 0
+
+Play across the break in the short reed rank
+Recall chorus  |  pipes 0, claims 0
+Swell down 84 +R84  |  pipes 1, claims 1
+Great down 71 +F83 +R71 +R83  |  pipes 4, claims 4
+Great down 72 +F84 +R72 ~R84x2  |  pipes 6, claims 7
+Great up 71 -F83 -R71 -R83  |  pipes 3, claims 4
+Great down 73 +F85 +R73  |  pipes 5, claims 6
+Great up 72 -F84 -R72 ~R84  |  pipes 3, claims 3
+Great down 74 +F86 +R74  |  pipes 5, claims 5
+Great up 73 -F85 -R73  |  pipes 3, claims 3
+Great up 74 -F86 -R74  |  pipes 1, claims 1
+Great down 84 +F96 ~R84x2  |  pipes 2, claims 3
+Recall verse +F84 ~R84  |  pipes 3, claims 3
+Swell up 84 -R84  |  pipes 2, claims 2
+Great up 84 -F84 -F96  |  pipes 0, claims 0
+Attacks 21, releases 21, changes under held valves 20

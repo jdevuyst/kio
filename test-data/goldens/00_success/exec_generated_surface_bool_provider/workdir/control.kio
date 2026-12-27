@@ -1,3 +1,0 @@
-mod control;
-
-host type Bool role(bool);

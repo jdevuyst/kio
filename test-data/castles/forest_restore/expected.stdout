@@ -1,0 +1,60 @@
+Forest broadcast | sites 10 | offers 24
+  contract [Fir Mill] #1 #2
+  contract [Fir Mill Fern] #4 #3
+  contract [Ridge Quarry Span] #5 #6 #7
+  contract [Fir Mill Fern Ridge Quarry Span] #8 #9
+  contract [Lake Hut] #17 #16
+  trunk #13 #15 #20
+  expand #15 displaces #17
+  expand #13 displaces #9
+  expand #13 displaces #7
+  expand #8 displaces #3
+  expand #4 displaces #1
+Price certificate
+  [Fir] -3
+  [Mill] -1
+  [Fir Mill] 1
+  [Fern] 2
+  [Ridge] -1
+  [Quarry] 1
+  [Span] 2
+  [Fir Mill Fern] 3
+  [Ridge Quarry Span] 2
+  [Lake] -2
+  [Hut] -1
+  [Fir Mill Fern Ridge Quarry Span] 2
+  [Lake Hut] 2
+  [Gate] 1
+  single relays -2, groups 10, total 8 credits, all eligible offers checked
+Commission from Studio
+wave 1
+  #13 Studio -> Span (6)
+  #20 Studio -> Gate (1)
+wave 2
+  #8 Span -> Fern (5)
+  #6 Span -> Quarry (1)
+wave 3
+  #4 Fern -> Fir (-2)
+  #5 Quarry -> Ridge (-1)
+  #15 Quarry -> Lake (0)
+wave 4
+  #2 Fir -> Mill (-1)
+  #16 Lake -> Hut (-1)
+Minimum restoration cost 8 credits
+Single line outages
+  lose #2  cost 9 delta 1 verified #1 #5 #6 #8 #13 #15 #16 #20 #22
+  lose #4  cost 9 delta 1 verified #1 #5 #6 #8 #13 #15 #16 #20 #22
+  lose #5  cost 10 delta 2 verified #1 #3 #6 #7 #9 #10 #15 #16 #20
+  lose #6  cost 11 delta 3 verified #1 #3 #5 #7 #10 #15 #16 #20 #24
+  lose #8  cost 9 delta 1 verified #2 #3 #5 #6 #13 #15 #16 #20 #23
+  lose #13  cost 8 delta 0 verified #2 #4 #5 #6 #8 #14 #15 #16 #20
+  lose #15  sealed [Lake Hut] verified=true
+  lose #16  sealed [Hut] verified=true
+  lose #20  cost 8 delta 0 verified #2 #4 #5 #6 #8 #13 #15 #16 #21
+Fault drills
+  repeat a line - invalid feeds
+  feed Lake from Hut - feedback loop
+  raise a price - overpriced cut
+  lower a price - cost gap
+  joint discount - invalid price
+  claim all relays isolated - incoming feed found

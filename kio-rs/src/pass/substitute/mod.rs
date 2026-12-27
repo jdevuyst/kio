@@ -2956,7 +2956,7 @@ mod tests {
     fn substitution_renormalizes_inserted_elaboration_binders() {
         let parsed = parse(
             "mod main;
-             import control {type Bool; macro if}
+             import types {type Bool} import control {macro if}
 
              fn target[A](condition: Bool) -> [X] X -> X {
                  if (condition) { .[X](value: X) { value } }
@@ -2974,6 +2974,13 @@ mod tests {
                         "../../../../test-data/poc/macros/workdir/control.kio"
                     ))
                     .expect("parse canonical control provider"),
+                ),
+                (
+                    PathBuf::from("types.kio"),
+                    parse(include_str!(
+                        "../../../../test-data/poc/macros/workdir/types.kio"
+                    ))
+                    .expect("parse canonical Boolean types"),
                 ),
             ],
             None,
@@ -5737,16 +5744,21 @@ pub pure fn ordinary(_cb: ! -> .) { () }
 
     #[test]
     fn imported_conditional_recipe_substitutes_to_an_ordinary_intrinsic() {
-        let src = "mod x; import control {type Bool; macro if} fn pick(c: Bool) -> Bool { if (c) { .t } else { .f } } ";
+        let src = "mod x; import types {type Bool} import control {macro if} fn pick(c: Bool) -> Bool { if (c) { .t } else { .f } } ";
         let parsed_module = parse(src).expect("parse module");
         let control = parse(include_str!(
             "../../../../test-data/poc/macros/workdir/control.kio"
         ))
         .expect("parse ordinary control provider");
+        let types = parse(include_str!(
+            "../../../../test-data/poc/macros/workdir/types.kio"
+        ))
+        .expect("parse canonical Boolean types");
         let (lowered_modules, _lowered_package_file) = FullPipeline::lower_package(
             vec![
                 (module_file_path("x"), parsed_module),
                 (module_file_path("control"), control),
+                (module_file_path("types"), types),
             ],
             None,
         )

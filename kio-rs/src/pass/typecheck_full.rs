@@ -9638,7 +9638,7 @@ mod tests {
         check_package_sources(&[&repaired])
             .expect("the deferred source-owned escape repair rechecks");
 
-        let source = "mod main; import control {type Bool; macro if}
+        let source = "mod main; import types {type Bool} import control {macro if}
 
             host fn drive[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R;
             host fn retain(callback: . -> Bool) -> Bool;
@@ -10694,6 +10694,10 @@ import match {macro match}";
             include_str!("../../../test-data/poc/macros/workdir/control.kio"),
         ),
         (
+            "types.kio",
+            include_str!("../../../test-data/poc/macros/workdir/types.kio"),
+        ),
+        (
             "sequence.kio",
             include_str!("../../../test-data/poc/macros/workdir/sequence.kio"),
         ),
@@ -10942,7 +10946,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
     fn projected_condition_calls_advance_selected_layers_without_replay() {
         let package = lowered_control_package(&[(
             "main.kio",
-            "mod main; import control {type Bool; macro if} host type I32 role(i32); fn both(left: Bool, right: Bool) -> Bool { if(left) { right } else { .f[Bool] } } fn value(left: Bool, right: Bool) -> I32 { if(both(if(left) { .t[Bool] } else { .f[Bool] }, if(right) { .t[Bool] } else { .f[Bool] })) { 1[I32] } else { 0[I32] } }",
+            "mod main; import types {type Bool} import control {macro if} host type I32 role(i32); fn both(left: Bool, right: Bool) -> Bool { if(left) { right } else { .f[Bool] } } fn value(left: Bool, right: Bool) -> I32 { if(both(if(left) { .t[Bool] } else { .f[Bool] }, if(right) { .t[Bool] } else { .f[Bool] })) { 1[I32] } else { 0[I32] } }",
         )]);
         crate::pass::typecheck_core::apply::reset_final_macro_successor_work();
         let (checked, scope) = check_retained_success(&package);
@@ -11811,7 +11815,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
     #[test]
     fn inference_only_conditional_literal_uses_either_known_arm() {
         for arms in ["\"\" } else { separator", "separator } else { \"\""] {
-            check_package_sources(&[&format!("mod main; import control {{type Bool; macro if}} host type String role(str); fn choose(flag: Bool, separator: String) -> String {{ let lead = if(flag) {{ {arms} }}; lead }}")])
+            check_package_sources(&[&format!("mod main; import types {{type Bool}} import control {{macro if}} host type String role(str); fn choose(flag: Bool, separator: String) -> String {{ let lead = if(flag) {{ {arms} }}; lead }}")])
                 .expect("a known sibling determines the common conditional result");
         }
     }
@@ -12064,7 +12068,6 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
 
     #[test]
     fn selected_boolean_identity_survives_colliding_module_alias() {
-        let types = "mod types; pub host type Bool role(bool);";
         let other = "mod other; pub host type Bool role(bool);";
         for body in [
             "__if_then_else__[Bool][.](condition, .() { () }, .() { () })",
@@ -12073,7 +12076,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
             let consumer = format!(
                 "mod main; import __intrinsics__; import control {{macro if}} import other as types; import types as real; type Bool = real.Bool; fn choose(condition: Bool) -> . {{ {body} }}"
             );
-            check_package_sources(&[types, other, &consumer])
+            check_package_sources(&[other, &consumer])
                 .expect("selected nominal identity cannot be recaptured by an import alias");
         }
     }
@@ -12510,7 +12513,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
     #[test]
     fn artifact_source_diagnostic_survives_package_module_and_aux_collectors() {
         let caller =
-            "mod a;\nimport control {macro scope}\npub fn unrelated() -> . { scope { () } }";
+            "mod a;\nimport sequence {macro scope}\npub fn unrelated() -> . { scope { () } }";
         let declaration = "mod z;\nimport a as unrelated;\ntype Hidden = .;\npub type { Exposed: Hidden { pub mk; get; }; }";
         let package = lowered_control_package(&[("a.kio", caller), ("z.kio", declaration)]);
         let assert_origin = |error: &LocatedError| {
@@ -12538,7 +12541,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
 
         let carrier_package = lowered_control_package(&[(
             "carrier.kio",
-            "mod carrier; import control {macro scope} fn inspect() -> . { scope { () } }",
+            "mod carrier; import sequence {macro scope} fn inspect() -> . { scope { () } }",
         )]);
         let carrier = &carrier_package.module("carrier").expect("carrier").module;
         let error = FullPipeline::typecheck_aux_module(carrier, &package, None)
@@ -12548,7 +12551,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
 
     #[test]
     fn artifact_source_diagnostic_in_callers_file_keeps_its_declaration_span() {
-        let source = "mod a;\nimport control {macro scope}\ntype Hidden = .;\npub type { Exposed: Hidden { pub mk; get; }; }\nfn unrelated() -> . { scope { () } }";
+        let source = "mod a;\nimport sequence {macro scope}\ntype Hidden = .;\npub type { Exposed: Hidden { pub mk; get; }; }\nfn unrelated() -> . { scope { () } }";
         let package = lowered_control_package(&[("a.kio", source)]);
         let normalized = crate::pass::alpha_normalize::normalize_package(&package);
         let typecheck_scope =
@@ -12569,7 +12572,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
             &[],
             "scope",
             Span::new(call, call + 6),
-            Some(&package.module("control").expect("macro").module),
+            Some(&package.module("sequence").expect("macro").module),
         )
         .expect_err("private payload found during artifact validation");
         let error = LocatedError::new(PathBuf::from("a.kio"), error);
@@ -12849,7 +12852,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
             .replace("pub macro if :", "pub macro choose :")
             .replace("if(value)", "choose(value)")
             .replace("if (value)", "choose (value)");
-        let main = "mod main; import alternate {type Bool; macro choose} host type Data; host fn loop[S][R](step: S -> (S | R), initial: S) -> R; rec(loop) fn search(outer: Bool, inner: Bool, value: Data | .) -> Data | . { choose (outer) { choose (inner) { value } else { recur search(.f, .f, value) } } else { widen_sum(()) } }";
+        let main = "mod main; import types {type Bool} import alternate {macro choose} host type Data; host fn loop[S][R](step: S -> (S | R), initial: S) -> R; rec(loop) fn search(outer: Bool, inner: Bool, value: Data | .) -> Data | . { choose (outer) { choose (inner) { value } else { recur search(.f, .f, value) } } else { widen_sum(()) } }";
         let package = lowered_control_package(&[("alternate.kio", &provider), ("main.kio", main)]);
         let (checked, _) = check_retained_success(&package);
         validate_substituted_package(checked.substituted())
@@ -12865,7 +12868,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
             ] {
                 let call = invoke.replace("ANNOTATION", annotation);
                 let main = format!(
-                    "mod main; import control {{type Bool; macro if}}
+                    "mod main; import types {{type Bool}} import control {{macro if}}
 
                     host fn loop[S][R](step: S -> (S | R), state: S) -> R;
                     host fn make[A]() -> A;
@@ -12884,7 +12887,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
 
     #[test]
     fn ordinary_optional_rec_callback_checks_contextual_lambda_body_once() {
-        let main = "mod main; import control {type Bool; macro if}
+        let main = "mod main; import types {type Bool} import control {macro if}
 
             host fn loop[S][R](step: S -> (S | R), state: S) -> R;
             fn invoke(factory: . -> (Bool -> Bool), value: Bool) -> Bool { factory()(value) }
@@ -12912,25 +12915,29 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
 
     #[test]
     fn ordinary_optional_rec_callback_keeps_return_annotation_errors() {
-        let message = err("mod main; import control {type Bool; macro if}
+        let message = err(
+            "mod main; import types {type Bool} import control {macro if}
 
             host fn loop[S][R](step: S -> (S | R), state: S) -> R;
             fn invoke(predicate: . -> Bool) -> Bool { predicate() }
             rec(loop) fn repeat(go: Bool) -> Bool {
               if (invoke(.() -> . { go })) { recur repeat(.f) } else { go }
-            }");
+            }",
+        );
         assert!(message.contains("type mismatch"), "{message}");
     }
 
     #[test]
     fn ordinary_optional_rec_callback_does_not_admit_recursive_closures() {
-        let error = check_package_sources(&["mod main; import control {type Bool; macro if}
+        let error = check_package_sources(&[
+            "mod main; import types {type Bool} import control {macro if}
 
             host fn loop[S][R](step: S -> (S | R), state: S) -> R;
             fn invoke(predicate: . -> Bool) -> Bool { predicate() }
             rec(loop) fn repeat(go: Bool) -> Bool {
               if (invoke(.() { recur repeat(go) })) { recur repeat(.f) } else { go }
-            }"])
+            }",
+        ])
         .expect_err("a recursive closure still requires a terminal-use proof");
         assert!(matches!(error, Error::Parse(_)), "{error:?}");
         assert!(error.diag().1.contains("recursive call"), "{error:?}");
@@ -13133,7 +13140,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
 
     #[test]
     fn do_contract_cps_copies_keep_an_outer_continuation_under_its_owner() {
-        ok("mod main; import control {type Bool; macro if} import sequence {macro do}
+        ok("mod main; import types {type Bool} import control {macro if} import sequence {macro do}
 
             host fn loop[S][R](step: S -> (S | R), initial: S) -> R;
             fn bind[A][B](input: A, next: A -> B) -> B { next(input) }
@@ -15246,21 +15253,21 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
     #[test]
     fn surface_if_else_returns_common_arm_type() {
         control_ok(
-            "mod main; import control {type Bool; macro if} host type I32 role(i32); fn pick(c: Bool, a: I32, b: I32) -> I32 { if (c) { a } else { b } }",
+            "mod main; import types {type Bool} import control {macro if} host type I32 role(i32); fn pick(c: Bool, a: I32, b: I32) -> I32 { if (c) { a } else { b } }",
         );
     }
 
     #[test]
     fn surface_if_else_synthesis_is_branch_order_invariant() {
         control_ok(
-            "mod main; import control {type Bool; macro if} host type I32; host fn make[A]() -> A; host fn concrete() -> I32; fn generic_first(c: Bool) -> I32 { let result = if (c) { make() } else { concrete() }; result } fn generic_last(c: Bool) -> I32 { let result = if (c) { concrete() } else { make() }; result }",
+            "mod main; import types {type Bool} import control {macro if} host type I32; host fn make[A]() -> A; host fn concrete() -> I32; fn generic_first(c: Bool) -> I32 { let result = if (c) { make() } else { concrete() }; result } fn generic_last(c: Bool) -> I32 { let result = if (c) { concrete() } else { make() }; result }",
         );
     }
 
     #[test]
     fn conditional_early_expected_reaches_widening_arms_in_both_orders() {
         control_ok(
-            "mod main; import control {type Bool; macro if} host type Left; host type Right; host fn left() -> Left; host fn right() -> Right; fn left_first(condition: Bool) -> Left | Right { if (condition) { widen_sum(left()) } else { widen_sum(right()) } } fn right_first(condition: Bool) -> Left | Right { if (condition) { widen_sum(right()) } else { widen_sum(left()) } }",
+            "mod main; import types {type Bool} import control {macro if} host type Left; host type Right; host fn left() -> Left; host fn right() -> Right; fn left_first(condition: Bool) -> Left | Right { if (condition) { widen_sum(left()) } else { widen_sum(right()) } } fn right_first(condition: Bool) -> Left | Right { if (condition) { widen_sum(right()) } else { widen_sum(left()) } }",
         );
     }
 
@@ -15271,7 +15278,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             "if (condition) { state } else { state.>with { Second.mk(replacement) } }",
         ] {
             let source = format!(
-                "mod main; import control {{type Bool; macro if}} import row_macros {{macro with}} host type First_payload; host type Second_payload; type {{ First: First_payload {{ mk; get; }}; Second: Second_payload {{ mk; get; }}; }}; type State = First & Second; fn update(condition: Bool, state: State, replacement: Second_payload) -> State {{ {body} }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} import row_macros {{macro with}} host type First_payload; host type Second_payload; type {{ First: First_payload {{ mk; get; }}; Second: Second_payload {{ mk; get; }}; }}; type State = First & Second; fn update(condition: Bool, state: State, replacement: Second_payload) -> State {{ {body} }}"
             );
             let package = lowered_control_package(&[
                 (
@@ -15289,7 +15296,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
     fn conditional_late_expected_reaches_existing_widening_arm_cursors() {
         let package = lowered_control_package_result(&[(
             "main.kio",
-            "mod main; import control {type Bool; macro if} host type Left; host type Right; host fn left() -> Left; host fn right() -> Right; host fn witness() -> Left | Right; fn same[A](_left: A, _right: A) -> . { () } fn run() -> . { same( .(condition: Bool) { if (condition) { widen_sum(left()) } else { widen_sum(right()) } }, .(_condition: Bool) -> Left | Right { witness() }, ) }",
+            "mod main; import types {type Bool} import control {macro if} host type Left; host type Right; host fn left() -> Left; host fn right() -> Right; host fn witness() -> Left | Right; fn same[A](_left: A, _right: A) -> . { () } fn run() -> . { same( .(condition: Bool) { if (condition) { widen_sum(left()) } else { widen_sum(right()) } }, .(_condition: Bool) -> Left | Right { witness() }, ) }",
         )])
         .expect("late-expected macro package lowers");
 
@@ -15305,7 +15312,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             "if (c) { right() } else { left() }",
         ] {
             let message = control_err(&format!(
-                "mod main; import control {{type Bool; macro if}} host type Left; host type Right; host fn left() -> Left; host fn right() -> Right; fn pick(c: Bool) -> . {{ let _result = {branches}; () }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} host type Left; host type Right; host fn left() -> Left; host fn right() -> Right; fn pick(c: Bool) -> . {{ let _result = {branches}; () }}"
             ));
             assert!(message.contains("type mismatch"), "got: {message}");
         }
@@ -15315,7 +15322,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
     fn uncontextual_conditional_preserves_a_complete_function_scheme() {
         let branches = "if (condition) { identity } else { identity }";
         let source = format!(
-            "mod main; import control {{type Bool; macro if}} fn identity[A](value: A) -> A {{ value }} fn select(condition: Bool) -> . {{ let selected = {branches}; selected(()) }}"
+            "mod main; import types {{type Bool}} import control {{macro if}} fn identity[A](value: A) -> A {{ value }} fn select(condition: Bool) -> . {{ let selected = {branches}; selected(()) }}"
         );
         let package = lowered_control_package(&[("main.kio", &source)]);
         let (checked, _scope) = check_retained_success(&package);
@@ -15340,7 +15347,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             "if (condition) { identity_b } else { identity_a }",
         ] {
             let source = format!(
-                "mod main; import control {{type Bool; macro if}} fn identity_a[A](value: A) -> A {{ value }} fn identity_b[B](value: B) -> B {{ value }} fn mono[A](_function: A -> A, _value: A) -> . {{ () }} fn run(condition: Bool) -> . {{ mono({branches}, condition) }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} fn identity_a[A](value: A) -> A {{ value }} fn identity_b[B](value: B) -> B {{ value }} fn mono[A](_function: A -> A, _value: A) -> . {{ () }} fn run(condition: Bool) -> . {{ mono({branches}, condition) }}"
             );
             let error = check_retained_error(&lowered_control_package(&[("main.kio", &source)]));
             assert!(
@@ -15352,7 +15359,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
 
     #[test]
     fn conditional_function_scheme_is_instantiable_as_an_immediate_callee() {
-        let source = "mod main; import control {type Bool; macro if} fn identity[A](value: A) -> A { value } fn apply[T](condition: Bool, value: T) -> T { (if (condition) { identity } else { identity })(value) }";
+        let source = "mod main; import types {type Bool} import control {macro if} fn identity[A](value: A) -> A { value } fn apply[T](condition: Bool, value: T) -> T { (if (condition) { identity } else { identity })(value) }";
         let package = lowered_control_package(&[("main.kio", source)]);
         let (checked, _scope) = check_retained_success(&package);
         validate_substituted_package(checked.substituted())
@@ -15361,7 +15368,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
 
     #[test]
     fn conditional_accepts_a_whole_forall_context() {
-        let source = "mod main; import control {type Bool; macro if} fn identity_a[A](value: A) -> A { value } fn identity_b[B](value: B) -> B { value } fn accept(_function: [T] T -> T) -> . { () } fn run(condition: Bool) -> . { accept(if (condition) { identity_a } else { identity_b }) }";
+        let source = "mod main; import types {type Bool} import control {macro if} fn identity_a[A](value: A) -> A { value } fn identity_b[B](value: B) -> B { value } fn accept(_function: [T] T -> T) -> . { () } fn run(condition: Bool) -> . { accept(if (condition) { identity_a } else { identity_b }) }";
         let package = lowered_control_package(&[("main.kio", source)]);
         let (checked, _scope) = check_retained_success(&package);
         validate_substituted_package(checked.substituted())
@@ -15372,7 +15379,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
     fn conditional_function_scheme_constrains_an_inferred_goal() {
         let branches = "if (condition) { identity_a } else { identity_b }";
         let source = format!(
-            "mod main; import control {{type Bool; macro if}} fn identity_a[A](value: A) -> A {{ value }} fn identity_b[B](value: B) -> B {{ value }} fn identity_c[C](value: C) -> C {{ value }} fn same[T](_left: T, _right: T) -> . {{ () }} fn run(condition: Bool) -> . {{ same({branches}, identity_c) }}"
+            "mod main; import types {{type Bool}} import control {{macro if}} fn identity_a[A](value: A) -> A {{ value }} fn identity_b[B](value: B) -> B {{ value }} fn identity_c[C](value: C) -> C {{ value }} fn same[T](_left: T, _right: T) -> . {{ () }} fn run(condition: Bool) -> . {{ same({branches}, identity_c) }}"
         );
         let package = lowered_control_package(&[("main.kio", &source)]);
         let (checked, _scope) = check_retained_success(&package);
@@ -15392,7 +15399,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
 
     #[test]
     fn conditional_function_scheme_completes_before_a_late_equivalent_peer() {
-        let source = "mod main; import control {type Bool; macro if} fn identity_a[A](value: A) -> A { value } fn identity_b[B](value: B) -> B { value } fn identity_c[C](value: C) -> C { value } fn same[A](_left: A, _right: A) -> . { () } fn run() -> . { same( .(condition: Bool) { if (condition) { identity_a } else { identity_b } }, .(_condition: Bool) -> [T] T -> T { identity_c }, ) }";
+        let source = "mod main; import types {type Bool} import control {macro if} fn identity_a[A](value: A) -> A { value } fn identity_b[B](value: B) -> B { value } fn identity_c[C](value: C) -> C { value } fn same[A](_left: A, _right: A) -> . { () } fn run() -> . { same( .(condition: Bool) { if (condition) { identity_a } else { identity_b } }, .(_condition: Bool) -> [T] T -> T { identity_c }, ) }";
         let package = lowered_control_package(&[("main.kio", source)]);
         let (checked, _scope) = check_retained_success(&package);
         validate_substituted_package(checked.substituted())
@@ -15412,7 +15419,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             ),
         ] {
             let source = format!(
-                "mod main; import control {{type Bool; macro if}} fn identity[A](value: A) -> A {{ value }} fn accept(_function: [T] T -> T) -> . {{ () }} fn run(condition: Bool) -> . {{ accept({branches}) }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} fn identity[A](value: A) -> A {{ value }} fn accept(_function: [T] T -> T) -> . {{ () }} fn run(condition: Bool) -> . {{ accept({branches}) }}"
             );
             let package = lowered_control_package(&[("main.kio", &source)]);
             let (checked, _scope) = check_retained_success(&package);
@@ -15469,7 +15476,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             format!("let _selected = common2(.() {{ {left} }})(.() {{ {right} }}); ()")
         };
         let main = format!(
-            "mod main; import control {{type Bool; macro if}} import common {{macro common2}} import row_macros {{macro with_}} import macros {{macro finish}} host type First_payload; host type Second_payload; type {{ First: First_payload {{ mk; get }}; Second: Second_payload {{ mk; get }}; }} type State = First & Second; fn ignore[A](_value: A) -> . {{ () }} fn run(condition: Bool, state: State, replacement_first: First, replacement_second: Second) -> . {{ {expression} }}"
+            "mod main; import types {{type Bool}} import control {{macro if}} import common {{macro common2}} import row_macros {{macro with_}} import macros {{macro finish}} host type First_payload; host type Second_payload; type {{ First: First_payload {{ mk; get }}; Second: Second_payload {{ mk; get }}; }} type State = First & Second; fn ignore[A](_value: A) -> . {{ () }} fn run(condition: Bool, state: State, replacement_first: First, replacement_second: Second) -> . {{ {expression} }}"
         );
         let package = lowered_control_package(&[
             ("common.kio", COMMON_RESULT_FILLS),
@@ -15588,7 +15595,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             ),
         ] {
             let source = format!(
-                "mod main; import control {{type Bool; macro if}} import row_macros {{macro with_}} host type First_payload; host type Second_payload; type {{ First: First_payload {{ mk; get; }}; Second: Second_payload {{ mk; get; }}; }}; type State = First & Second; fn ignore[A](_value: A) -> . {{ () }} fn run( condition: Bool, state: State, first: First_payload, second: Second_payload ) -> . {{ ignore({body}) }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} import row_macros {{macro with_}} host type First_payload; host type Second_payload; type {{ First: First_payload {{ mk; get; }}; Second: Second_payload {{ mk; get; }}; }}; type State = First & Second; fn ignore[A](_value: A) -> . {{ () }} fn run( condition: Bool, state: State, first: First_payload, second: Second_payload ) -> . {{ ignore({body}) }}"
             );
             let package = lowered_control_package(&[
                 (
@@ -15623,7 +15630,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             ),
         ] {
             let main = format!(
-                "mod main; import control {{type Bool; macro if}} import macros {{macro finish}} host fn make[A]() -> A; fn ignore[A](_value: A) -> . {{ () }} fn run(condition: Bool) -> . {{ ignore({body}) }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} import macros {{macro finish}} host fn make[A]() -> A; fn ignore[A](_value: A) -> . {{ () }} fn run(condition: Bool) -> . {{ ignore({body}) }}"
             );
             let package = lowered_control_package(&[
                 ("macros.kio", FINAL_SUCCESSOR_MACROS),
@@ -15657,7 +15664,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             ),
         ] {
             let main = format!(
-                "mod main; import control {{type Bool; macro if}} import macros {{macro finish; macro identity_target}} fn ignore[A](_value: A) -> . {{ () }} fn run(condition: Bool) -> . {{ ignore({body}) }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} import macros {{macro finish; macro identity_target}} fn ignore[A](_value: A) -> . {{ () }} fn run(condition: Bool) -> . {{ ignore({body}) }}"
             );
             let package = lowered_control_package(&[
                 ("macros.kio", FINAL_SUCCESSOR_MACROS),
@@ -15678,7 +15685,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
     fn surface_if_else_rejects_an_underdetermined_common_result() {
         let package = lowered_control_package_result(&[(
             "main.kio",
-            "mod main; import control {type Bool; macro if} host fn make[A]() -> A; fn pick(c: Bool) -> . { let _result = if (c) { make() } else { make() }; () }",
+            "mod main; import types {type Bool} import control {macro if} host fn make[A]() -> A; fn pick(c: Bool) -> . { let _result = if (c) { make() } else { make() }; () }",
         )])
         .expect("the underdetermined conditional lowers");
         let error = check_retained_error(&package);
@@ -15694,7 +15701,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             "if (first) { make() } else if (second) { make() } else { concrete() }",
         ] {
             control_ok(&format!(
-                "mod main; import control {{type Bool; macro if}} host type I32; host fn make[A]() -> A; host fn concrete() -> I32; fn pick(first: Bool, second: Bool) -> I32 {{ let result = {branches}; result }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} host type I32; host fn make[A]() -> A; host fn concrete() -> I32; fn pick(first: Bool, second: Bool) -> I32 {{ let result = {branches}; result }}"
             ));
         }
     }
@@ -15702,14 +15709,14 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
     #[test]
     fn conditional_result_uses_a_later_connected_sibling() {
         control_ok(
-            "mod main; import control {type Bool; macro if} host type I32; host fn make[A]() -> A; host fn witness() -> I32; fn consume[A](_selected: A, _witness: A) -> . { () } fn run(condition: Bool) -> . { consume(if (condition) { make() } else { make() }, witness()) }",
+            "mod main; import types {type Bool} import control {macro if} host type I32; host fn make[A]() -> A; host fn witness() -> I32; fn consume[A](_selected: A, _witness: A) -> . { () } fn run(condition: Bool) -> . { consume(if (condition) { make() } else { make() }, witness()) }",
         );
     }
 
     #[test]
     fn conditional_result_does_not_read_through_a_later_let_body() {
         let message = control_err(
-            "mod main; import control {type Bool; macro if} host type I32; host fn make[A]() -> A; host fn witness() -> I32; fn run(condition: Bool) -> I32 { let _unresolved = if (condition) { make() } else { make() }; witness() }",
+            "mod main; import types {type Bool} import control {macro if} host type I32; host fn make[A]() -> A; host fn witness() -> I32; fn run(condition: Bool) -> I32 { let _unresolved = if (condition) { make() } else { make() }; witness() }",
         );
         assert!(message.contains("cannot infer"), "got: {message}");
     }
@@ -16395,7 +16402,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
     fn fills_common_result_in_a_later_conditional_branch_closes_an_earlier_peer() {
         check_package_sources(&[
             COMMON_RESULT_FILLS,
-            "mod main; import control {type Bool; macro if} import common {macro common2} host type Output; host fn make[A]() -> A; host fn concrete() -> Output; fn generic_first(condition: Bool) -> . { let selected = if (condition) { make() } else { common2(.() { concrete() })(.() { concrete() }) }; let _value = selected(); () } fn fills_first(condition: Bool) -> . { let selected = if (condition) { common2(.() { concrete() })(.() { concrete() }) } else { make() }; let _value = selected(); () }",
+            "mod main; import types {type Bool} import control {macro if} import common {macro common2} host type Output; host fn make[A]() -> A; host fn concrete() -> Output; fn generic_first(condition: Bool) -> . { let selected = if (condition) { make() } else { common2(.() { concrete() })(.() { concrete() }) }; let _value = selected(); () } fn fills_first(condition: Bool) -> . { let selected = if (condition) { common2(.() { concrete() })(.() { concrete() }) } else { make() }; let _value = selected(); () }",
         ])
         .expect("a fills branch grounds the shared conditional result in either source order");
     }
@@ -19924,7 +19931,7 @@ fn generic_last() -> . {
             "host type Second role(bool); host type First role(bool);",
         ] {
             let source = format!(
-                "mod main; import control {{type Bool; macro if}} {declarations} fn pick(c: Bool) -> First {{ if(c) {{ .t[First] }} else {{ .f[First] }} }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} {declarations} fn pick(c: Bool) -> First {{ if(c) {{ .t[First] }} else {{ .f[First] }} }}"
             );
             check_package_sources(&[&source])
                 .expect("unrelated role declarations do not choose the condition carrier");
@@ -19934,7 +19941,7 @@ fn generic_last() -> . {
     #[test]
     fn if_else_ignores_bool_role_declared_later() {
         ok(
-            "mod main; import control {type Bool; macro if} host type First role(bool); fn pick(c: Bool) -> First { if (c) { .t[First] } else { .f[First] } } host type Later role(bool);",
+            "mod main; import types {type Bool} import control {macro if} host type First role(bool); fn pick(c: Bool) -> First { if (c) { .t[First] } else { .f[First] } } host type Later role(bool);",
         );
     }
 
@@ -19943,7 +19950,7 @@ fn generic_last() -> . {
         check_package_sources(&[
             "mod first; host type Bool role(bool);",
             "mod second; host type Bool role(bool);",
-            "mod consumer; import control {type Bool; macro if} import __intrinsics__; import first as first; import second as second; type First = first.Bool; fn pick(c: Bool) -> First { if (c) { .t[First] } else { .f[First] } } type Later = second.Bool;",
+            "mod consumer; import types {type Bool} import control {macro if} import __intrinsics__; import first as first; import second as second; type First = first.Bool; fn pick(c: Bool) -> First { if (c) { .t[First] } else { .f[First] } } type Later = second.Bool;",
         ])
         .expect("an ordinary later alias does not change the known condition type");
     }
@@ -19951,7 +19958,7 @@ fn generic_last() -> . {
     #[test]
     fn imported_boolean_identity_is_independent_of_later_roles() {
         check_package_sources(&[
-            "mod provider; import control {type Bool} pub type Truth = Bool;",
+            "mod provider; import types {type Bool} pub type Truth = Bool;",
             "mod consumer; import control {macro if} import provider {type Truth as Bool} fn pick(c: Bool) -> Bool { if (c) { .t[Bool] } else { .f[Bool] } } host type Later role(bool);",
         ])
         .expect("an imported Boolean identity remains stable after a later local declaration");
@@ -20019,7 +20026,7 @@ fn generic_last() -> . {
     #[test]
     fn role_source_order_ignores_later_host_in_equiv() {
         ok(
-            "mod main; import control {type Bool; macro if} host type First role(bool); equiv choose(c: Bool) { if (c) { .t[First] } else { .f[First] }; if (c) { .t[First] } else { .f[First] } } host type Later role(bool);",
+            "mod main; import types {type Bool} import control {macro if} host type First role(bool); equiv choose(c: Bool) { if (c) { .t[First] } else { .f[First] }; if (c) { .t[First] } else { .f[First] } } host type Later role(bool);",
         );
     }
 
@@ -20083,7 +20090,7 @@ fn generic_last() -> . {
 
     #[test]
     fn role_inheriting_bool_alias_drives_if_else() {
-        let host = "mod pkg/host; import control {type Bool as Truth} pub type Bool = Truth;";
+        let host = "mod pkg/host; import types {type Bool as Truth} pub type Bool = Truth;";
         let adapter = "mod pkg/adapter; import pkg/host as host; pub type Bool = host.Bool;";
         let consumer = "mod pkg/consumer; import control {macro if} import pkg/adapter as adapter; pub type Bool = adapter.Bool; fn pick(c: Bool) -> . { if (c) { () } else { () } }";
         let package = lowered_control_package(&[
@@ -24013,7 +24020,7 @@ fn generic_last() -> . {
 
     #[test]
     fn recursive_partial_let_inside_plain_do_uses_ordinary_let_flow() {
-        check_package_sources(&["mod x; import control {macro scope} host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; type { Box[A]: A { pub mk; pub get; }; }; fn choose_box[A](tag: I32, value: Box[A]) -> Box[A] { value } rec(loop) fn value(n: I32) -> Box[I32] { scope { let .(box: Box[_]) = choose_box(0, recur(cont) value(0)); box } }"])
+        check_package_sources(&["mod x; import sequence {macro scope} host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; type { Box[A]: A { pub mk; pub get; }; }; fn choose_box[A](tag: I32, value: Box[A]) -> Box[A] { value } rec(loop) fn value(n: I32) -> Box[I32] { scope { let .(box: Box[_]) = choose_box(0, recur(cont) value(0)); box } }"])
         .expect("plain `do` must preserve ordinary partial-let type flow");
     }
 
@@ -24079,7 +24086,7 @@ fn generic_last() -> . {
 
     #[test]
     fn recursive_callee_synthesizes_before_arguments() {
-        let source = "mod x; import control {type Bool; macro if} host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; host fn condition() -> Bool; fn identity(value: Bool) -> Bool { value } rec(loop) fn choose(n: I32) -> Bool { (if (recur(cont) choose(0)) { identity } else { identity })(condition()) }";
+        let source = "mod x; import types {type Bool} import control {macro if} host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; host fn condition() -> Bool; fn identity(value: Bool) -> Bool { value } rec(loop) fn choose(n: I32) -> Bool { (if (recur(cont) choose(0)) { identity } else { identity })(condition()) }";
         let package = lowered_package(&[("x.kio", source)]);
         let checked = check_package_preserving_normalization(&package)
             .expect("the recursive callee must synthesize before its arguments are checked");
@@ -24089,7 +24096,7 @@ fn generic_last() -> . {
 
     #[test]
     fn recursive_branch_keeps_bare_parameter_bound() {
-        let source = "mod x; import control {type Bool; macro if} host type I32 role(i32); host type String role(str); host fn loop[S][R](step: S -> (S | R), state: S) -> R; host fn done(value: I32) -> Bool; host fn empty() -> String; rec(loop) { pub fn spaces(n: I32) -> String { recur pad(n, empty()) }; fn pad(n: I32, acc: String) -> String { if (done(n)) { acc } else { recur pad(n, acc) } } }";
+        let source = "mod x; import types {type Bool} import control {macro if} host type I32 role(i32); host type String role(str); host fn loop[S][R](step: S -> (S | R), state: S) -> R; host fn done(value: I32) -> Bool; host fn empty() -> String; rec(loop) { pub fn spaces(n: I32) -> String { recur pad(n, empty()) }; fn pad(n: I32, acc: String) -> String { if (done(n)) { acc } else { recur pad(n, acc) } } }";
         check_package_sources(&[source])
             .expect("alpha-normalization must keep the bare branch result bound to `acc`");
     }
@@ -24749,7 +24756,7 @@ fn generic_last() -> . {
     #[test]
     fn deferred_omitted_return_lambda_threads_expected_through_plain_do_tail() {
         ok(
-            "mod x; import control {macro scope} host type Witness; host fn tick() -> .; host fn witness() -> Witness; host fn make[A]() -> A; fn consume[T](_make: . -> T, _value: T) -> . { () } fn run() -> . { consume(.() { scope { tick(); make() } }, witness()) }",
+            "mod x; import sequence {macro scope} host type Witness; host fn tick() -> .; host fn witness() -> Witness; host fn make[A]() -> A; fn consume[T](_make: . -> T, _value: T) -> . { () } fn run() -> . { consume(.() { scope { tick(); make() } }, witness()) }",
         );
     }
 
@@ -24763,7 +24770,7 @@ fn generic_last() -> . {
     #[test]
     fn deferred_omitted_return_lambda_threads_expected_into_if_else_branches() {
         ok(
-            "mod x; import control {type Bool; macro if} host type Witness; host fn condition() -> Bool; host fn witness() -> Witness; host fn make[A]() -> A; fn consume[T](_make: . -> T, _value: T) -> . { () } fn run() -> . { consume(.() { if (condition()) { make() } else { make() } }, witness()) }",
+            "mod x; import types {type Bool} import control {macro if} host type Witness; host fn condition() -> Bool; host fn witness() -> Witness; host fn make[A]() -> A; fn consume[T](_make: . -> T, _value: T) -> . { () } fn run() -> . { consume(.() { if (condition()) { make() } else { make() } }, witness()) }",
         );
     }
 
@@ -24834,7 +24841,7 @@ fn generic_last() -> . {
     #[test]
     fn retained_if_else_rejects_incompatible_common_result() {
         let message = err(
-            "mod x; import control {type Bool; macro if} host type Left; host type Right; host fn left() -> Left; host fn right() -> Right; host fn make[A]() -> A; fn consume[T](_f: Bool -> T, _value: T) -> . { () } fn run() -> . { consume(.(condition: Bool) { if (condition) { left() } else { make() } }, right()) }",
+            "mod x; import types {type Bool} import control {macro if} host type Left; host type Right; host fn left() -> Left; host fn right() -> Right; host fn make[A]() -> A; fn consume[T](_f: Bool -> T, _value: T) -> . { () } fn run() -> . { consume(.(condition: Bool) { if (condition) { left() } else { make() } }, right()) }",
         );
         assert!(
             message.contains("type mismatch")

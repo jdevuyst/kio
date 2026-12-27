@@ -1,0 +1,33 @@
+mod syntax;
+
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+
+pub type Link = { Pipe: . } | { Then: . } | { Fallback: . };
+
+pub fn precedence(link: Link) -> I32 {
+  match (link) {
+    .(_p: Pipe) { 3 };
+    .(_t: Then) { 2 };
+    .(_f: Fallback) { 1 };
+  };
+}
+
+pub fn symbol(link: Link) -> String {
+  match (link) {
+    .(_p: Pipe) { "|" };
+    .(_t: Then) { "&&" };
+    .(_f: Fallback) { "||" };
+  };
+}
+
+pub rec type Expr = { Stage: String & I32 } | { Invert: Expr } | { Combine: Expr & Link & Expr };
+
+pub fn stage(name: String, slots: I32) -> Expr { Stage.mk(name, slots).>widen_sum }
+
+pub fn invert(expr: Expr) -> Expr { Invert.mk(expr).>widen_sum }
+
+pub fn combine(left: Expr, link: Link, right: Expr) -> Expr {
+  Combine.mk(left, link, right).>widen_sum;
+}

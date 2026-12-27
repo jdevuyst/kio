@@ -1,0 +1,42 @@
+mod planner;
+
+import capacity as c;
+import macros/control { macro if }
+import macros/match { macro match }
+import syntax as s;
+import testapi { type String }
+import testapi/arith { fn lt_i32 }
+import testapi/fmt { fn i32_to_string }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as cat }
+
+pub type Plan = String & c.Profile;
+
+fn leaf(stage: s.Stage) -> Plan {
+  let .(name, workers) = s.Stage.get(stage);
+  let label = if (lt_i32(1, workers)) { cat(name, "@").>cat(i32_to_string(workers)) } else { name };
+  (label, c.stage(name, workers));
+}
+
+fn negate(plan: Plan) -> Plan {
+  let .(label, resources) = plan;
+  (cat("!", label), c.invert(resources));
+}
+
+fn join(left: Plan, link: s.Link, right: Plan) -> Plan {
+  let .(x, a) = left;
+  let .(y, b) = right;
+  let label = cat("(", x).>cat(" ").>cat(s.symbol(link)).>cat(" ").>cat(y).>cat(")");
+  (label, c.combine(a, link, b));
+}
+
+pub rec(loop) fn analyze(expr: s.Expr) -> Plan {
+  match (expr) {
+    leaf;
+    .(inv: s.Invert) { negate(recur(cont) analyze(s.Invert.get(inv))) };
+    .(bin: s.Combine) {
+      let .(left, link, right) = s.Combine.get(bin);
+      join(recur(cont) analyze(left), link, recur(cont) analyze(right));
+    };
+  };
+}

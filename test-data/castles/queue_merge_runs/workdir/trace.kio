@@ -1,0 +1,52 @@
+mod trace;
+
+import entries { type Entries; type Entry; type Runs; fn key; fn tag }
+import macros/control { macro if }
+import macros/match { macro match }
+import queue/list/core as list;
+import queue/queue as q;
+import testapi { type Bool; type I32; type String }
+import testapi/fmt as fmt;
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+
+rec(loop) fn write_entries(items: Entries, separator: String) {
+  match (list.uncons(items)) {
+    .(item: Entry, tail: Entries) {
+      let value = fmt.int_to_string(key(item));
+      let position = fmt.int_to_string(tag(item));
+      print(separator);
+      print(string_concat(value, "@").>string_concat(position));
+      recur write_entries(tail, " ");
+    };
+    .() { () };
+  };
+}
+
+pub fn row(items: Entries) { print("["); write_entries(items, ""); print("]") }
+
+rec(loop) fn runs(pending: Runs) {
+  match (q.dequeue(pending)) {
+    .(first: Entries, tail: Runs) { print(" "); row(first); recur runs(tail) };
+    .() { print("\n") };
+  };
+}
+
+pub fn scan(found: Runs) {
+  print("  scan (runs=");
+  print(fmt.int_to_string(q.length(found)));
+  print(")");
+  runs(found);
+}
+
+pub fn pass(number: I32, comparisons: I32, carried: Bool, next: Runs) {
+  print("  pass ");
+  print(fmt.int_to_string(number));
+  print(" (");
+  print(fmt.int_to_string(comparisons));
+  print(" comparisons");
+  if (carried) { print(", carry last") } else { () };
+  print(")");
+  runs(next);
+}

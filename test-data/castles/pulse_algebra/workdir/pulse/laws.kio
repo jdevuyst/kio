@@ -1,0 +1,43 @@
+mod pulse/laws;
+
+import list/core as list;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import pulse/algebra { type Mismatch; fn difference; fn invert; fn meet; fn union }
+import pulse/clock { type Clock }
+import testapi { type I32 }
+import testapi/arith { fn lt_i32 as lt }
+
+pub type Verdict = Mismatch | { Collision: I32 } | .;
+
+pub fn same(a: Clock, b: Clock) -> Verdict { widen_sum(difference(a, b)) }
+
+pub fn demorgan(a: Clock, b: Clock) -> Verdict {
+  same(invert(union(a, b)), meet(invert(a), invert(b)));
+}
+
+pub fn cancel(a: Clock, b: Clock) -> Verdict { same(meet(union(a, b), invert(b)), a) }
+
+pub fn distribute(driver: Clock, a: Clock, b: Clock) -> Verdict {
+  same(meet(driver, union(a, b)), union(meet(driver, a), meet(driver, b)));
+}
+
+fn earliest(discrepancy: Mismatch | ., overlap: I32) -> Verdict {
+  match (discrepancy) {
+    .(failure: Mismatch) {
+      let .(tick, _left, _right) = Mismatch.get(failure);
+      if (lt(tick, overlap)) { widen_sum(failure) } else { widen_sum(Collision.mk(overlap)) };
+    };
+    .() { widen_sum(Collision.mk(overlap)) };
+  };
+}
+
+pub fn partition(target: Clock, a: Clock, b: Clock) -> Verdict {
+  let discrepancy = difference(target, union(a, b));
+  let .(_period, overlaps) = Clock.get(meet(a, b));
+  match (list.head(overlaps)) {
+    .(t: I32) { earliest(discrepancy, t) };
+    .() { widen_sum(discrepancy) };
+  };
+}

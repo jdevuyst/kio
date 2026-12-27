@@ -2873,7 +2873,7 @@ fn render_loop_body((v0, v1): (String, String)) -> String {
     )
 }
 
-/// Render an `array_*` host body. The runner's exact `Array(T)` type wraps an
+/// Render an `array_*` host body. The runner's exact `Array[T]` type wraps an
 /// `IORef [T]`; `array_pop_back` returns a `T | .` sum through its per-arm
 /// pattern synonyms.
 fn render_array_body(op: &ArrayOp, sum_arms: impl FnOnce() -> (String, String)) -> String {

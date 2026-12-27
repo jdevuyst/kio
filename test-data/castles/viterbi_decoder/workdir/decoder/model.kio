@@ -1,0 +1,29 @@
+mod decoder/model;
+
+import macros/row_macros { macro select }
+import testapi { type Array; type I32 }
+import testapi/array { fn array_get as at; fn array_len as length }
+
+pub type Matrix = Array[Array[I32]];
+
+pub type Model = { Initial: Array[I32]; Travel: Matrix; Emissions: Matrix };
+
+pub fn states(model: Model) -> I32 {
+  let start = model.>select { Initial.get };
+  length(start);
+}
+
+pub fn initial(model: Model, state: I32) -> I32 {
+  let start = model.>select { Initial.get };
+  at(start, state);
+}
+
+pub fn travel(model: Model, origin: I32, destination: I32) -> I32 {
+  let moves = model.>select { Travel.get };
+  at(moves, origin).>at(destination);
+}
+
+pub fn emission(model: Model, state: I32, reading: I32) -> I32 {
+  let costs = model.>select { Emissions.get };
+  at(costs, state).>at(reading);
+}

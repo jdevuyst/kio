@@ -1,0 +1,50 @@
+mod track/report;
+
+import macros/control { macro if }
+import testapi { type I32; type String }
+import testapi/arith { fn div_i32; fn lt_i32; fn mod_i32 }
+import testapi/fmt { fn i32_to_string as decimal }
+import testapi/io { fn print }
+import testapi/text as text;
+
+op _ ++ __ { impl text.string_concat }
+
+fn two_digits(n: I32) -> String {
+  if (lt_i32(n, 10)) { "0" ++ decimal(n) } else { decimal(n) };
+}
+
+fn timestamp(ms: I32) -> String {
+  let seconds = div_i32(ms, 1000);
+  let hours = div_i32(seconds, 3600);
+  let minutes = mod_i32(div_i32(seconds, 60), 60);
+  let fraction = decimal(mod_i32(div_i32(ms, 100), 10)) ++ two_digits(mod_i32(ms, 100));
+  two_digits(hours)
+    ++ ":"
+    ++ two_digits(minutes)
+    ++ ":"
+    ++ two_digits(mod_i32(seconds, 60))
+    ++ "."
+    ++ fraction;
+}
+
+pub fn shift(ms: I32) { print("offset " ++ decimal(ms) ++ " ms\n") }
+
+pub fn skip(reason: String) { print("skip " ++ reason ++ "\n") }
+
+pub fn show(number: I32, start: I32, end: I32, caption: String, trim: I32) {
+  print("#" ++ decimal(number) ++ " " ++ timestamp(start) ++ " --> " ++ timestamp(end));
+  if (lt_i32(0, trim)) { print(" (trim " ++ decimal(trim) ++ " ms)") } else { () };
+  print(" | " ++ caption ++ "\n");
+}
+
+pub fn summary(shown: I32, skipped: I32, duration: I32) {
+  print (
+    , "shown "
+        ++ decimal(shown)
+        ++ ", skipped "
+        ++ decimal(skipped)
+        ++ ", on screen "
+        ++ timestamp(duration)
+        ++ "\n"
+    );
+}

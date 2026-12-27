@@ -1,0 +1,46 @@
+mod testapi/main;
+
+import bid as b;
+import input as input;
+import layout as layout;
+import macros/match { macro match }
+import report as report;
+import search as search;
+import stock as s;
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+import verify as verify;
+
+fn run(parts: s.Catalog, order: s.Order) {
+  report.order(order);
+  match (search.solve(parts, order)) {
+    .(winner: b.Bid) {
+      let .(score, pattern) = b.Bid.get(winner);
+      let plan = layout.build(order, pattern);
+      match (verify.certify(parts, order, plan, score)) {
+        .(totals: verify.Totals) { report.result(order, plan, totals) };
+        .() { print("  plan verification failed\n") };
+      };
+    };
+    .() { print("  empty score table\n") };
+  };
+}
+
+rec(loop) fn orders(parts: s.Catalog) {
+  match (input.order()) {
+    .(order: s.Order) { run(parts, order); recur orders(parts) };
+    .(bad: input.Invalid) {
+      print(string_concat("Invalid order ", string_concat(input.Invalid.get(bad), "\n")));
+      recur orders(parts);
+    };
+    .() { () };
+  };
+}
+
+pub fn main() {
+  match (input.catalog()) {
+    .(parts: s.Catalog) { report.catalog(parts); orders(parts) };
+    .() { print("Invalid catalog\n") };
+  };
+}

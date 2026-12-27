@@ -1,0 +1,123 @@
+mod replay;
+
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import numbers { op _ * _; op _ + _; op _ < _; op _ <= _; op _ == _ }
+import orchard as o;
+import plans as p;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_filled as filled;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+pub type Counts = Array[I32 & I32];
+
+pub type Recommendation = { Days: I32; Code: I32; Jobs: Array[o.Work] };
+
+pub type Review = Bool & Recommendation & Counts;
+
+fn approved(rule: o.Rule, digit: I32) -> Bool {
+  match (rule) {
+    .(_free: o.Free) { .t };
+    .(_required: o.Required) { 0 < digit };
+    .(_closed: o.Closed) { digit == 0 };
+  };
+}
+
+fn flowing(jobs: Array[o.Work], feed: I32) -> Bool {
+  if (feed < 0) {
+    .t;
+  } else match (get(jobs, feed)) {
+    .(_pipe: o.Pipe) { .t };
+    .() { .f };
+  };
+}
+
+fn record(lot: o.Lot, job: o.Work, i: I32, counts: Counts) -> I32 & o.Estimate {
+  let .(grafts, pipes) = get(counts, i);
+  match (job) {
+    .(_rest: o.Fallow) { (0, 0, 0) };
+    .(_graft: o.Graft) {
+      set(counts, i, (grafts + 1, pipes));
+      (1, lot.>select { o.Grafting.get });
+    };
+    .(_pipe: o.Pipe) {
+      set(counts, i, (grafts, pipes + 1));
+      (2, lot.>select { o.Irrigation.get });
+    };
+  };
+}
+
+type Totals = Bool & I32 & I32 & I32;
+
+rec(loop) fn inspect (
+  , lots: Array[o.Lot]
+  , rules: Array[o.Rule]
+  , jobs: Array[o.Work]
+  , counts: Counts
+  , i: I32
+  , totals: Totals
+  ) -> Totals {
+  if (i < len(lots)) {
+    let lot = get(lots, i);
+    let .(digit, days, crates) = record(lot, get(jobs, i), i, counts);
+    let feed = lot.>select { o.Feed.get };
+    let supplied = (digit == 0) || flowing(jobs, feed);
+    let .(ok, spent, gain, code) = totals;
+    let allowed = ok && supplied && approved(get(rules, i), digit);
+    let next = (allowed, spent + days, gain + crates, (code * 3) + digit);
+    recur inspect(lots, rules, jobs, counts, i + 1, next);
+  } else {
+    totals;
+  };
+}
+
+rec(loop) fn distinct(codes: Array[I32], i: I32, rank: I32, code: I32) -> Bool {
+  if (i < rank) {
+    if (get(codes, i) == code) { .f } else { recur distinct(codes, i + 1, rank, code) };
+  } else {
+    set(codes, rank, code);
+    .t;
+  };
+}
+
+fn prefer(a: Recommendation, b: Recommendation) -> Recommendation {
+  let .(da, ca) = a.>select { Days.get; Code.get };
+  let .(db, cb) = b.>select { Days.get; Code.get };
+  if ((da < db) || ((da == db) && (ca < cb))) { a } else { b };
+}
+
+type Result = Bool & Recommendation;
+
+type Check = I32 -> Result;
+
+rec(loop) fn remaining(check: Check, rank: I32, count: I32, current: Result) -> Result {
+  if (rank < count) {
+    let .(valid, pick) = current;
+    let .(ok, other) = check(rank);
+    recur remaining(check, rank + 1, count, (valid && ok, prefer(pick, other)));
+  } else {
+    current;
+  };
+}
+
+pub fn review(lots: Array[o.Lot], rules: Array[o.Rule], cap: I32, offers: p.Offers) -> Review {
+  let .(target, count, menu) = p.Offers.get(offers);
+  let counts = filled(len(lots), (0[I32], 0[I32]));
+  let codes = filled(count, 0[I32]);
+  let .(check: Check) =
+    .(rank) {
+      let jobs = p.schedule(menu, rank, len(lots));
+      let .(allowed, days, crates, code) = inspect(lots, rules, jobs, counts, 0, (.t, 0, 0, 0));
+      let fresh = distinct(codes, 0, rank, code);
+      let good = allowed && fresh && (days <= cap) && (crates == target);
+      (good, Days.mk(days), Code.mk(code), Jobs.mk(jobs));
+    };
+  let .(ok, pick) = remaining(check, 1, count, check(0));
+  (ok, pick, counts);
+}

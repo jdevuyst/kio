@@ -1,0 +1,63 @@
+mod report;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import portrait as p;
+import raster as r;
+import seam as s;
+import testapi { type Array; type I32 }
+import testapi/array { fn array_get as get }
+import testapi/fmt as fmt;
+import testapi/io { fn print }
+
+fn number(n: I32) { print(fmt.int_to_string(n)) }
+
+pub fn dimensions(image: r.Raster) { number(r.width(image)); print("x"); number(r.height(image)) }
+
+pub fn draw(image: r.Raster) {
+  r.indices (
+    , r.height(image)
+    , .(y) {
+        r.indices (
+          , r.width(image)
+          , .(x) {
+              let pixel = r.pixel(image, x, y);
+              print(if (p.protected(pixel)) { "*" } else { " " });
+              number(pixel.>select { r.Shade.get });
+            }
+          );
+        print("\n");
+      }
+    );
+}
+
+pub fn score(candidate: s.Candidate) {
+  match (candidate) {
+    .(seam: s.Seam) {
+      let .(energy, count) = seam.>select { s.Energy.get; s.Ways.get };
+      number(energy);
+      print(" [");
+      number(count);
+      print("]");
+    };
+    .() { print("blocked") };
+  };
+}
+
+pub fn coordinates(image: r.Raster, path: Array[I32]) {
+  r.indices(r.height(image), .(y) { print(" "); number(get(path, y)) });
+  print(" ->");
+  r.indices (
+    , r.height(image)
+    , .(y) {
+        let .(x0, y0) = r.pixel(image, get(path, y), y).>select { r.Origin.get };
+        print(" (");
+        number(x0);
+        print(",");
+        number(y0);
+        print(")");
+      }
+    );
+  print("\n");
+}

@@ -20,11 +20,13 @@ import shared/option/core {
   fn to_sum;
 }
 import shared/option/list/core { type List; fn uncons }
-import shared/option/macros/control { type Bool as Control_bool; macro if }
+import shared/option/macros/control { macro if }
 import shared/option/macros/match { macro match }
 import shared/option/macros/spine_macros { macro widen_sum }
+import shared/option/macros/types { type Bool as Library_bool }
 
-pub type Bool = Control_bool;
+/// Boolean values shared with the control library.
+pub type Bool = Library_bool;
 
 host type String role(str);
 

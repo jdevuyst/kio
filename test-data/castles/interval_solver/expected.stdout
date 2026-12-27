@@ -1,0 +1,35 @@
+Calibration  x=[0..20] y=[0..20]
+  (x + y) in 19 and ((3 * x) - y) in 5
+  passes=4  fixed point x=6 y=13
+  rejected=0  witnesses=1 (6,13)
+  checked 441 points  agree=true
+Signed factors  x=[-6..6] y=[-6..6]
+  ((x - 1) * (y + 2)) in -12 and (x + y) in [-2..3]
+  passes=1  fixed point x=[-6..6] y=[-6..6]
+  rejected=0  witnesses=5 (-3,1) (-2,2) (-1,4) (4,-6) (5,-5)
+  checked 169 points  agree=true
+Circular arc  x=[-6..6] y=[-6..6]
+  ((x * x) + (y * y)) in 25 and (x - y) in [-1..6]
+  passes=1  fixed point x=[-6..6] y=[-6..6]
+  rejected=9  witnesses=6 (-4,-3) (-3,-4) (0,-5) (5,0) (3,4) (4,3)
+  checked 169 points  agree=true
+Zero product  x=[-6..6] y=[-6..6]
+  (x * y) in 0 and (x + y) in 3
+  passes=2  fixed point x=[-3..6] y=[-3..6]
+  rejected=0  witnesses=2 (0,3) (3,0)
+  checked 169 points  agree=true
+Parity gap  x=[0..5] y=[0..5]
+  (x + y) in 5 and (x - y) in 0
+  passes=1  fixed point x=[0..5] y=[0..5]
+  rejected=2  witnesses=0
+  checked 36 points  agree=true
+Missing multiple  x=[0..5] y=2
+  (x * y) in 5
+  passes=1  no supported factor in [0..5]
+  rejected=1  witnesses=0
+  checked 6 points  agree=true
+Conflicting totals  x=[0..10] y=[0..10]
+  (x + y) in [8..12] and ((x + 1) + y) in [3..8]
+  passes=5  conflict 9 misses [3..8]
+  rejected=1  witnesses=0
+  checked 121 points  agree=true

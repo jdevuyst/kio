@@ -64,8 +64,9 @@ rec(loop) fn truth_rows (
 }
 
 fn witness(store: table.Store, root: table.Node_id, expected: (I32 -> Bool) -> Bool) ->
-  String & Bool
-   {
+  & String
+  & Bool
+  {
   match (query.satisfying_assignment(store, root)) {
     .(values: query.Assignment) {
       let lookup = .(variable: I32) { query.assigned(values, variable) };

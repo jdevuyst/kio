@@ -1,0 +1,55 @@
+mod critical;
+
+import capabilities { fn eq_i32 }
+import cue as c;
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import paths as path;
+import testapi { type Bool; type String }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+
+op __ ++ _ { impl string_concat }
+
+type Trail = c.Slot & String;
+
+fn links(plan: c.Plan, trail: Trail, enforce: Bool) -> List[Trail] {
+  let .(tip, suffix) = trail;
+  let incoming =
+    lists.filter (
+      , .(slot) { eq_i32(c.finish(slot), c.start(tip)) && path.before(slot, tip, enforce) }
+      , plan
+      );
+  lists.map (
+    , .(slot) {
+        let name = c.label(c.task(slot));
+        let arrow = if (c.contains(c.after(c.task(tip)), name)) { " -> "[String] } else { " +> " };
+        (slot, name ++ arrow ++ suffix);
+      }
+    , incoming
+    );
+}
+
+rec(loop) fn walk(plan: c.Plan, pending: List[Trail], rev: c.Names, enforce: Bool) -> c.Names {
+  match (uncons(pending)) {
+    .(trail: Trail, rest: List[Trail]) {
+      let next = links(plan, trail, enforce);
+      if (lists.null(next)) {
+        let .(_, text) = trail;
+        recur walk(plan, rest, cons(text, rev), enforce);
+      } else {
+        recur walk(plan, lists.append(next, rest), rev, enforce);
+      };
+    };
+    .() { lists.reverse(rev) };
+  };
+}
+
+pub fn trace(plan: c.Plan, enforce: Bool) -> c.Names {
+  let end = c.end_time(plan);
+  let terminals = lists.filter(.(slot) { eq_i32(c.finish(slot), end) }, plan);
+  let starts = lists.map(.(slot) { (slot, c.label(c.task(slot))) }, terminals);
+  walk(plan, starts, nil[_], enforce);
+}

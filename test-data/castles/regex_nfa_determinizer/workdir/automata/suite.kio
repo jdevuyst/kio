@@ -9,6 +9,8 @@ import automata/pattern { type Pattern; fn alt; fn cat; fn chr; fn opt; fn plus;
 import automata/seq { type Ints; type List; fn cons; fn empty; fn one }
 import automata/symbol { fn code_a; fn code_b; fn code_c }
 
+op _ +: __ { impl cons }
+
 fn a() -> Pattern { chr(code_a()) }
 
 fn b() -> Pattern { chr(code_b()) }
@@ -35,23 +37,23 @@ fn tail_class() -> Pattern { cat(a(), plus(alt(b(), c()))) }
 fn optional_prefix() -> Pattern { cat(opt(cat(a(), b())), star(c())) }
 
 pub fn patterns() -> List[Pattern] {
-  cons(classic(), cons(converge(), cons(tail_class(), one(optional_prefix()))));
+  classic() +: converge() +: tail_class() +: one(optional_prefix());
 }
 
-fn w_abb() -> Ints { cons(code_a(), cons(code_b(), one(code_b()))) }
+fn w_abb() -> Ints { code_a() +: code_b() +: one(code_b()) }
 
-fn w_aabb() -> Ints { cons(code_a(), w_abb()) }
+fn w_aabb() -> Ints { code_a() +: w_abb() }
 
-fn w_ac() -> Ints { cons(code_a(), one(code_c())) }
+fn w_ac() -> Ints { code_a() +: one(code_c()) }
 
-fn w_bc() -> Ints { cons(code_b(), one(code_c())) }
+fn w_bc() -> Ints { code_b() +: one(code_c()) }
 
-fn w_abcc() -> Ints { cons(code_a(), cons(code_b(), cons(code_c(), one(code_c())))) }
+fn w_abcc() -> Ints { code_a() +: code_b() +: code_c() +: one(code_c()) }
 
 /// Every probe runs against every pattern, so the verdict grid is the
 /// pipeline's oracle: each of the twenty-four cells is fixed by what the
 /// pattern *means*, and a determinization or a refinement that lost the
 /// language would have to flip one of them.
 pub fn probes() -> List[Ints] {
-  cons(empty(), cons(w_abb(), cons(w_aabb(), cons(w_ac(), cons(w_bc(), one(w_abcc()))))));
+  empty() +: w_abb() +: w_aabb() +: w_ac() +: w_bc() +: one(w_abcc());
 }

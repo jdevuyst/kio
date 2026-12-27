@@ -1,0 +1,28 @@
+16 sites, 19 pipes, 9 blocks
+B0 sites [9,7,8] pipes [13,12,11]
+B1 sites [6,7] pipes [10,9]
+B2 sites [4,6] pipes [8]
+B3 sites [4,10] pipes [14]
+B4 sites [3,5,2,4] pipes [7,6,5,4,3]
+B5 sites [2,0,1] pipes [2,1,0]
+B6 sites [0,15] pipes [15]
+B7 sites [13,11,12] pipes [18,17,16]
+B8 sites [14] pipes []
+site 0 separates 2 branches, 10 pairs lost
+site 2 separates 2 branches, 24 pairs lost
+site 4 separates 3 branches, 34 pairs lost
+site 6 separates 2 branches, 24 pairs lost
+site 7 separates 2 branches, 18 pairs lost
+2176 outage queries checked, 0 errors
+0 -> 8 without 3  via pipes [2,6,5,8,10,11]
+0 -> 8 without 5  via pipes [2,3,4,8,10,11]
+0 -> 8 without 2  cut between B5 and B4
+9 -> 10 without 4  cut between B2 and B3
+7 -> 14 without 3  different networks rooted at 0 and 14
+8 -> 9 without 7  via pipes [12]
+15 -> 6 without 0  cut between B6 and B5
+15 -> 0 without 0  endpoint offline
+11 -> 12 without 13  via pipes [16]
+14 -> 14 without 3  via pipes []
+3 -> 5 without 2  via pipes [7]
+15 -> 9 without 11  via pipes [15,2,6,5,8,10,13]

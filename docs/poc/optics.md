@@ -758,8 +758,9 @@ law over a sum value residualizes into a *symbolic case-split*, so the prism
 and iso round-trips discharge without the evaluator ever deciding a branch.
 The `equiv` mechanism — opaque-atom substitution, residual normal forms, and
 symbolic case-split equivalence — is specified in
-[`specs/formal/equiv.md`](../../specs/formal/equiv.md); the laws below are the
-library's, verbatim. There are twenty-two of them, grouped by optic kind.
+[`specs/formal/equiv.md`](../../specs/formal/equiv.md).
+The library groups its twenty-two laws by optic kind.
+The examples below quote thirteen of those laws.
 
 ### Lens laws
 
@@ -770,19 +771,19 @@ positional lenses. For `fst_lens`:
 // get-set: setting back what you got changes nothing.
 equiv fst_get_set[A][B](x: A & B) {
   set(fst_lens[A][B], view(fst_lens[A][B], x), x);
-  x
+  x;
 }
 
 // set-get: getting after a set returns what you set.
 equiv fst_set_get[A][B](x: A & B, new_a: A) {
   view(fst_lens[A][B], set(fst_lens[A][B], new_a, x));
-  new_a
+  new_a;
 }
 
 // set-set: the last set wins.
 equiv fst_set_set[A][B](x: A & B, a1: A, a2: A) {
   set(fst_lens[A][B], a2, set(fst_lens[A][B], a1, x));
-  set(fst_lens[A][B], a2, x)
+  set(fst_lens[A][B], a2, x);
 }
 ```
 
@@ -795,7 +796,7 @@ defining equation is checked on `fst_lens`:
 ```text
 equiv fst_over_def[A][B](x: A & B, f: A -> A) {
   over(fst_lens[A][B], f, x);
-  set(fst_lens[A][B], f(view(fst_lens[A][B], x)), x)
+  set(fst_lens[A][B], f(view(fst_lens[A][B], x)), x);
 }
 ```
 
@@ -808,7 +809,7 @@ left prism:
 ```text
 equiv left_review_preview[A][B](v: A) {
   preview(left_prism[A][B], review(left_prism[A][B], v));
-  widen_sum(v)[A | .]
+  widen_sum(v)[A | .];
 }
 ```
 
@@ -820,7 +821,7 @@ transformed:
 ```text
 equiv left_over_review[A][B](v: A, f: A -> A) {
   preview(left_prism[A][B], over_prism(left_prism[A][B], f, review(left_prism[A][B], v)));
-  widen_sum(f(v))[A | .]
+  widen_sum(f(v))[A | .];
 }
 ```
 
@@ -833,12 +834,12 @@ is the identity iso (`swap_swap_view`):
 ```text
 equiv swap_view_review[A][B](y: B & A) {
   view_iso(swap_iso[A][B], review_iso(swap_iso[A][B], y));
-  y
+  y;
 }
 
 equiv swap_swap_view[A][B](x: A & B) {
   view_iso(compose_iso(swap_iso[A][B], swap_iso[B][A]), x);
-  x
+  x;
 }
 ```
 
@@ -851,7 +852,7 @@ equation is checked on `swap_iso`:
 ```text
 equiv swap_over_def[A][B](x: A & B, f: (B & A) -> (B & A)) {
   over_iso(swap_iso[A][B], f, x);
-  review_iso(swap_iso[A][B], f(view_iso(swap_iso[A][B], x)))
+  review_iso(swap_iso[A][B], f(view_iso(swap_iso[A][B], x)));
 }
 ```
 
@@ -866,22 +867,22 @@ preview:
 ```text
 equiv iso_lens_view[A][B](x: A & B) {
   view(iso_to_lens(swap_iso[A][B]), x);
-  view_iso(swap_iso[A][B], x)
+  view_iso(swap_iso[A][B], x);
 }
 
 equiv iso_lens_set_view[A][B](x: A & B, new: B & A) {
   view(iso_to_lens(swap_iso[A][B]), set(iso_to_lens(swap_iso[A][B]), new, x));
-  new
+  new;
 }
 
 equiv iso_prism_review[A][B](y: B & A) {
   review(iso_to_prism(swap_iso[A][B]), y);
-  review_iso(swap_iso[A][B], y)
+  review_iso(swap_iso[A][B], y);
 }
 
 equiv iso_prism_preview[A][B](x: A & B) {
   preview(iso_to_prism(swap_iso[A][B]), x);
-  widen_sum(view_iso(swap_iso[A][B], x))[(B & A) | .]
+  widen_sum(view_iso(swap_iso[A][B], x))[(B & A) | .];
 }
 ```
 

@@ -1,0 +1,61 @@
+mod haar;
+
+import testapi { type F64 }
+import testapi/arith { fn add_f64 as add; fn mul_f64 as mul; fn sub_f64 as sub }
+
+type Pair = F64 & F64;
+
+pub type Four[A] = A & A & A & A;
+
+pub type Block = Four[F64];
+
+pub type Tile = Four[Block];
+
+pub type Detail = F64 & F64 & F64;
+
+pub type { Pyramid: Block & Four[Detail] { mk; pub get } }
+
+fn split(a: F64, b: F64) -> Pair { (mul(0.5, add(a, b)), mul(0.5, sub(a, b))) }
+
+fn merge(mean: F64, delta: F64) -> Pair { (add(mean, delta), sub(mean, delta)) }
+
+fn axes(step: Pair -> Pair)(a: F64, b: F64, c: F64, d: F64) -> Block {
+  let .(top, top_delta) = step(a, b);
+  let .(bottom, bottom_delta) = step(c, d);
+  let .(mean, y) = step(top, bottom);
+  let .(x, xy) = step(top_delta, bottom_delta);
+  (mean, x, y, xy);
+}
+
+fn each[A][B](f: A -> B)(nw: A, ne: A, sw: A, se: A) -> Four[B] { (f(nw), f(ne), f(sw), f(se)) }
+
+pub fn transform() -> (Tile -> Pyramid) & (Pyramid -> Tile) {
+  let analyze = axes(split);
+  let synthesize = axes(merge);
+  let decompose = each(analyze);
+  let restore = each(synthesize);
+  (
+    , .(image) {
+        let .((a, nw), (b, ne), (c, sw), (d, se)) = decompose(image);
+        Pyramid.mk(analyze(a, b, c, d), (nw, ne, sw, se));
+      }
+    , .(pyramid) {
+        let .(coarse, (nw, ne, sw, se)) = Pyramid.get(pyramid);
+        let .(a, b, c, d) = synthesize(coarse);
+        restore((a, nw), (b, ne), (c, sw), (d, se));
+      }
+    );
+}
+
+fn gains(x: F64, y: F64, xy: F64)(dx: F64, dy: F64, dxy: F64) -> Detail {
+  (mul(x, dx), mul(y, dy), mul(xy, dxy));
+}
+
+pub fn filter(coarse: Detail, fine: Detail) -> Pyramid -> Pyramid {
+  let global = gains(coarse);
+  let local = each(gains(fine));
+  .(pyramid) {
+    let .((mean, bands), patches) = Pyramid.get(pyramid);
+    Pyramid.mk((mean, global(bands)), local(patches));
+  };
+}

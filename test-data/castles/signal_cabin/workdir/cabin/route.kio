@@ -1,0 +1,68 @@
+mod cabin/route;
+
+import cabin/frame as frame;
+import cabin/frame { op __ ++ _ }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+pub rec type { Section: String & frame.Guards & (Section | .) }
+
+pub type Card = { Title: String; Approach: I32; Path: Section; Drying: I32 };
+
+pub fn label(section: Section) -> String { let .(name, _, _) = section.>Section.get; name }
+
+pub fn next(section: Section) -> Section | . { let .(_, _, rest) = section.>Section.get; rest }
+
+type Probe = (String & frame.Guards) -> (String | .);
+
+rec(loop) fn inspect(path: Section | ., probe: Probe) -> String | . {
+  match (path) {
+    .(section: Section) {
+      let .(name, guards, rest) = section.>Section.get;
+      match (probe(name, guards)) {
+        .(reason: String) { widen_sum(reason) };
+        .() { recur inspect(rest, probe) };
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub fn fault(path: Section, setting: frame.Setting) -> String | . {
+  inspect (
+    , widen_sum(path)
+    , .(name, guards) {
+        match (frame.missing(setting, guards)) {
+          .(reason: String) { widen_sum(name ++ " " ++ reason) };
+          .() { widen_sum(()) };
+        };
+      }
+    );
+}
+
+pub fn overlap(path: Section, held: Section | .) -> String | . {
+  inspect (
+    , widen_sum(path)
+    , .(name, _) {
+        inspect (
+          , held
+          , .(other, _) {
+              if (text.string_eq(name, other)) { widen_sum(name) } else { widen_sum(()) };
+            }
+          );
+      }
+    );
+}
+
+pub fn locked(held: Section | ., key: frame.Key) -> String | . {
+  inspect (
+    , held
+    , .(name, guards) {
+        if (frame.holds(guards, key)) { widen_sum(name) } else { widen_sum(()) };
+      }
+    );
+}

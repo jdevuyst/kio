@@ -1,0 +1,72 @@
+mod differentiate;
+
+import arithmetic { op _ - _; op _ == _ }
+import expression as e;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import testapi { type Bool; type I32 }
+
+fn literal_is(tree: e.Expr, n: I32) -> Bool {
+  match (tree) {
+    .(c: e.Number) { e.Number.get(c) == n };
+    .() { .f };
+  };
+}
+
+fn sum(u: e.Expr, v: e.Expr) -> e.Expr {
+  if (literal_is(u, 0)) { v } else if (literal_is(v, 0)) { u } else { e.plus(u, v) };
+}
+
+fn difference(u: e.Expr, v: e.Expr) -> e.Expr {
+  if (literal_is(v, 0)) { u } else { e.minus(u, v) };
+}
+
+fn product(u: e.Expr, v: e.Expr) -> e.Expr {
+  if (literal_is(u, 0) || literal_is(v, 0)) {
+    e.number(0);
+  } else if (literal_is(u, 1)) {
+    v;
+  } else if (literal_is(v, 1)) {
+    u;
+  } else {
+    e.times(u, v);
+  };
+}
+
+fn raise(u: e.Expr, n: I32) -> e.Expr {
+  if (n == 0) { e.number(1) } else if (n == 1) { u } else { e.power(u, n) };
+}
+
+type Pair = e.Expr & e.Expr;
+
+fn constant(n: I32) -> Pair { (e.number(n), e.number(0)) }
+
+fn add((u: e.Expr, du: e.Expr), (v: e.Expr, dv: e.Expr)) -> Pair { (sum(u, v), sum(du, dv)) }
+
+fn subtract((u: e.Expr, du: e.Expr), (v: e.Expr, dv: e.Expr)) -> Pair {
+  (difference(u, v), difference(du, dv));
+}
+
+fn multiply((u: e.Expr, du: e.Expr), (v: e.Expr, dv: e.Expr)) -> Pair {
+  (product(u, v), sum(product(du, v), product(u, dv)));
+}
+
+fn power((u: e.Expr, du: e.Expr), n: I32) -> Pair {
+  if (n == 0) {
+    constant(1);
+  } else {
+    let factor = product(e.number(n), raise(u, n - 1));
+    (raise(u, n), product(factor, du));
+  };
+}
+
+fn partial(tree: e.Expr, dx: I32, dy: I32) -> e.Expr {
+  let vx = (e.x(), e.number(dx));
+  let vy = (e.y(), e.number(dy));
+  let .(_, derivative) = e.fold[Pair](tree, (vx, vy, constant, add, subtract, multiply, power));
+  derivative;
+}
+
+pub fn dx(tree: e.Expr) -> e.Expr { partial(tree, 1, 0) }
+
+pub fn dy(tree: e.Expr) -> e.Expr { partial(tree, 0, 1) }

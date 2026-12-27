@@ -1,0 +1,153 @@
+mod reading;
+
+import cue as c;
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/sequence { macro do }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn leq_i32 }
+import testapi/fmt { fn string_to_int }
+import testapi/io { fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat; fn string_eq }
+
+pub type Lines = List[String];
+
+pub type { Fault: String }
+
+type Result[A] = (A & Lines) | Fault;
+
+type { Read[A]: Lines -> ((A & Lines) | Fault) }
+
+pub rec(loop) fn block(rev: Lines) -> Lines {
+  match (read_ascii_line()) {
+    .(text: String) {
+      if (string_eq(text, "")) {
+        if (lists.null(rev)) { recur block(rev) } else { lists.reverse(rev) };
+      } else {
+        recur block(cons(text, rev));
+      };
+    };
+    .() { lists.reverse(rev) };
+  };
+}
+
+fn bind[A][B](step: Read[A], next: A -> Read[B]) -> Read[B] {
+  Read.mk (
+    , .(lines) {
+        match ((step.>Read.get)(lines)) {
+          .(problem: Fault) { widen_sum(problem) };
+          .(value: A, rest: Lines) { (next(value).>Read.get)(rest) };
+        };
+      }
+    );
+}
+
+fn accept[A](value: A) -> Read[A] {
+  Read.mk(.(lines) { widen_sum((value, lines)) });
+}
+
+fn reject[A](message: String) -> Read[A] {
+  Read.mk(.(_lines) { widen_sum(Fault.mk(message)) });
+}
+
+fn field(name: String) -> Read[String] {
+  Read.mk (
+    , .(lines) {
+        match (uncons(lines)) {
+          .(value: String, rest: Lines) { widen_sum((value, rest)) };
+          .() { widen_sum(Fault.mk(string_concat("missing ", name))) };
+        };
+      }
+    );
+}
+
+fn number(name: String, low: I32) -> Read[I32] {
+  do (bind) {
+    let text <- field(name);
+    let failure = string_concat("invalid ", name);
+    match (string_to_int(text)) {
+      .(n: I32) {
+        if (leq_i32(low, n) && leq_i32(n, 1440)) { accept(n) } else { reject(failure) };
+      };
+      .() { reject(failure) };
+    };
+  };
+}
+
+rec(loop) fn names(lines: Lines, rev: c.Names) -> Result[c.Names] {
+  match (uncons(lines)) {
+    .(name: String, rest: Lines) {
+      if (string_eq(name, ".")) {
+        widen_sum((lists.reverse(rev), rest));
+      } else if (c.contains(rev, name)) {
+        widen_sum(Fault.mk(string_concat("duplicate entry ", name)));
+      } else {
+        recur names(rest, cons(name, rev));
+      };
+    };
+    .() { widen_sum(Fault.mk("missing list terminator")) };
+  };
+}
+
+fn group() -> Read[c.Names] {
+  Read.mk(.(lines) { names(lines, nil[_]) });
+}
+
+fn card() -> Read[c.Cue] {
+  do (bind) {
+    let name <- field("cue");
+    let duration <- number("duration", 1);
+    let release <- number("release", 0);
+    let teams <- group();
+    let edges <- group();
+    if (lists.null(teams)) {
+      reject(string_concat("missing crew for ", name));
+    } else {
+      accept (
+        , (
+            , c.Name.mk(name)
+            , c.Duration.mk(duration)
+            , c.Release.mk(release)
+            , c.Crews.mk(teams)
+            , c.After.mk(edges)
+            )
+        );
+    };
+  };
+}
+
+rec(loop) fn book(lines: Lines, rev: c.Book) -> Result[c.Book] {
+  if (lists.null(lines)) {
+    widen_sum((lists.reverse(rev), lines));
+  } else if (leq_i32(64, lists.length(rev))) {
+    widen_sum(Fault.mk("too many cues"));
+  } else match ((card().>Read.get)(lines)) {
+    .(problem: Fault) { widen_sum(problem) };
+    .(item: c.Cue, rest: Lines) {
+      if (c.contains(lists.map(c.label, rev), c.label(item))) {
+        widen_sum(Fault.mk(string_concat("duplicate cue ", c.label(item))));
+      } else {
+        recur book(rest, cons(item, rev));
+      };
+    };
+  };
+}
+
+pub type Show = I32 & c.Book;
+
+pub fn parse(lines: Lines) -> Show | Fault {
+  let parser =
+    do (bind) {
+      let deadline <- number("deadline", 1);
+      let cues <- Read.mk(.(rest: Lines) { book(rest, nil[_]) });
+      if (lists.null(cues)) { reject("no cues") } else { accept((deadline, cues)) };
+    };
+  match ((parser.>Read.get)(lines)) {
+    .(problem: Fault) { widen_sum(problem) };
+    .(show: Show, _rest: Lines) { widen_sum(show) };
+  };
+}

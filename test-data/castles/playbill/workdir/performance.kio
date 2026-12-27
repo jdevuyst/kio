@@ -1,0 +1,176 @@
+mod performance;
+
+import list/core { type List; fn cons; fn head; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import report { fn cue; fn line; op _ ++ __ }
+import script as s;
+import script { type Address; type Scene; type Score }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq }
+import testapi/fmt { fn int_to_string as show }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as eq }
+
+type { Entry: String & I32 }
+
+type Stage = {
+  Here: Scene[Address];
+  Calls: List[Scene[Address]];
+  Counters: List[Entry];
+  Audience: List[String];
+};
+
+type Step = { Continue: Stage } | { Hold: String } | { Done: . };
+
+fn next(stage: Stage) -> Step { Continue.mk(stage).>widen_sum }
+
+fn hold(reason: String) -> Step { Hold.mk(reason).>widen_sum }
+
+fn value(stage: Stage, counter: String) -> I32 {
+  let history = stage.>select { Counters.get };
+  let found = lists.find(.(item) { let .(key, _) = Entry.get(item); eq(key, counter) }, history);
+  match (found) {
+    .(entry: Entry) { let .(_, amount) = Entry.get(entry); amount };
+    .() { 0 };
+  };
+}
+
+fn change(stage: Stage, update: s.Change) -> Step {
+  let .(counter, delta) = s.Change.get(update);
+  let old = value(stage, counter);
+  let new = add(old, delta);
+  cue(counter ++ " " ++ show(old) ++ " -> " ++ show(new));
+  let history = stage.>select { Counters.get };
+  next(stage.>with { Counters.mk(cons(Entry.mk(counter, new), history)) });
+}
+
+fn enter(score: Score, stage: Stage, to: Address) -> Step {
+  let .(number, name) = Address.get(to);
+  match (lists.at(number, score)) {
+    .(scene: Scene[Address]) {
+      cue("@ " ++ name);
+      next(stage.>with { Here.mk(scene) });
+    };
+    .() { hold("invalid linked address for " ++ name) };
+  };
+}
+
+fn call(score: Score, stage: Stage, to: Address) -> Step {
+  let .(here, stack) = stage.>select { Here.get; Calls.get };
+  let depth = lists.length(stack);
+  if (leq(3, depth)) {
+    hold("call depth exceeds 3");
+  } else {
+    cue("call " ++ show(add(depth, 1)));
+    enter(score, stage.>with { Calls.mk(cons(here, stack)) }, to);
+  };
+}
+
+fn resume(stage: Stage) -> Step {
+  match (uncons(stage.>select { Calls.get })) {
+    .(caller: Scene[Address], stack: List[Scene[Address]]) {
+      let .(name, _, _) = Scene.get(caller);
+      cue("return to " ++ name);
+      next(stage.>with { Here.mk(caller); Calls.mk(stack) });
+    };
+    .() { hold("return without a call") };
+  };
+}
+
+fn branch(score: Score, stage: Stage, test: s.Branch[Address]) -> Step {
+  let .(key, threshold, yes, no) = s.Branch.get(test);
+  let actual = value(stage, key);
+  cue("test " ++ key ++ " " ++ show(actual) ++ " >= " ++ show(threshold));
+  enter(score, stage, if (leq(threshold, actual)) { yes } else { no });
+}
+
+fn label(choice: s.Choice[Address]) -> String { let .(words, _) = s.Choice.get(choice); words }
+
+fn vote(score: Score, stage: Stage, ballot: s.Vote[Address]) -> Step {
+  let .(question, choices) = s.Vote.get(ballot);
+  cue(question ++ " " ++ lists.to_string(label, choices));
+  match (uncons(stage.>select { Audience.get })) {
+    .(answer: String, rest: List[String]) {
+      cue("pick " ++ answer);
+      match (lists.find(.(choice) { eq(label(choice), answer) }, choices)) {
+        .(chosen: s.Choice[Address]) {
+          let .(_, dest) = s.Choice.get(chosen);
+          enter(score, stage.>with { Audience.mk(rest) }, dest);
+        };
+        .() { hold("unknown answer") };
+      };
+    };
+    .() { hold("missing answer") };
+  };
+}
+
+fn close(stage: Stage) -> Step {
+  let .(stack, answers) = stage.>select { Calls.get; Audience.get };
+  if (lists.null(stack)) {
+    if (lists.null(answers)) {
+      Done.mk(()).>widen_sum;
+    } else {
+      hold("unused answers " ++ show(lists.length(answers)));
+    };
+  } else {
+    hold("curtain before return");
+  };
+}
+
+fn step(score: Score, stage: Stage) -> Step {
+  let .(name, actions, ending) = Scene.get(stage.>select { Here.get });
+  match (uncons(actions)) {
+    .(beat: s.Beat[Address], tail: List[s.Beat[Address]]) {
+      let .(after: Stage) = stage.>with { Here.mk(Scene.mk(name, tail, ending)) };
+      match (beat) {
+        .(speech: s.Speech) {
+          let .(actor, words) = s.Speech.get(speech);
+          cue(actor ++ " | " ++ words);
+          next(after);
+        };
+        .(edit: s.Change) { change(after, edit) };
+        .(jump: s.Call[Address]) { call(score, after, s.Call.get(jump)) };
+      };
+    };
+    .() {
+      match (ending) {
+        .(jump: s.Jump[Address]) { enter(score, stage, s.Jump.get(jump)) };
+        .(test: s.Branch[Address]) { branch(score, stage, test) };
+        .(poll: s.Vote[Address]) { vote(score, stage, poll) };
+        .(_back: s.Resume) { resume(stage) };
+        .(_last: s.Curtain) { close(stage) };
+      };
+    };
+  };
+}
+
+rec(loop) fn play(score: Score, stage: Stage, limit: I32, count: I32) {
+  if (leq(limit, count)) {
+    line("Hold after " ++ show(count) ++ " cues / budget exhausted");
+  } else {
+    let used = add(count, 1);
+    match (step(score, stage)) {
+      .(more: Continue) { recur play(score, Continue.get(more), limit, used) };
+      .(reason: Hold) { line("Hold at cue " ++ show(used) ++ " / " ++ Hold.get(reason)) };
+      .(_done: Done) { line("Curtain after " ++ show(used) ++ " cues") };
+    };
+  };
+}
+
+pub fn perform(score: Score, take: s.Take) {
+  let .(name, budget, picks) = s.Take.get(take);
+  line("Take " ++ name ++ " / budget " ++ show(budget));
+  match (head(score)) {
+    .(opening: Scene[Address]) {
+      let .(first, _, _) = Scene.get(opening);
+      cue("@ " ++ first);
+      let initial = (Here.mk(opening), Calls.mk(nil[_]), Counters.mk(nil[_]), Audience.mk(picks));
+      play(score, initial, budget, 0);
+    };
+    .() { line("Hold / empty score") };
+  };
+}

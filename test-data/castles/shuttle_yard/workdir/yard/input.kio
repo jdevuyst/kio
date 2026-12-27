@@ -1,0 +1,77 @@
+mod yard/input;
+
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/fmt { fn string_to_int }
+import testapi/io { fn read_ascii_line }
+import testapi/text { fn string_eq }
+import yard/operations { op _ <= _; op _ == _ }
+import yard/timetable {
+  type Deadline;
+  type East;
+  type Elm;
+  type Oak;
+  type Release;
+  type Sidings;
+  type Train;
+  type Weight;
+}
+
+fn number(line: String) -> I32 {
+  match (string_to_int(line)) {
+    .(n: I32) { n };
+    .() { -1 };
+  };
+}
+
+fn read_number() -> I32 {
+  match (read_ascii_line()) {
+    .(line: String) { number(line) };
+    .() { -1 };
+  };
+}
+
+pub fn read_train() -> Train | . {
+  match (read_ascii_line()) {
+    .(side: String) {
+      let east = string_eq(side, "E");
+      let release = read_number();
+      let due = read_number();
+      let weight = read_number();
+      let valid =
+        (east || string_eq(side, "W"))
+          && (0 <= release)
+          && (release <= due)
+          && (due <= 60)
+          && (1 <= weight)
+          && (weight <= 99);
+      if (valid) {
+        widen_sum((East.mk(east), Release.mk(release), Deadline.mk(due), Weight.mk(weight)));
+      } else {
+        widen_sum(());
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub type Changes = { Revision: Sidings } | { Bad_pair: . } | .;
+
+fn capacity(n: I32) -> Bool { (n == 1) || (n == 2) }
+
+pub fn next() -> Changes {
+  match (read_ascii_line()) {
+    .(s: String) {
+      let oak = number(s);
+      let elm = read_number();
+      if (capacity(oak) && capacity(elm)) {
+        widen_sum(Revision.mk(Oak.mk(oak), Elm.mk(elm)));
+      } else {
+        widen_sum(Bad_pair.mk(()));
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}

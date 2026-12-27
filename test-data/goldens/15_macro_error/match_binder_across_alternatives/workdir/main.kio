@@ -1,0 +1,11 @@
+mod main;
+
+import macros/match { macro match }
+
+type { Box[A]: A { mk; get } }
+
+fn no_evidence[A][B][C](a: A, b: B, c: C) {
+  match ((Box.mk(a), b, c)) {
+    .[U](_slot: (Box[U] & U) | (B & C)) -> . { () };
+  };
+}

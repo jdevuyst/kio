@@ -1967,7 +1967,7 @@ const TYPES_GENERATED_SURFACE: &[HostTypeBinding] = &[
     HostTypeBinding::role("prog", "F32", RoleFixture::F32),
     HostTypeBinding::role("prog", "F64", RoleFixture::F64),
     HostTypeBinding::role("prog", "String", RoleFixture::String),
-    HostTypeBinding::role("control", "Bool", RoleFixture::Bool),
+    HostTypeBinding::role("types", "Bool", RoleFixture::Bool),
     HostTypeBinding::role("testapi", "String", RoleFixture::String),
     HostTypeBinding::role("testapi", "I32", RoleFixture::I32),
     HostTypeBinding::role("testapi", "Int", RoleFixture::I32),
@@ -5830,7 +5830,7 @@ mod tests {
             RoleFixture::Bool,
         )));
         assert!(!literal.host_types.contains(&HostTypeBinding::role(
-            "control",
+            "types",
             "Bool",
             RoleFixture::Bool,
         )));
@@ -5845,7 +5845,7 @@ mod tests {
             RoleFixture::Bool,
         )));
         assert!(surface.host_types.contains(&HostTypeBinding::role(
-            "control",
+            "types",
             "Bool",
             RoleFixture::Bool,
         )));

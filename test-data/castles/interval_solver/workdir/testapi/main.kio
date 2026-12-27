@@ -1,0 +1,87 @@
+mod testapi/main;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import solver/bounds as b;
+import solver/bounds { type Band; fn point; op _ ++ __ }
+import solver/constraints as c;
+import solver/constraints { fn both; fn require }
+import solver/expression { fn number; fn x; fn y; op _ * _; op _ + _; op _ - _ }
+import solver/search as search;
+import testapi { type String }
+import testapi/fmt as fmt;
+import testapi/io { fn print }
+
+fn report(state: c.State) -> String {
+  match (state) {
+    .(candidate: c.Candidate) { "fixed point " ++ b.describe(candidate.>c.Candidate.get) };
+    .(failed: c.Disjoint) {
+      let .(available, request) = failed.>c.Disjoint.get;
+      if (b.empty(request)) {
+        "no supported factor in " ++ b.show(available);
+      } else {
+        "conflict " ++ b.show(available) ++ " misses " ++ b.show(request);
+      };
+    };
+  };
+}
+
+fn run(name: String, domain: b.Box, problem: c.Problem) {
+  let .(formula, rule, accepts) = problem;
+  print(name ++ "  " ++ b.describe(domain) ++ "\n");
+  print("  " ++ formula ++ "\n");
+  let .(passes, state) = c.settle(rule, domain, 0);
+  print("  passes=" ++ fmt.int_to_string(passes) ++ "  " ++ report(state) ++ "\n");
+  let tree = search.solve(rule, state);
+  let .(found, rejected, points) = search.summarize(tree);
+  let checked = search.verify(accepts, tree, domain, found);
+  print (
+    , "  rejected="
+        ++ fmt.int_to_string(rejected)
+        ++ "  witnesses="
+        ++ fmt.int_to_string(found)
+        ++ points
+        ++ "\n"
+    );
+  print (
+    , "  checked "
+        ++ fmt.int_to_string(b.size(domain))
+        ++ " points  agree="
+        ++ fmt.bool_to_string(checked)
+        ++ "\n"
+    );
+}
+
+pub fn main() {
+  let i = x();
+  let j = y();
+  let total = i + j;
+  let gap = i - j;
+  let nonnegative = Band.mk(0, 20);
+  let signed = Band.mk(-6, 6);
+  run (
+    , "Calibration"
+    , (nonnegative, nonnegative)
+    , both(require(total, point(19)), require((number(3) * i) - j, point(5)))
+    );
+  run (
+    , "Signed factors"
+    , (signed, signed)
+    , both(require((i - number(1)) * (j + number(2)), point(-12)), require(total, Band.mk(-2, 3)))
+    );
+  run (
+    , "Circular arc"
+    , (signed, signed)
+    , both(require((i * i) + (j * j), point(25)), require(gap, Band.mk(-1, 6)))
+    );
+  run("Zero product", (signed, signed), both(require(i * j, point(0)), require(total, point(3))));
+  let small = Band.mk(0, 5);
+  run("Parity gap", (small, small), both(require(total, point(5)), require(gap, point(0))));
+  run("Missing multiple", (small, point(2)), require(i * j, point(5)));
+  let stocks = Band.mk(0, 10);
+  run (
+    , "Conflicting totals"
+    , (stocks, stocks)
+    , both(require(total, Band.mk(8, 12)), require((i + number(1)) + j, Band.mk(3, 8)))
+    );
+}

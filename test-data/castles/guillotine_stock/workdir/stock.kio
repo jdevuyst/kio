@@ -1,0 +1,24 @@
+mod stock;
+
+import list/core { type List }
+import list_capabilities { fn eq_i32 }
+import macros/control { op_macro _ && .__ }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn mul_i32 }
+
+pub type { Size: I32 & I32; Part: String & Size & I32 & Bool; Order: String & Size & I32 }
+
+pub type Catalog = List[Part];
+
+pub fn area(size: Size) -> I32 { let .(w, h) = Size.get(size); mul_i32(w, h) }
+
+pub fn fits(size: Size, w: I32, h: I32) -> Bool {
+  let .(width, height) = Size.get(size);
+  eq_i32(width, w) && eq_i32(height, h);
+}
+
+pub type Cut = { Rip: I32 } | { Cross: I32 };
+
+pub type { Scrap: .; Make: String & Bool }
+
+pub rec type Pattern = Scrap | Make | { Split: Cut & Pattern & Pattern };

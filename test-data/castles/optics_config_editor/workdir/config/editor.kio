@@ -37,6 +37,8 @@ type Root_config = { App: App_config; Mode: Mode_state; Revision: I32 };
 
 fn cat(a: String, b: String) -> String { string_concat(a, b) }
 
+op __ ++ _ { impl cat }
+
 fn yes() -> Bool { eq_i32(1, 1) }
 
 fn no() -> Bool { eq_i32(0, 1) }
@@ -171,9 +173,11 @@ fn normalized_audit_lens() -> Lens[Warn_limit & Block_limit & Audit_limit][I32] 
       limits.>select { Audit_limit.get };
     };
   let put =
-    .(next: I32, limits: Warn_limit & Block_limit & Audit_limit) -> & Warn_limit
-    & Block_limit
-    & Audit_limit {
+    .(next: I32, limits: Warn_limit & Block_limit & Audit_limit) ->
+      & Warn_limit
+      & Block_limit
+      & Audit_limit
+      {
       limits.>with { Audit_limit.mk(next) };
     };
   (get, put);
@@ -284,42 +288,37 @@ fn line_for(name: String, cfg: Root_config) -> String {
   let app = view(app_lens(), cfg);
   let service = view(service_lens(), app);
   let feature = view(feature_lens(), app);
-  let s0 = cat(name, ": endpoint=");
-  let s1 = cat(s0, service.>select { Endpoint.get });
-  let s2 = cat(s1, " retries=");
-  let s3 = cat(s2, int_to_string(view(retries_lens(), service)));
-  let s4 = cat(s3, " timeout=");
-  let s5 = cat(s4, int_to_string(view(timeout_lens(), service)));
-  let s6 = cat(s5, " dark=");
-  let s7 = cat(s6, bool_to_string(view(dark_mode_lens(), feature)));
-  let s8 = cat(s7, " rollout=");
-  let s9 = cat(s8, int_to_string(view(rollout_lens(), feature)));
-  let s10 = cat(s9, " mode=");
-  let s11 = cat(s10, show_mode(view(mode_lens(), cfg)));
-  let s12 = cat(s11, " revision=");
-  let s13 = cat(s12, int_to_string(view(revision_lens(), cfg)));
-  let s14 = cat(s13, " audit=");
-  let s15 = cat(s14, int_to_string(view(config_audit_lens(), cfg)));
-  let s16 = cat(s15, " score=");
-  let s17 = cat(s16, int_to_string(config_score(cfg)));
-  cat(s17, "\n");
+  name
+    ++ ": endpoint="
+    ++ service.>select { Endpoint.get }
+    ++ " retries="
+    ++ int_to_string(view(retries_lens(), service))
+    ++ " timeout="
+    ++ int_to_string(view(timeout_lens(), service))
+    ++ " dark="
+    ++ bool_to_string(view(dark_mode_lens(), feature))
+    ++ " rollout="
+    ++ int_to_string(view(rollout_lens(), feature))
+    ++ " mode="
+    ++ show_mode(view(mode_lens(), cfg))
+    ++ " revision="
+    ++ int_to_string(view(revision_lens(), cfg))
+    ++ " audit="
+    ++ int_to_string(view(config_audit_lens(), cfg))
+    ++ " score="
+    ++ int_to_string(config_score(cfg))
+    ++ "\n";
 }
 
 fn checks_line(before: Root_config, after: Root_config) -> String {
   let delta = sub_i32(config_score(after), config_score(before));
-  cat (
-    , cat (
-        , cat (
-            , cat (
-                , cat(cat("delta=", int_to_string(delta)), " timeout_ok=")
-                , bool_to_string(leq_i32(view(config_timeout_lens(), after), 1200))
-                )
-            , " rollout_ok="
-            )
-        , bool_to_string(leq_i32(view(config_rollout_lens(), after), 50))
-        )
-    , "\n"
-    );
+  "delta="
+    ++ int_to_string(delta)
+    ++ " timeout_ok="
+    ++ bool_to_string(leq_i32(view(config_timeout_lens(), after), 1200))
+    ++ " rollout_ok="
+    ++ bool_to_string(leq_i32(view(config_rollout_lens(), after), 50))
+    ++ "\n";
 }
 
 pub fn program_output() -> String {

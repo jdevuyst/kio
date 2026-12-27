@@ -1,0 +1,1 @@
+A direct derivation does not remove the ambiguity of two indirect derivations.

@@ -20,13 +20,15 @@ import library/core {
   fn to_sum;
 }
 import library/list/core { fn uncons }
-import library/macros/control { type Bool as Control_bool; macro if }
+import library/macros/control { macro if }
 import library/macros/match { macro match }
 import library/macros/spine_macros { macro widen_sum }
+import library/macros/types { type Bool as Library_bool }
 import list/core { type List }
 import option_host as _rehost_gphahegjgpgofpgigphdhe;
 
-pub type Bool = Control_bool;
+/// Boolean values shared with the control library.
+pub type Bool = Library_bool;
 
 pub type String = _rehost_gphahegjgpgofpgigphdhe.String;
 

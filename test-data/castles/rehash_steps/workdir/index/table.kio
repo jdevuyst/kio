@@ -1,0 +1,78 @@
+mod index/table;
+
+import index/math { op _ + __; op _ - _; op _ < _; op _ == _ }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Slot = { Virgin: . } | { Hole: . } | { Entry: I32 & I32 };
+
+pub type Table = Array[Slot];
+
+pub type Target = { Hit: Table & I32 & I32 } | { Gap: I32 } | { Full: . };
+
+pub fn empty(capacity: I32) -> Table {
+  a.array_make_filled[Slot](capacity, Virgin.mk(()).>widen_sum);
+}
+
+pub fn erase(t: Table, i: I32) { a.array_set(t, i, Hole.mk(()).>widen_sum) }
+
+pub fn store(t: Table, i: I32, key: I32, value: I32) -> Bool {
+  let previous = a.array_get(t, i);
+  a.array_set(t, i, Entry.mk(key, value).>widen_sum);
+  match (previous) {
+    .(_h: Hole) { .t };
+    .() { .f };
+  };
+}
+
+pub rec(loop) fn home(key: I32, n: I32) -> I32 {
+  if (key < n) { key } else { recur home(key - n, n) };
+}
+
+fn next(i: I32, n: I32) -> I32 {
+  if ((i + 1) == n) { 0 } else { i + 1 };
+}
+
+fn gap(i: I32) -> Target { Gap.mk(i).>widen_sum }
+
+fn vacant(first: I32 | ., fallback: Target) -> Target {
+  match (first) {
+    .(i: I32) { gap(i) };
+    .() { fallback };
+  };
+}
+
+// A hole is provisional until a virgin slot or a complete circuit rules out a later hit.
+rec(loop) fn walk(t: Table, key: I32, i: I32, left: I32, first: I32 | .) -> Target {
+  let n = a.array_len(t);
+  if (left == 0) {
+    vacant(first, Full.mk(()).>widen_sum);
+  } else match (a.array_get(t, i)) {
+    .(_v: Virgin) { vacant(first, gap(i)) };
+    .(_h: Hole) {
+      let keep =
+        match (first) {
+          .(_pos: I32) { first };
+          .() { i.>widen_sum };
+        };
+      recur walk(t, key, next(i, n), left - 1, keep);
+    };
+    .(entry: Entry) {
+      let .(k, v) = Entry.get(entry);
+      if (key == k) {
+        Hit.mk(t, i, v).>widen_sum;
+      } else {
+        recur walk(t, key, next(i, n), left - 1, first);
+      };
+    };
+  };
+}
+
+pub fn find(t: Table, key: I32) -> Target {
+  let n = a.array_len(t);
+  walk(t, key, home(key, n), n, widen_sum(()));
+}

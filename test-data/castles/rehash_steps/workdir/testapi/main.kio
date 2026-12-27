@@ -1,0 +1,57 @@
+mod testapi/main;
+
+import index/audit as check;
+import index/live as m;
+import index/math { op _ + __; op _ == _ }
+import index/reference as ref;
+import macros/control { macro if }
+import report as out;
+import testapi { type Bool; type I32; type String }
+import testapi/array as a;
+import testapi/iter { fn loop }
+import workload as w;
+
+type State = m.Map & ref.Book;
+
+rec(loop) fn run(batch: w.Batch, verbose: Bool, i: I32, state: State, totals: out.Totals) ->
+  & State
+  & out.Totals
+  {
+  if (i == a.array_len(batch)) {
+    (state, totals);
+  } else {
+    let .(map, book) = state;
+    let .(_active, source, _size) = map;
+    let expected_key = check.due(source);
+    let request = a.array_get(batch, i);
+    let event = m.step(map, request);
+    let .(result, answer, motion, _reused) = event;
+    let .(updated, expected) = ref.step(book, request);
+    let .(depth, wrapped, layout) = check.layout(result, updated);
+    let replies = check.reply(answer, expected);
+    let progress = check.progress(map, expected_key, motion, result);
+    if (verbose) { out.trace(i, motion, request, answer) } else { () };
+    let next = out.tally(totals, i + 1, event, (depth, wrapped, replies, layout, progress));
+    recur run(batch, verbose, i + 1, (result, updated), next);
+  };
+}
+
+fn phase(state: State, name: String, batch: w.Batch, verbose: Bool) -> State {
+  let .(next, totals) = run(batch, verbose, 0, state, out.reset());
+  let .(map, _book) = next;
+  out.summary(name, a.array_len(batch), map, totals);
+  next;
+}
+
+pub fn main() {
+  let initial = (m.empty(), ref.empty(w.limit()));
+  let scarred = phase(initial, "all holes", w.all_holes(), .f);
+  let growing = phase(scarred, "wrap", w.wrap(), .f);
+  let moved = phase(growing, "cross", w.cross(), .t);
+  let crowded = phase(moved, "burst", w.burst(), .f);
+  let edited = phase(crowded, "churn", w.churn(), .f);
+  let doubled = phase(edited, "overtake", w.overtake(), .f);
+  let trimmed = phase(doubled, "trim", w.trim(), .f);
+  let _final = phase(trimmed, "survey", w.survey(), .f);
+  ();
+}

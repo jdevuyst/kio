@@ -1,0 +1,93 @@
+mod plans;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import numbers { op _ * _; op _ + _; op _ - _; op _ < _ }
+import orchard as o;
+import testapi { type Array; type I32 }
+import testapi/array { fn array_make_filled as filled; fn array_set as set }
+import testapi/iter { fn loop }
+
+// A choice stores the left count. A product stores the right count as the stride.
+pub rec type Menu =
+  | { Empty: . }
+  | { Task: I32 & o.Work }
+  | { Choice: I32 & Menu & Menu }
+  | { Product: I32 & Menu & Menu }
+  ;
+
+pub type Cell = { Offers: I32 & I32 & Menu } | .;
+
+pub fn missing() -> Cell { widen_sum(()) }
+
+fn available(crates: I32, count: I32, menu: Menu) -> Cell {
+  Offers.mk(crates, count, menu).>widen_sum;
+}
+
+pub fn idle() -> Cell { available(0, 1, Empty.mk(()).>widen_sum) }
+
+pub fn single(index: I32, action: o.Work, crates: I32) -> Cell {
+  available(crates, 1, Task.mk(index, action).>widen_sum);
+}
+
+fn compare(first: Offers, second: Offers) -> Cell {
+  let .(a, n, left) = Offers.get(first);
+  let .(b, m, right) = Offers.get(second);
+  if (a < b) {
+    second.>widen_sum;
+  } else if (b < a) {
+    first.>widen_sum;
+  } else {
+    available(a, n + m, Choice.mk(n, left, right).>widen_sum);
+  };
+}
+
+pub fn better(old: Cell, candidate: Cell) -> Cell {
+  match (candidate) {
+    .(fresh: Offers) {
+      match (old) {
+        .(kept: Offers) { compare(kept, fresh) };
+        .() { candidate };
+      };
+    };
+    .() { old };
+  };
+}
+
+pub fn combine(first: Offers, second: Offers) -> Cell {
+  let .(a, n, left) = Offers.get(first);
+  let .(b, m, right) = Offers.get(second);
+  available(a + b, n * m, Product.mk(m, left, right).>widen_sum);
+}
+
+rec(loop) fn split(rank: I32, stride: I32, group: I32) -> I32 & I32 {
+  if (rank < stride) { (group, rank) } else { recur split(rank - stride, stride, group + 1) };
+}
+
+rec(loop) fn unpack(menu: Menu, rank: I32, jobs: Array[o.Work]) {
+  match (menu) {
+    .(_empty: Empty) { () };
+    .(task: Task) { let .(i, action) = Task.get(task); set(jobs, i, action) };
+    .(choice: Choice) {
+      let .(boundary, left, right) = Choice.get(choice);
+      if (rank < boundary) {
+        recur unpack(left, rank, jobs);
+      } else {
+        recur unpack(right, rank - boundary, jobs);
+      };
+    };
+    .(product: Product) {
+      let .(stride, left, right) = Product.get(product);
+      let .(outer, inner) = split(rank, stride, 0);
+      recur(cont) unpack(left, outer, jobs);
+      recur unpack(right, inner, jobs);
+    };
+  };
+}
+
+pub fn schedule(menu: Menu, rank: I32, lots: I32) -> Array[o.Work] {
+  let jobs = filled(lots, o.fallow());
+  unpack(menu, rank, jobs);
+  jobs;
+}

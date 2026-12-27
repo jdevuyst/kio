@@ -1,0 +1,51 @@
+mod testapi/main;
+
+import decoder/model as m;
+import decoder/report as report;
+import macros/row_macros { macro record }
+import testapi { type Array }
+import testapi/array { fn array_make_empty; fn array_push }
+import testapi/io { fn print }
+
+fn append[T](values: Array[T], value: T) -> Array[T] { array_push(values, value); values }
+
+op_var [] { foldl append array_make_empty }
+
+fn railway() -> m.Model {
+  record {
+    m.Initial.mk([0, 0, 2, -1]);
+    m.Travel.mk([[0, 1, -1, -1], [2, 0, 1, -1], [-1, 2, 0, 1], [-1, -1, 2, 0]]);
+    m.Emissions.mk (
+      , [[0, 0, 4, -1, 0, -1], [0, 1, 0, 5, -1, -1], [0, 5, 0, 1, -1, -1], [0, -1, 4, 0, -1, 0]]
+      );
+  };
+}
+
+lit gap = 0;
+
+lit west = 1;
+
+lit middle = 2;
+
+lit east = 3;
+
+lit platform_a = 4;
+
+lit platform_d = 5;
+
+pub fn main() {
+  let decode = report.describe(railway(), ["-", "w", "m", "e", "<", ">"], ["A", "B", "C", "D"]);
+  print("Railway A-B-C-D | w/m/e sensors, - silent, < at A, > at D\n");
+  decode([]);
+  decode([gap]);
+  decode([west]);
+  decode([west, middle]);
+  decode([west, east]);
+  decode([west, west, east, east]);
+  decode([platform_a, gap, gap, platform_d]);
+  decode([platform_a, gap, gap, gap, gap, platform_d]);
+  decode([platform_a, west, gap, middle, gap, east, platform_d, gap, gap, middle, gap, platform_a]);
+  decode([platform_d]);
+  decode([platform_a, gap, platform_d]);
+  decode([west, middle, east, platform_d, west, platform_a]);
+}

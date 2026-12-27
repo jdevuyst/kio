@@ -1,0 +1,92 @@
+mod solver/search;
+
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import solver/bounds as b;
+import solver/bounds { type Band; type Box; op _ ++ __ }
+import solver/constraints as c;
+import testapi { type Bool; type I32; type String }
+import testapi/arith as a;
+import testapi/fmt { fn int_to_string as decimal }
+import testapi/iter { fn loop }
+
+pub rec type Result = { Witness: I32 & I32 } | { Rejected: . } | { Split: Result & Result };
+
+pub rec(loop) fn solve(rule: c.Rule, state: c.State) -> Result {
+  match (state) {
+    .(_empty: c.Disjoint) { Rejected.mk(()).>widen_sum };
+    .(candidate: c.Candidate) {
+      let domain = candidate.>c.Candidate.get;
+      if (a.eq_i32(b.size(domain), 1)) {
+        let .(x, y) = domain;
+        let .(i, _) = x.>Band.get;
+        let .(j, _) = y.>Band.get;
+        Witness.mk(i, j).>widen_sum;
+      } else {
+        let .(left, right) = b.bisect(domain);
+        let .(_, first) = c.settle(rule, left, 0);
+        let l = recur(cont) solve(rule, first);
+        let .(_, second) = c.settle(rule, right, 0);
+        let r = recur(cont) solve(rule, second);
+        Split.mk(l, r).>widen_sum;
+      };
+    };
+  };
+}
+
+pub rec(loop) fn summarize(result: Result) -> I32 & I32 & String {
+  match (result) {
+    .(_reject: Rejected) { (0, 1, "") };
+    .(point: Witness) {
+      let .(x, y) = point.>Witness.get;
+      (1, 0, " (" ++ decimal(x) ++ "," ++ decimal(y) ++ ")");
+    };
+    .(split: Split) {
+      let .(l, r) = split.>Split.get;
+      let .(nl, dl, sl) = recur(cont) summarize(l);
+      let .(nr, dr, sr) = recur(cont) summarize(r);
+      (a.add_i32(nl, nr), a.add_i32(dl, dr), sl ++ sr);
+    };
+  };
+}
+
+rec(loop) fn occurrences(result: Result, x: I32, y: I32) -> I32 {
+  match (result) {
+    .(_reject: Rejected) { 0 };
+    .(point: Witness) {
+      let .(i, j) = point.>Witness.get;
+      if (a.eq_i32(i, x) && a.eq_i32(j, y)) { 1 } else { 0 };
+    };
+    .(split: Split) {
+      let .(l, r) = split.>Split.get;
+      a.add_i32(recur(cont) occurrences(l, x, y), recur(cont) occurrences(r, x, y));
+    };
+  };
+}
+
+rec(loop) fn scan(accepts: c.Check, result: Result, original: Box, x: I32, y: I32, remaining: I32) -> Bool {
+  let .(xs, ys) = original;
+  let .(_, x_max) = xs.>Band.get;
+  let .(y_min, y_max) = ys.>Band.get;
+  let .(expected: I32) = if (accepts(x, y)) { 1 } else { 0 };
+  if (a.eq_i32(expected, occurrences(result, x, y))) {
+    let left = a.sub_i32(remaining, expected);
+    if (a.lt_i32(y, y_max)) {
+      recur scan(accepts, result, original, x, a.add_i32(y, 1), left);
+    } else if (a.lt_i32(x, x_max)) {
+      recur scan(accepts, result, original, a.add_i32(x, 1), y_min, left);
+    } else {
+      a.eq_i32(left, 0);
+    };
+  } else {
+    .f;
+  };
+}
+
+pub fn verify(accepts: c.Check, result: Result, original: Box, count: I32) -> Bool {
+  let .(xs, ys) = original;
+  let .(x_min, _) = xs.>Band.get;
+  let .(y_min, _) = ys.>Band.get;
+  scan(accepts, result, original, x_min, y_min, count);
+}

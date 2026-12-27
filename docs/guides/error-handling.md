@@ -7,7 +7,7 @@ possibilities in the return type, `Int | Div_by_zero`.
 The examples build one module. [Add the macro library](using-libraries.md#the-minimal-dependency-workflow)
 and run `kio dep fetch` from the package root. Put these imports and host
 declarations after the module header. Include your module and
-[`macros/control` in the bridge](../tutorials/language.md#conditionals).
+[`macros/types` in the bridge](../tutorials/language.md#conditionals).
 
 <!--kio {harness=error_imports placeholder="__INSERT_CODE_HERE__" accumulate}
 bridge { kiodoc; }
@@ -16,9 +16,10 @@ __INSERT_CODE_HERE__
 -->
 
 ```kio {@error_imports}
-import macros/control { type Bool; macro if }
+import macros/control { macro if }
 import macros/match { macro match }
 import macros/spine_macros { macro fit; macro narrow_sum; macro widen_sum }
+import macros/types { type Bool }
 
 host type Int role(i32);
 

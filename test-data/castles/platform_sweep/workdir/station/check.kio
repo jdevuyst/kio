@@ -1,0 +1,89 @@
+mod station/check;
+
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/row_macros { macro select }
+import station/scalar { op _ + _; op _ < _; op _ <= _; op _ == _ }
+import station/timetable as t;
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/array as a;
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+op _ ++ __ { impl text.string_concat }
+
+rec(loop) fn at_minute(stops: t.Timetable, minute: I32, i: I32, count: I32, names: String) ->
+  & I32
+  & String
+  {
+  if (a.array_len(stops) <= i) {
+    (count, names);
+  } else {
+    let .(service, start, end) = a.array_get(stops, i).>select {
+      t.Service.get;
+      t.Arrival.get;
+      t.Departure.get;
+    };
+    if ((start <= minute) && (minute < end)) {
+      let list = if (count == 0) { service } else { names ++ ", " ++ service };
+      recur at_minute(stops, minute, i + 1, count + 1, list);
+    } else {
+      recur at_minute(stops, minute, i + 1, count, names);
+    };
+  };
+}
+
+pub type Peak = I32 & I32 & String;
+
+rec(loop) fn compare_arrivals(stops: t.Timetable, i: I32, best: Peak) -> Peak {
+  if (a.array_len(stops) <= i) {
+    best;
+  } else {
+    let minute = a.array_get(stops, i).>select { t.Arrival.get };
+    let .(count, names) = at_minute(stops, minute, 0, 0, "");
+    let .(earliest, high, _names) = best;
+    if ((high < count) || ((high == count) && (minute < earliest))) {
+      recur compare_arrivals(stops, i + 1, (minute, count, names));
+    } else {
+      recur compare_arrivals(stops, i + 1, best);
+    };
+  };
+}
+
+pub fn peak(stops: t.Timetable) -> Peak { compare_arrivals(stops, 0, (0, 0, "")) }
+
+fn overlap(left: t.Stop, right: t.Stop) -> Bool {
+  let .(start, end) = left.>select { t.Arrival.get; t.Departure.get };
+  let .(other_start, other_end) = right.>select { t.Arrival.get; t.Departure.get };
+  (start < other_end) && (other_start < end);
+}
+
+rec(loop) fn clear_of_previous(stops: t.Timetable, platforms: Array[I32], i: I32, j: I32) -> Bool {
+  if (i <= j) {
+    .t;
+  } else {
+    let same = a.array_get(platforms, i) == a.array_get(platforms, j);
+    if (same && overlap(a.array_get(stops, i), a.array_get(stops, j))) {
+      .f;
+    } else {
+      recur clear_of_previous(stops, platforms, i, j + 1);
+    };
+  };
+}
+
+rec(loop) fn check_rows(stops: t.Timetable, platforms: Array[I32], limit: I32, i: I32) -> Bool {
+  if (a.array_len(stops) <= i) {
+    .t;
+  } else {
+    let number = a.array_get(platforms, i);
+    let in_range = (1 <= number) && (number <= limit);
+    if (not(in_range && clear_of_previous(stops, platforms, i, 0))) {
+      .f;
+    } else {
+      recur check_rows(stops, platforms, limit, i + 1);
+    };
+  };
+}
+
+pub fn valid(stops: t.Timetable, platforms: Array[I32], limit: I32) -> Bool {
+  (a.array_len(stops) == a.array_len(platforms)) && check_rows(stops, platforms, limit, 0);
+}

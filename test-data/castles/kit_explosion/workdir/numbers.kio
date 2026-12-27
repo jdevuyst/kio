@@ -1,0 +1,26 @@
+mod numbers;
+
+import dict/dict as d;
+import macros/control { macro if }
+import testapi { type I32 }
+import testapi/arith as a;
+
+pub op _ + __ { impl a.add_i32 }
+
+pub op _ - _ { impl a.sub_i32 }
+
+pub op _ * _ { impl a.mul_i32 }
+
+pub op _ == _ { impl a.eq_i32 }
+
+pub op _ < _ { impl a.lt_i32 }
+
+pub op _ <= _ { impl a.leq_i32 }
+
+pub fn compare(x: I32, y: I32) -> d.Ordering {
+  if (x < y) { d.lt() } else if (x == y) { d.eq() } else { d.gt() };
+}
+
+pub fn minimum(x: I32, y: I32) -> I32 {
+  if (x < y) { x } else { y };
+}

@@ -1,0 +1,110 @@
+mod tile/shape;
+
+import index { fn all; fn each; op _ + _; op _ - _; op _ < _; op _ == _ }
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/array {
+  fn array_get as at;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_push as push;
+  fn array_set as set;
+  fn array_swap as swap;
+}
+import testapi/iter { fn loop }
+
+pub type Point = I32 & I32;
+
+pub type Mask = I32 & I32 & Array[Point];
+
+pub type Piece = String & Array[Point];
+
+pub type Motion = { Turns: . } | { Flips: . };
+
+fn lower(a: I32, b: I32) -> I32 {
+  if (a < b) { a } else { b };
+}
+
+fn upper(a: I32, b: I32) -> I32 {
+  if (a < b) { b } else { a };
+}
+
+type Bounds = I32 & I32 & I32 & I32;
+
+rec(loop) fn bounds(cells: Array[Point], i: I32, box: Bounds) -> Bounds {
+  if (i == len(cells)) {
+    box;
+  } else {
+    let .(x, y) = at(cells, i);
+    let .(left, top, right, bottom) = box;
+    recur bounds(cells, i + 1, (lower(left, x), lower(top, y), upper(right, x), upper(bottom, y)));
+  };
+}
+
+fn earlier((x: I32, y: I32), (u: I32, v: I32)) -> Bool { (y < v) || ((y == v) && (x < u)) }
+
+rec(loop) fn insert(cells: Array[Point], i: I32) {
+  if ((0 < i) && earlier(at(cells, i), at(cells, i - 1))) {
+    swap(cells, i, i - 1);
+    recur insert(cells, i - 1);
+  } else {
+    ();
+  };
+}
+
+// Normalising the occupied squares also handles shapes with an empty
+// top-left corner. Equal orientations then have identical sorted offsets.
+fn normalize(cells: Array[Point]) -> Mask {
+  let .(x, y) = at(cells, 0);
+  let .(left, top, right, bottom) = bounds(cells, 1, (x, y, x, y));
+  each (
+    , len(cells)
+    , .(i) { let .(u, v) = at(cells, i); set(cells, i, (u - left, v - top)); insert(cells, i) }
+    );
+  ((right - left) + 1, (bottom - top) + 1, cells);
+}
+
+fn transform(cells: Array[Point], move: Point -> Point) -> Mask {
+  let result = empty[Point]();
+  each(len(cells), .(i) { push(result, move(at(cells, i))) });
+  normalize(result);
+}
+
+fn equal(a: Mask, b: Mask) -> Bool {
+  let .(_, _, left) = a;
+  let .(_, _, right) = b;
+  (len(left) == len(right))
+    && all (
+         , len(left)
+         , .(i) { let .(x, y) = at(left, i); let .(u, v) = at(right, i); (x == u) && (y == v) }
+         );
+}
+
+rec(loop) fn rotate(result: Array[Mask], mask: Mask, turns: I32) {
+  let novel = all(len(result), .(i) { not(equal(mask, at(result, i))) });
+  if (novel) {
+    push(result, mask);
+    if (turns < 3) {
+      let .(_, _, cells) = mask;
+      let next = transform(cells, .(x, y) { (0 - y, x) });
+      recur rotate(result, next, turns + 1);
+    } else {
+      ();
+    };
+  } else {
+    ();
+  };
+}
+
+pub fn orientations(points: Array[Point], motion: Motion) -> Array[Mask] {
+  let result = empty[Mask]();
+  rotate(result, transform(points, .(p) { p }), 0);
+  match (motion) {
+    .(_: Turns) { () };
+    .(_: Flips) {
+      rotate(result, transform(points, .(x, y) { (0 - x, y) }), 0);
+    };
+  };
+  result;
+}

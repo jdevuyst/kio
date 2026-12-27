@@ -31,18 +31,17 @@ pub fn first[A](xs: Array[A]) -> A | . {
 // here from Kio's perspective on the way back out.
 fn reverse[A](xs: Array[A]) -> Array[A] {
   let out = array_make_empty[A](());
-  let _ =
-    loop[I32][.] (
-      , .(i: I32) -> I32 | . {
-          if (leq_i32(0, i)) {
-            array_push(out, array_get(xs, i));
-            widen_sum(sub_i32(i, 1));
-          } else {
-            widen_sum(());
-          };
-        }
-      , sub_i32(array_len(xs), 1)
-      );
+  loop[I32][.] (
+    , .(i: I32) -> I32 | . {
+        if (leq_i32(0, i)) {
+          array_push(out, array_get(xs, i));
+          widen_sum(sub_i32(i, 1));
+        } else {
+          widen_sum(());
+        };
+      }
+    , sub_i32(array_len(xs), 1)
+    );
   out;
 }
 

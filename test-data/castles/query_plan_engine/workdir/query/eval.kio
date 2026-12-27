@@ -187,8 +187,9 @@ fn keys_match(left: rel.Row, right: rel.Row, lkey: schema.Col, rkey: schema.Col)
 /// One left row against the whole right side: every right row costs one
 /// key comparison, and the ones that match leave a merged row behind.
 rec(loop) fn join_probe(l: rel.Row, rs: rel.Table, lkey: schema.Col, rkey: schema.Col, st: Stats) ->
-  rel.Table & Stats
-   {
+  & rel.Table
+  & Stats
+  {
   match (rs.>list.List.get) {
     (
       , .(r: rel.Row, rest: rel.Table) {
@@ -207,8 +208,9 @@ rec(loop) fn join_probe(l: rel.Row, rs: rel.Table, lkey: schema.Col, rkey: schem
 /// the two sides' sizes. Matching pairs are concatenated, left cells
 /// first, and come out in left-major order.
 rec(loop) fn join_rows(ls: rel.Table, rs: rel.Table, lkey: schema.Col, rkey: schema.Col, st: Stats) ->
-  rel.Table & Stats
-   {
+  & rel.Table
+  & Stats
+  {
   match (ls.>list.List.get) {
     (
       , .(l: rel.Row, rest: rel.Table) {
@@ -253,8 +255,9 @@ fn sorts_before(a: rel.Row, b: rel.Row, key: schema.Col, d: plan.Dir) -> Bool {
 /// already there lands after it - which is what makes the sort stable.
 /// Each step of the walk is one comparison.
 rec(loop) fn insert_row(r: rel.Row, key: schema.Col, d: plan.Dir, sorted: rel.Table, st: Stats) ->
-  rel.Table & Stats
-   {
+  & rel.Table
+  & Stats
+  {
   match (sorted.>list.List.get) {
     (
       , .(h: rel.Row, rest: rel.Table) {
@@ -275,8 +278,9 @@ rec(loop) fn insert_row(r: rel.Row, key: schema.Col, d: plan.Dir, sorted: rel.Ta
 /// Insertion sort: take the rows in arrival order and insert each into
 /// the sorted list built so far.
 rec(loop) fn sort_rows(rows: rel.Table, key: schema.Col, d: plan.Dir, sorted: rel.Table, st: Stats) ->
-  rel.Table & Stats
-   {
+  & rel.Table
+  & Stats
+  {
   match (rows.>list.List.get) {
     (
       , .(r: rel.Row, rest: rel.Table) {
@@ -316,8 +320,9 @@ fn delta_of(row: rel.Row, a: Agg) -> I32 {
 /// the groups in first-seen order. The probe compares the key against
 /// every bucket it passes.
 rec(loop) fn bump(groups: list.List[Group], key: I32, delta: I32, st: Stats) ->
-  list.List[Group] & Stats
-   {
+  & list.List[Group]
+  & Stats
+  {
   match (groups.>list.List.get) {
     (
       , .(g: Group, rest: list.List[Group]) {

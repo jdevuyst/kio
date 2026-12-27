@@ -1,0 +1,10 @@
+tape [BSACIE][AGTINC][OAVELN]
+frames @0 ok @8 ok @16 ok
+banner BEACON / SIGNAL / ACTIVE
+copy [BSACIE][AGTINC][OAVELN]
+1-byte true  3+4 true  replay true
+tape ..[x][BLONIR][ABCDEF?xx[NO[IGLIHD][GTNESE][CUT
+frames @2 short @5 ok @13 overrun @23 restart @26 ok @34 ok @42 cut
+banner BRIDGE / LIGHTS / ONLINE
+copy [BLONIR][IGLIHD][GTNESE]
+1-byte true  3+4 true  replay true

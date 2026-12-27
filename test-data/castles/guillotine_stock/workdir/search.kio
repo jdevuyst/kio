@@ -1,0 +1,77 @@
+mod search;
+
+import bid as b;
+import list/core { type List; fn cons; fn head; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import stock as s;
+import testapi { type I32 }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq }
+import testapi/iter { fn loop }
+
+type Line = List[b.Bid];
+
+type Columns = List[Line];
+
+fn rip(offset: I32) -> s.Cut { widen_sum(s.Rip.mk(offset)) }
+
+fn cross(offset: I32) -> s.Cut { widen_sum(s.Cross.mk(offset)) }
+
+rec(loop) fn scan(best: b.Bid, along: I32 -> s.Cut, offset: I32, near: Line, far: Line) -> b.Bid {
+  match (uncons(near)) {
+    .(first: b.Bid, rest: Line) {
+      match (uncons(far)) {
+        .(second: b.Bid, remaining: Line) {
+          let winner = b.split(best, along(offset), first, second);
+          recur scan(winner, along, add(offset, 1), rest, remaining);
+        };
+        .() { best };
+      };
+    };
+    .() { best };
+  };
+}
+
+fn sweep(best: b.Bid, along: I32 -> s.Cut, kerf: I32, previous: Line) -> b.Bid {
+  // At span n the line holds n-1 down to 1. A cut consumes kerf
+  // units, so the two children must count from opposite ends of the suffix.
+  let available = lists.drop(kerf, previous);
+  scan(best, along, 1, lists.reverse(available), available);
+}
+
+fn choose(parts: s.Catalog, size: s.Size, kerf: I32, across: Line, up: Line) -> b.Bid {
+  let exact = lists.foldl(.(best, part) { b.quote(best, size, part) }, b.scrap(), parts);
+  let vertical = sweep(exact, rip, kerf, across);
+  sweep(vertical, cross, kerf, up);
+}
+
+rec(loop) fn row (
+  , parts: s.Catalog
+  , kerf: I32
+  , w: I32
+  , h: I32
+  , across: Line
+  , columns: Columns
+  , done: Columns
+  ) -> Line & Columns {
+  match (uncons(columns)) {
+    .(up: Line, rest: Columns) {
+      let cell = choose(parts, s.Size.mk(w, h), kerf, across, up);
+      recur row(parts, kerf, add(w, 1), h, cons(cell, across), rest, cons(cons(cell, up), done));
+    };
+    .() { (across, lists.reverse(done)) };
+  };
+}
+
+rec(loop) fn fill(parts: s.Catalog, kerf: I32, h: I32, height: I32, columns: Columns) -> b.Bid | . {
+  let .(across, next) = row(parts, kerf, 1, h, nil[_], columns, nil[_]);
+  if (leq(height, h)) { head(across) } else { recur fill(parts, kerf, add(h, 1), height, next) };
+}
+
+pub fn solve(parts: s.Catalog, order: s.Order) -> b.Bid | . {
+  let .(_, size, kerf) = s.Order.get(order);
+  let .(width, height) = s.Size.get(size);
+  fill(parts, kerf, 1, height, lists.replicate(width, nil[b.Bid]));
+}

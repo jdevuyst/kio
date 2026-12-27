@@ -1,0 +1,24 @@
+mod capabilities;
+
+import testapi as api;
+import testapi/arith as a;
+import testapi/iter as it;
+import testapi/text as t;
+
+pub type I32 = api.I32;
+
+pub type String = api.String;
+
+pub fn add(x: I32, y: I32) -> I32 { a.add_i32(x, y) }
+
+pub fn add_i32(x: I32, y: I32) -> I32 { a.add_i32(x, y) }
+
+pub fn sub_i32(x: I32, y: I32) -> I32 { a.sub_i32(x, y) }
+
+pub fn eq_i32(x: I32, y: I32) -> api.Bool { a.eq_i32(x, y) }
+
+pub fn lt_i32(x: I32, y: I32) -> api.Bool { a.lt_i32(x, y) }
+
+pub fn loop[S][R](step: S -> (S | R), state: S) -> R { it.loop(step, state) }
+
+pub fn string_concat(x: String, y: String) -> String { t.string_concat(x, y) }

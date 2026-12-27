@@ -380,6 +380,7 @@ equiv distinct[A](v: A, w: A) {
 
 ```kio
 import macros/control {macro if}
+import macros/types {type Bool}
 
 equiv stuck_if_eq(c: Bool) {
   if(c) { foo() } else { bar() };

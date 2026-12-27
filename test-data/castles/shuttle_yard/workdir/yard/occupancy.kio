@@ -1,0 +1,99 @@
+mod yard/occupancy;
+
+import list/core { fn cons; fn nil }
+import list/list { fn append; fn null }
+import macros/control { macro if; op_macro _ && .__ }
+import macros/row_macros { macro select }
+import testapi { type Bool; type I32 }
+import yard/constraints { type Edge; type Event; type Rules; fn time }
+import yard/operations { op _ + __; op _ - _; op _ < _; op _ == _ }
+import yard/timetable {
+  type Board;
+  type East;
+  type Elm;
+  type Oak;
+  type Position;
+  type Sidings;
+  type Train;
+  fn first;
+  fn second;
+  fn third;
+}
+
+type Bound = Event & I32;
+
+type Visit = Bound & Bound;
+
+type Route = Visit & Visit & Visit & Visit & Visit;
+
+fn path(id: Position, train: Train) -> Route {
+  let start = (id, first());
+  let middle = (id, second());
+  let end = (id, third());
+  let .(from_yard: Visit) = ((start, 0), (start, 2));
+  let .(to_center: Visit) = ((start, 2), (middle, 1));
+  let .(crossing: Visit) = ((middle, 0), (middle, 1));
+  let .(from_center: Visit) = ((middle, 1), (end, 1));
+  let .(to_yard: Visit) = ((end, 0), (end, 2));
+  if (train.>select { East.get }) {
+    (from_yard, to_center, crossing, from_center, to_yard);
+  } else {
+    (to_yard, from_center, crossing, to_center, from_yard);
+  };
+}
+
+fn at(board: Board, (event: Event, offset: I32)) -> I32 { time(board, event) + offset }
+
+fn overlaps(board: Board, (a: Bound, b: Bound), (x: Bound, y: Bound)) -> Bool {
+  (at(board, a) < at(board, y)) && (at(board, x) < at(board, b));
+}
+
+fn before((_: Bound, (outgoing: Event, end: I32)), ((incoming: Event, start: I32), _: Bound)) -> Edge {
+  (outgoing, incoming, end - start);
+}
+
+fn separate(a: Visit, b: Visit) -> Rules { cons(before(a, b), cons(before(b, a), nil[_])) }
+
+// At a double siding, three pairwise overlaps share a tick.
+// At least one pair must separate, with either order allowed.
+fn conflicts(board: Board, limit: I32, a: Visit, b: Visit, c: Visit) -> Rules {
+  if (limit == 1) {
+    if (overlaps(board, a, b)) {
+      separate(a, b);
+    } else if (overlaps(board, a, c)) {
+      separate(a, c);
+    } else if (overlaps(board, b, c)) {
+      separate(b, c);
+    } else {
+      nil[Edge];
+    };
+  } else if (overlaps(board, a, b) && overlaps(board, a, c) && overlaps(board, b, c)) {
+    append(separate(a, b), append(separate(a, c), separate(b, c)));
+  } else {
+    nil[Edge];
+  };
+}
+
+pub fn branch((a: Train, b: Train, c: Train), sidings: Sidings, board: Board) -> Rules {
+  let .(w1, o1, c1, e1, y1) = path(first(), a);
+  let .(w2, o2, c2, e2, y2) = path(second(), b);
+  let .(w3, o3, c3, e3, y3) = path(third(), c);
+  let .(oak, elm) = sidings.>select { Oak.get; Elm.get };
+  let west = conflicts(board, 1, w1, w2, w3);
+  if (null(west)) {
+    let left = conflicts(board, oak, o1, o2, o3);
+    if (null(left)) {
+      let middle = conflicts(board, 1, c1, c2, c3);
+      if (null(middle)) {
+        let right = conflicts(board, elm, e1, e2, e3);
+        if (null(right)) { conflicts(board, 1, y1, y2, y3) } else { right };
+      } else {
+        middle;
+      };
+    } else {
+      left;
+    };
+  } else {
+    west;
+  };
+}

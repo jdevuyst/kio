@@ -1,0 +1,6 @@
+/// Host types for the macro library.
+mod list/macros/types;
+
+import list_host as _rehost_gmgjhdhefpgigphdhe;
+
+pub type Bool = _rehost_gmgjhdhefpgigphdhe.Bool;

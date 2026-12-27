@@ -1,0 +1,45 @@
+mod testapi/main;
+
+import arithmetic { op _ ++ __ }
+import differentiate as d;
+import expression { type Expr; fn number; fn x; fn y; op _ * _; op _ + _; op _ - _; op _ ^ _ }
+import notation as notation;
+import polynomial as p;
+import probe as probe;
+import testapi { type String }
+import testapi/fmt { fn bool_to_string }
+import testapi/io { fn print }
+
+fn describe(label: String, tree: Expr) -> p.Poly {
+  let terms = p.expand(tree);
+  print("  " ++ label ++ " = " ++ notation.show(tree) ++ " = " ++ p.show(terms) ++ "\n");
+  terms;
+}
+
+fn examine(name: String, tree: Expr) {
+  print(name ++ "\n");
+  let f = describe("f", tree);
+  let dx = d.dx(tree);
+  let dy = d.dy(tree);
+  let px = describe("df/dx", dx);
+  let py = describe("df/dy", dy);
+  let xy = p.expand(d.dy(dx));
+  let yx = p.expand(d.dx(dy));
+  print("  d/dy(df/dx) = " ++ p.show(xy) ++ "\n");
+  print("  d/dx(df/dy) = " ++ p.show(yx) ++ "\n");
+  print("  mixed partials agree=" ++ bool_to_string(p.equal(xy, yx)) ++ "\n");
+  probe.check(tree, f, px, py, xy, 0, 0);
+  probe.check(tree, f, px, py, xy, 1, 2);
+  probe.check(tree, f, px, py, xy, -2, 1);
+  probe.check(tree, f, px, py, xy, 3, -1);
+}
+
+pub fn main() {
+  let sum = x() + y();
+  let shifted = (x() * y()) - number(2);
+  examine("Product", (sum ^ 3) * shifted);
+  examine("Composition", ((shifted ^ 3) + (number(3) * x())) - y());
+  let cross = (number(2) * x()) * y();
+  let residue = (((sum ^ 2) - (x() ^ 2)) - cross) - (y() ^ 2);
+  examine("Cancellation", residue + ((x() - y()) ^ 0));
+}

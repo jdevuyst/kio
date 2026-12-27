@@ -1,0 +1,160 @@
+mod drift;
+
+import basin as b;
+import macros/control { fn not; macro if; macro or }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import sweep as s;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_clone as copy;
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as stack;
+  fn array_make_filled as filled;
+  fn array_pop_back as pop;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+type Claim = { One: I32 } | { Several: . } | .;
+
+pub type Flow =
+  { Open: . } | { Still: . } | { Clash: . } | { Jam: . } | { Convoy: . } | { Orbit: . }
+  ;
+
+fn occupied(cell: b.Cell) -> Bool {
+  match (cell) {
+    .(_coral: b.Coral) { .t };
+    .(_indigo: b.Indigo) { .t };
+    .() { .f };
+  };
+}
+
+fn claim(from: I32, previous: Claim) -> Claim {
+  match (previous) {
+    .(_prior: One) { Several.mk(()).>widen_sum };
+    .(many: Several) { many.>widen_sum };
+    .() { One.mk(from).>widen_sum };
+  };
+}
+
+fn propose(chart: b.Chart, water: b.Water, flood: Bool, order: s.Order) ->
+  & Array[I32]
+  & Array[Claim]
+  {
+  let .(board, gates) = water;
+  let goals = filled[I32](len(board), 0);
+  let claims = filled[Claim](len(board), ().>widen_sum);
+  s.each (
+    , order
+    , .(src) {
+        let dst = b.outlet(chart, src, flood, get(gates, src));
+        set(goals, src, dst);
+        if (or (s.equal(src, dst)) { not(occupied(get(board, src))) }) {
+          ();
+        } else {
+          set(claims, dst, claim(src, get(claims, dst)));
+        };
+      }
+    );
+  (goals, claims);
+}
+
+fn unblocked(target: Flow) -> Bool {
+  match (target) {
+    .(_open: Open) { .t };
+    .(_moving: Convoy) { .t };
+    .() { .f };
+  };
+}
+
+rec(loop) fn propagate(front: Array[I32], claims: Array[Claim], flow: Array[Flow]) {
+  match (pop(front)) {
+    .(dst: I32) {
+      match (get(claims, dst)) {
+        .(single: One) {
+          let src = One.get(single);
+          let .(result: Flow) =
+            if (unblocked(get(flow, dst))) {
+              Convoy.mk(()).>widen_sum;
+            } else {
+              Jam.mk(()).>widen_sum;
+            };
+          set(flow, src, result);
+          push(front, src);
+        };
+        .() { () };
+      };
+      recur propagate(front, claims, flow);
+    };
+    .() { () };
+  };
+}
+
+fn resolve(board: b.Board, goals: Array[I32], claims: Array[Claim], order: s.Order) -> Array[Flow] {
+  // Every unique claim has at most one predecessor. Only closed orbits
+  // remain unreachable when the backward walk from all sinks finishes.
+  let flow = filled[Flow](len(board), Orbit.mk(()).>widen_sum);
+  let front = stack[I32]();
+  let sink = .(src: I32, reason: Flow) { set(flow, src, reason); push(front, src) };
+  s.each (
+    , order
+    , .(src) {
+        let dst = get(goals, src);
+        if (not(occupied(get(board, src)))) {
+          sink(src, Open.mk(()).>widen_sum);
+        } else if (s.equal(src, dst)) {
+          sink(src, Still.mk(()).>widen_sum);
+        } else match (get(claims, dst)) {
+          .(_collision: Several) { sink(src, Clash.mk(()).>widen_sum) };
+          .() { () };
+        };
+      }
+    );
+  propagate(front, claims, flow);
+  flow;
+}
+
+fn moving(outcome: Flow) -> Bool {
+  match (outcome) {
+    .(_line: Convoy) { .t };
+    .(_ring: Orbit) { .t };
+    .() { .f };
+  };
+}
+
+fn settle(water: b.Water, goals: Array[I32], flow: Array[Flow], order: s.Order) -> b.Water {
+  let .(board, gates) = water;
+  let next = filled(len(board), b.empty());
+  let toggled = copy(gates);
+  s.each (
+    , order
+    , .(src) {
+        let cell = get(board, src);
+        if (moving(get(flow, src))) {
+          set(next, get(goals, src), cell);
+          match (cell) {
+            .(_key: b.Coral) { set(toggled, src, not(get(gates, src))) };
+            .() { () };
+          };
+        } else if (occupied(cell)) {
+          set(next, src, cell);
+        } else {
+          ();
+        };
+      }
+    );
+  (next, toggled);
+}
+
+pub fn advance(chart: b.Chart, water: b.Water, flood: Bool, order: s.Order) ->
+  & Array[Flow]
+  & b.Water
+  {
+  let .(board, _gates) = water;
+  let .(goals, claims) = propose(chart, water, flood, order);
+  let flow = resolve(board, goals, claims, order);
+  (flow, settle(water, goals, flow, order));
+}

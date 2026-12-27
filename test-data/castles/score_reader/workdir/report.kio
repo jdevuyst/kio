@@ -1,0 +1,52 @@
+mod report;
+
+import list/list as lists;
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import notation as n;
+import notation { op _ + _; op _ ++ __; op _ - _ }
+import testapi { type I32; type String }
+import testapi/fmt { fn int_to_string as decimal }
+import testapi/io { fn print }
+import timeline as t;
+
+type Counts = I32 & I32;
+
+fn render(event: t.Event, label: String) {
+  let .(bar, tick, start, stop, length) =
+    event.>select { t.Measure.get; t.Offset.get; t.Start.get; t.Stop.get; t.Length.get };
+  let position = "  " ++ decimal(bar) ++ "+" ++ decimal(tick) ++ "  ";
+  let span = "[" ++ decimal(start) ++ ", " ++ decimal(stop) ++ ") ms";
+  print(position ++ span ++ "  " ++ label ++ " x " ++ decimal(length) ++ "\n");
+}
+
+fn show_event(counts: Counts, event: t.Event) -> Counts {
+  let .(notes, rests) = counts;
+  let key = event.>select { t.Key.get };
+  match (key) {
+    .(pitch: I32) { render(event, n.pitch_name(pitch)); (notes + 1, rests) };
+    .() { render(event, "rest"); (notes, rests + 1) };
+  };
+}
+
+pub fn show(title: String, beats: I32, music: t.State) {
+  let .(past, number) = music.>select { t.Events.get; t.Bar.get };
+  print("\n" ++ title ++ " (" ++ decimal(beats) ++ "/4)\n");
+  print("  bar+tick  interval  event x ticks\n");
+  let .(notes, rests) = lists.foldl(show_event, (0, 0), lists.reverse(past));
+  print (
+    , "  bars "
+        ++ decimal(number - 1)
+        ++ ", notes "
+        ++ decimal(notes)
+        ++ ", rests "
+        ++ decimal(rests)
+        ++ ", duration "
+        ++ decimal(t.now(music))
+        ++ " ms\n"
+    );
+}
+
+pub fn reject(title: String, problem: n.Problem) {
+  print("\n" ++ title ++ " rejected - " ++ n.Problem.get(problem) ++ "\n");
+}

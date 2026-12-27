@@ -1,0 +1,72 @@
+mod replay;
+
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/arith { fn sub_i32 as subtract }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as size;
+  fn array_make_filled as filled;
+  fn array_pop_back as pop;
+  fn array_set as put;
+}
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as append }
+import trail as path;
+import trail { type Path; type Step }
+import warehouse as board;
+import warehouse { type Floor; type Start; op _ + _; op _ == _ }
+
+fn decode(step: Step) -> I32 & String & Bool {
+  match (step) {
+    .(move: path.Walk) { let .(delta, letter, _) = path.Walk.get(move); (delta, letter, .f) };
+    .(move: path.Shove) { let .(delta, _, letter) = path.Shove.get(move); (delta, letter, .t) };
+  };
+}
+
+rec(loop) fn play (
+  , floor: Floor
+  , occupied: Array[Bool]
+  , here: I32
+  , steps: Array[Step]
+  , remaining: I32
+  , log: String
+  ) -> String & Bool {
+  match (pop(steps)) {
+    .(step: Step) {
+      let .(delta, mark, pushing) = decode(step);
+      let next = here + delta;
+      let text = append(log, mark);
+      if (board.wall(floor, next)) {
+        (text, .f);
+      } else if (pushing) {
+        let beyond = next + delta;
+        if (not(get(occupied, next)) || board.wall(floor, beyond) || get(occupied, beyond)) {
+          (text, .f);
+        } else {
+          put(occupied, next, .f);
+          put(occupied, beyond, .t);
+          recur play(floor, occupied, next, steps, subtract(remaining, 1), text);
+        };
+      } else if (get(occupied, next)) {
+        (text, .f);
+      } else {
+        recur play(floor, occupied, next, steps, remaining, text);
+      };
+    };
+    .() {
+      let .(first, second) = floor.>select { board.Goals.get };
+      (log, (remaining == 0) && get(occupied, first) && get(occupied, second));
+    };
+  };
+}
+
+pub fn verify(floor: Floor, start: Start, route: Path, pushes: I32) -> String & Bool {
+  let .(here, first, second) = start.>select { board.Keeper.get; board.Cargo.get };
+  let occupied = filled(size(floor.>select { board.Walls.get }), .f[Bool]);
+  put(occupied, first, .t);
+  put(occupied, second, .t);
+  play(floor, occupied, here, path.reverse_steps(route), pushes, "");
+}

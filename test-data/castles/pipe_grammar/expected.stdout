@@ -1,0 +1,37 @@
+worker budget 6
+line 2  (((fetch@2 | unpack@4) && index@5) || retry@8)
+  ok 6..8 some fit / fail 8..8 none fit
+line 18  (fetch@2 | ((unpack@4 && index@5) || retry@8))
+  ok 7..10 none fit / fail 7..10 none fit
+line 36  (sample || (decode@3 && save@8))
+  ok 1..8 some fit / fail 3..8 some fit
+line 46  ((sample || decode@3) && save@8)
+  ok 8..8 none fit / fail 3..8 some fit
+line 58  ((validate && pass) || compress@9)
+  ok 1..9 some fit / fail 9..9 none fit
+line 66  (!(fail || pass) && archive@12)
+  ok unreachable / fail 1..1 all fit
+line 77  ((alpha | beta) | gamma@4)
+  ok 6..6 all fit / fail 6..6 all fit
+error line 87  expected stage near |
+line 92  (pass || (fail | cold@42))
+  ok 1..1 all fit / fail unreachable
+error line 108  expected closing parenthesis near ;
+line 109  (pass | fail@7)
+  ok unreachable / fail 8..8 none fit
+line 115  !!health check
+  ok 1..1 all fit / fail 1..1 all fit
+error line 123  expected worker count near oops
+error line 127  worker count must be positive near 0
+error line 131  worker count above 999 near 1000
+error line 134  expected stage near )
+error line 137  expected operator or statement end near )
+error line 140  expected operator or statement end near right
+error line 142  expected stage near ;
+error line 145  expected stage near <blank>
+line 148  ((probe || repair@4) | (scan && !bad@5))
+  ok 6..9 some fit / fail 2..9 some fit
+error line 167  expected worker count near ;
+line 168  (finish && !fail)
+  ok 1..1 all fit / fail 1..1 all fit
+planned 12 / rejected 11

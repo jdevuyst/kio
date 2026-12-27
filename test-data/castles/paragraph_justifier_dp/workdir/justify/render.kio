@@ -113,15 +113,12 @@ fn join(xs: Words, from: I32, to: I32) -> String { join_onto(xs, 0, from, to, ""
 fn rule(column: I32) -> String { cat3("  +", repeat("-", column), "+\n") }
 
 fn line_row(xs: Words, l: Line) -> String {
-  cat3 (
-    , cat3("  |", join(xs, line_start(l), line_stop(l)), cat(repeat(" ", line_slack(l)), "|"))
-    , cat3 (
-        , cat3("  words ", pad_num(line_start(l), 2), cat("..", pad_num(line_stop(l), 2)))
-        , cat3("  used ", pad_num(line_used(l), 2), cat("  slack ", pad_num(line_slack(l), 2)))
-        , cat("  badness ", pad_num(line_badness(l), 5))
-        )
-    , "\n"
-    );
+  let text =
+    cat3("  |", join(xs, line_start(l), line_stop(l)), cat(repeat(" ", line_slack(l)), "|"));
+  let words = cat3("  words ", pad_num(line_start(l), 2), cat("..", pad_num(line_stop(l), 2)));
+  let usage = cat3("  used ", pad_num(line_used(l), 2), cat("  slack ", pad_num(line_slack(l), 2)));
+  let penalty = cat("  badness ", pad_num(line_badness(l), 5));
+  cat3(text, cat3(words, usage, penalty), "\n");
 }
 
 rec(loop) fn layout_onto(xs: Words, ls: List[Line], acc: String) -> String {

@@ -127,6 +127,8 @@ import value {
 }
 import value { type Value; fn side_select; fn value_to_scalar; fn vhost; fn vproduct }
 
+op _ ++ __ { impl string_concat }
+
 // `loader.kio` — the resolved-image and instantiation core of
 // `dyn_load_prime`.
 //
@@ -3648,22 +3650,13 @@ fn resolve_gdecls_step (
 
 fn import_visibility_diag(consumer: String, name: String, provider: String) -> Diag {
   mk_diag (
-    , string_concat (
-        , "dyn_load_prime: malformed image — module `"[String]
-        , string_concat (
-            , consumer
-            , string_concat (
-                , "` imports `"[String]
-                , string_concat (
-                    , name
-                    , string_concat (
-                        , "` from `"[String]
-                        , string_concat(provider, "`, but that item is not visible here"[String])
-                        )
-                    )
-                )
-            )
-        )
+    , "dyn_load_prime: malformed image — module `"[String]
+        ++ consumer
+        ++ "` imports `"[String]
+        ++ name
+        ++ "` from `"[String]
+        ++ provider
+        ++ "`, but that item is not visible here"[String]
     );
 }
 
@@ -4395,16 +4388,12 @@ fn un_resolve_result(r: Resolve_result) -> Rd_ok | Rd_err { r }
 // text-level entry point to localize.
 fn body_failure_diag(owner: String, name: String, e: Perr) -> Diag {
   mk_diag_at (
-    , string_concat (
-        , "dyn_load_prime: parsing module `"[String]
-        , string_concat (
-            , owner
-            , string_concat (
-                , "`, fn `"[String]
-                , string_concat(name, string_concat("`: "[String], perr_message(e)))
-                )
-            )
-        )
+    , "dyn_load_prime: parsing module `"[String]
+        ++ owner
+        ++ "`, fn `"[String]
+        ++ name
+        ++ "`: "[String]
+        ++ perr_message(e)
     , perr_pos(e)
     );
 }
@@ -10403,22 +10392,13 @@ fn alias_underapplication_detail(alias: Alias_decl, args: Canonical_types) -> St
     };
   let supplied_verb =
     if (eq_i32(supplied, 1[I32])) { " was supplied"[String] } else { " were supplied"[String] };
-  string_concat (
-    , "type alias `"[String]
-    , string_concat (
-        , tyalias_name(alias)
-        , string_concat (
-            , "` requires "[String]
-            , string_concat (
-                , int_to_string(required)
-                , string_concat (
-                    , required_noun
-                    , string_concat(int_to_string(supplied), supplied_verb)
-                    )
-                )
-            )
-        )
-    );
+  "type alias `"[String]
+    ++ tyalias_name(alias)
+    ++ "` requires "[String]
+    ++ int_to_string(required)
+    ++ required_noun
+    ++ int_to_string(supplied)
+    ++ supplied_verb;
 }
 
 fn start_alias_expansion (
@@ -12203,22 +12183,13 @@ fn missing_import_provider_diag(consumer: String, provider: String) -> Diag {
 
 fn missing_import_item_diag(consumer: String, name: String, provider: String) -> Diag {
   mk_diag (
-    , string_concat (
-        , "dyn_load_prime: malformed image — module `"[String]
-        , string_concat (
-            , consumer
-            , string_concat (
-                , "` imports `"[String]
-                , string_concat (
-                    , name
-                    , string_concat (
-                        , "` from `"[String]
-                        , string_concat(provider, "`, which declares no such item"[String])
-                        )
-                    )
-                )
-            )
-        )
+    , "dyn_load_prime: malformed image — module `"[String]
+        ++ consumer
+        ++ "` imports `"[String]
+        ++ name
+        ++ "` from `"[String]
+        ++ provider
+        ++ "`, which declares no such item"[String]
     );
 }
 
@@ -12947,19 +12918,12 @@ fn dependency_subject(kind: String, name: String) -> String {
 
 fn unbridged_dependency_diag(subject: String, species: String, dependency: Host_id) -> Diag {
   mk_diag (
-    , string_concat (
-        , subject
-        , string_concat (
-            , " reaches unbridged "[String]
-            , string_concat (
-                , species
-                , string_concat (
-                    , " `"[String]
-                    , string_concat(host_id_render(dependency), "`"[String])
-                    )
-                )
-            )
-        )
+    , subject
+        ++ " reaches unbridged "[String]
+        ++ species
+        ++ " `"[String]
+        ++ host_id_render(dependency)
+        ++ "`"[String]
     );
 }
 
@@ -16631,22 +16595,13 @@ fn check_canonical_signature(im: Image, qualified_name: String, want: String) ->
           } else {
             widen_sum (
               , mk_diag (
-                  , string_concat (
-                      , "dyn_load_prime: contract mismatch — export `"[String]
-                      , string_concat (
-                          , qualified_name
-                          , string_concat (
-                              , "` declares `"[String]
-                              , string_concat (
-                                  , got
-                                  , string_concat (
-                                      , "` but the host expects `"[String]
-                                      , string_concat(want, "`"[String])
-                                      )
-                                  )
-                              )
-                          )
-                      )
+                  , "dyn_load_prime: contract mismatch — export `"[String]
+                      ++ qualified_name
+                      ++ "` declares `"[String]
+                      ++ got
+                      ++ "` but the host expects `"[String]
+                      ++ want
+                      ++ "`"[String]
                   )
               )[. | Diag];
           };

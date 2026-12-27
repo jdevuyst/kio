@@ -1,0 +1,57 @@
+mod tile/run;
+
+import cover/matrix as matrix;
+import cover/search as search;
+import index { fn each; op _ == _ }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import testapi { type Array; type I32; type String }
+import testapi/array { fn array_get as at; fn array_len as len }
+import testapi/fmt { fn bool_to_string; fn int_to_string }
+import testapi/io { fn print }
+import testapi/text as text;
+import tile/layout as layout;
+import tile/shape as shape;
+import tile/witness as witness;
+
+fn number(label: String, value: I32) { print(text.string_concat(label, int_to_string(value))) }
+
+pub fn puzzle(name: String, surface: layout.Board, pieces: Array[shape.Piece], motion: shape.Motion) {
+  let .(width, height, _, _) = layout.Board.get(surface);
+  print(name);
+  number(" ", width);
+  number("x", height);
+  print(" pieces=");
+  if (len(pieces) == 0) {
+    print("-");
+  } else {
+    each(len(pieces), .(i) { let .(label, _) = at(pieces, i); print(label) });
+  };
+  match (motion) {
+    .(_: shape.Turns) { print(" turns\n") };
+    .(_: shape.Flips) { print(" turns+flips\n") };
+  };
+  let .(table, moves) = layout.assemble(surface, pieces, motion);
+  let restored = matrix.checkpoint(table);
+  let report = search.solve(table);
+  let .(solutions, choices, dead, first) =
+    report.>select {
+      search.Solutions.get;
+      search.Choices.get;
+      search.Dead_ends.get;
+      search.First.get;
+    };
+  number("  placements=", len(moves));
+  number(" solutions=", solutions);
+  number(" choices=", choices);
+  number(" dead=", dead);
+  print(" restored=");
+  print(bool_to_string(restored()));
+  print("\n");
+  if (solutions == 0) {
+    print("  no tiling\n");
+  } else {
+    witness.show(surface, pieces, moves, first);
+  };
+}

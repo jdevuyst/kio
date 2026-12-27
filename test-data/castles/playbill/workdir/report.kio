@@ -1,0 +1,11 @@
+mod report;
+
+import testapi { type String }
+import testapi/io { fn print }
+import testapi/text { fn string_concat }
+
+pub op _ ++ __ { impl string_concat }
+
+pub fn line(words: String) { print(words ++ "\n") }
+
+pub fn cue(words: String) { line("  " ++ words) }

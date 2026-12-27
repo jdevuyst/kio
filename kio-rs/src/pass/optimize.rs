@@ -3291,6 +3291,10 @@ mod tests {
                 "control.kio",
                 include_str!("../../../test-data/poc/macros/workdir/control.kio"),
             ),
+            (
+                "types.kio",
+                include_str!("../../../test-data/poc/macros/workdir/types.kio"),
+            ),
         ]
         .into_iter()
         .map(|(path, source)| {
@@ -4769,7 +4773,7 @@ mod tests {
     #[test]
     fn let_fuse_impure_value_stays_outside_deferred_uses() {
         let sources = [
-            "mod x/main; import control {type Bool; macro if} host type I32 role(i32); host fn sub_i32(a: I32, b: I32) -> I32; fn t(cond: Bool, x: I32) -> I32 { let delayed = sub_i32(x, 1[I32]); if (cond) { delayed } else { x } }",
+            "mod x/main; import types {type Bool} import control {macro if} host type I32 role(i32); host fn sub_i32(a: I32, b: I32) -> I32; fn t(cond: Bool, x: I32) -> I32 { let delayed = sub_i32(x, 1[I32]); if (cond) { delayed } else { x } }",
             "mod x/main; import __intrinsics__; host type I32 role(i32); host fn sub_i32(a: I32, b: I32) -> I32; fn t(value: I32 | I32, x: I32) -> I32 { let delayed = sub_i32(x, 1[I32]); __either__(value, .(left: I32) -> I32 { delayed }, .(right: I32) -> I32 { x }) }",
             "mod x/main; host type I32 role(i32); host fn sub_i32(a: I32, b: I32) -> I32; fn t(x: I32) -> (I32 -> I32) { let delayed = sub_i32(x, 1[I32]); .(_arg: I32) -> I32 { delayed } }",
         ];
@@ -5387,7 +5391,7 @@ mod tests {
     fn bound_conditional_recovers_dynamic_literal_thunks_and_captures() {
         let m = optimize_one(
             "x/main",
-            "mod x/main; import control {type Bool; macro if} fn t[A](flag: Bool, outer: A, other: A) -> A { if(flag) { outer } else { other } }",
+            "mod x/main; import types {type Bool} import control {macro if} fn t[A](flag: Bool, outer: A, other: A) -> A { if(flag) { outer } else { other } }",
         );
         let body = fn_body(&m, "t");
         let Expr::EnrichedConditional {
@@ -5408,7 +5412,7 @@ mod tests {
     fn bound_conditional_preserves_shadowed_branch_captures() {
         let m = optimize_one(
             "x/main",
-            "mod x/main; import control {type Bool; macro if} fn t[A](flag: Bool, outer: A, other: A) -> A { if(flag) { .(outer: A) { outer }(other) } else { outer } }",
+            "mod x/main; import types {type Bool} import control {macro if} fn t[A](flag: Bool, outer: A, other: A) -> A { if(flag) { .(outer: A) { outer }(other) } else { outer } }",
         );
         let body = fn_body(&m, "t");
         let Expr::EnrichedConditional {
@@ -5427,7 +5431,7 @@ mod tests {
     fn bound_conditional_keeps_effectful_condition_once() {
         let m = optimize_one(
             "x/main",
-            "mod x/main; import control {type Bool; macro if} host fn condition() -> Bool; fn t[A](left: A, right: A) -> A { if(condition()) { left } else { right } }",
+            "mod x/main; import types {type Bool} import control {macro if} host fn condition() -> Bool; fn t[A](left: A, right: A) -> A { if(condition()) { left } else { right } }",
         );
         let body = fn_body(&m, "t");
         let Expr::EnrichedConditional {
@@ -5502,7 +5506,7 @@ mod tests {
     fn canonical_boolean_macros_and_operators_remove_inline_rhs_thunks() {
         let module = optimize_one(
             "x/main",
-            "mod x/main; import control {type Bool; macro and; macro or; fn not; op_macro _ && .__; op_macro _ || .__} fn direct(left: Bool, middle: Bool, right: Bool) -> Bool { and(left, .() { or(middle, .() { not(right) }) }) } fn blocks(left: Bool, middle: Bool, right: Bool) -> Bool { and(left) { or(middle) { not(right) } } } fn operators(left: Bool, middle: Bool, right: Bool) -> Bool { left && (middle || not(right)) } fn opaque(left: Bool, right: . -> Bool) -> Bool { and(left, right) }",
+            "mod x/main; import types {type Bool} import control {macro and; macro or; fn not; op_macro _ && .__; op_macro _ || .__} fn direct(left: Bool, middle: Bool, right: Bool) -> Bool { and(left, .() { or(middle, .() { not(right) }) }) } fn blocks(left: Bool, middle: Bool, right: Bool) -> Bool { and(left) { or(middle) { not(right) } } } fn operators(left: Bool, middle: Bool, right: Bool) -> Bool { left && (middle || not(right)) } fn opaque(left: Bool, right: . -> Bool) -> Bool { and(left, right) }",
         );
         for name in ["direct", "blocks", "operators"] {
             let body = fn_body(&module, name);
@@ -5529,7 +5533,7 @@ mod tests {
     fn bound_conditional_keeps_effectful_unselected_thunk_factory() {
         let m = optimize_one(
             "x/main",
-            "mod x/main; import control {type Bool; macro if} host fn factory() -> . -> .; fn t(flag: Bool) { if(flag, .() { () }, factory()) }",
+            "mod x/main; import types {type Bool} import control {macro if} host fn factory() -> . -> .; fn t(flag: Bool) { if(flag, .() { () }, factory()) }",
         );
         let body = fn_body(&m, "t");
         let Expr::Let {
@@ -5571,7 +5575,7 @@ mod tests {
     fn bound_conditional_guard_keeps_a_unary_unit_thunk() {
         let m = recover_one(
             "x/main",
-            "mod x/main; import control {type Bool; macro if} fn t(flag: Bool) { if(flag, .(unit: .) { unit }, .() { () }) }",
+            "mod x/main; import types {type Bool} import control {macro if} fn t(flag: Bool) { if(flag, .(unit: .) { unit }, .() { () }) }",
         );
         let mut body = fn_body(&m, "t").clone();
         // The catalog composes child tail projections before this parent rule.

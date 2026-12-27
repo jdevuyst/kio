@@ -1,0 +1,125 @@
+mod sourcing;
+
+import catalog as c;
+import dict/dict as d;
+import explosion as e;
+import list/core as cells;
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import numbers { fn compare; fn minimum; op _ * _; op _ + __; op _ < _; op _ <= _; op _ == _ }
+import result/result as r;
+import testapi { type Bool; type I32; type String }
+import testapi/iter { fn loop }
+
+pub type Batch = { Seller: String; Count: I32; Per_pack: I32 };
+
+pub type Choice = { Cost: I32; Amount: I32; Packs: I32; Batches: cells.List[Batch] };
+
+type Frontier = d.Dict[I32][Choice];
+
+fn empty() -> Choice { (Cost.mk(0), Amount.mk(0), Packs.mk(0), Batches.mk(cells.nil[_])) }
+
+fn combine(base: Choice, offer: c.Offer, count: I32) -> Choice {
+  let .(cost, amount, packs, batches) =
+    base.>select { Cost.get; Amount.get; Packs.get; Batches.get };
+  let .(vendor, pack, cents) = offer.>select { c.Vendor.get; c.Pack.get; c.Cents.get };
+  let batch = (Seller.mk(vendor), Count.mk(count), Per_pack.mk(pack));
+  (
+    , Cost.mk(cost + (count * cents))
+    , Amount.mk(amount + (count * pack))
+    , Packs.mk(packs + count)
+    , Batches.mk(cells.cons(batch, batches))
+    );
+}
+
+fn preferred(candidate: Choice, prior: Choice) -> Bool {
+  let .(a, units, packs) = candidate.>select { Cost.get; Amount.get; Packs.get };
+  let .(b, old_units, old_packs) = prior.>select { Cost.get; Amount.get; Packs.get };
+  if (a == b) {
+    if (units == old_units) { packs < old_packs } else { units < old_units };
+  } else {
+    a < b;
+  };
+}
+
+fn keep(best: Frontier, key: I32, candidate: Choice) -> Frontier {
+  match (d.get(compare, best, key)) {
+    .(prior: Choice) {
+      if (preferred(candidate, prior)) { d.insert(compare, best, key, candidate) } else { best };
+    };
+    .() { d.insert(compare, best, key, candidate) };
+  };
+}
+
+rec(loop) fn extend(need: I32, offer: c.Offer, base: Choice, count: I32, best: Frontier) -> Frontier {
+  let limit = offer.>select { c.Limit.get };
+  if (limit < count) {
+    best;
+  } else {
+    let candidate = combine(base, offer, count);
+    let supplied = candidate.>select { Amount.get };
+    let updated = keep(best, minimum(need, supplied), candidate);
+    if (need <= supplied) { updated } else { recur extend(need, offer, base, count + 1, updated) };
+  };
+}
+
+fn consider(need: I32, due: I32, before: Frontier, offer: c.Offer) -> Frontier {
+  let day = offer.>select { c.Arrival.get };
+  if (due < day) {
+    before;
+  } else {
+    // Read only the previous frontier so this vendor's limit applies once.
+    d.fold_asc (
+      , before
+      , before
+      , .(best: Frontier, units: I32, base: Choice) {
+          if (units < need) { extend(need, offer, base, 1, best) } else { best };
+        }
+      );
+  };
+}
+
+fn choose(request: e.Request) -> r.Result[Choice][c.Failure] {
+  let .(name, need, due, offers) =
+    request.>select { e.Item.get; e.Required.get; e.Due.get; e.Offers.get };
+  let initial = d.singleton(0[I32], empty());
+  let best =
+    lists.foldl (
+      , .(prior: Frontier, offer: c.Offer) { consider(need, due, prior, offer) }
+      , initial
+      , offers
+      );
+  match (d.get(compare, best, need)) {
+    .(choice: Choice) { r.ok(choice) };
+    .() {
+      let capacity = d.fold_asc(best, 0, .(_: I32, units: I32, _: Choice) { units });
+      r.err(widen_sum(c.Shortage.mk(name, need, due, capacity)));
+    };
+  };
+}
+
+pub type Invoice = { Total: I32; Purchases: cells.List[e.Request & Choice] };
+
+pub type Estimate = r.Result[Invoice][c.Failure];
+
+pub fn blank() -> Invoice { (Total.mk(0), Purchases.mk(cells.nil[_])) }
+
+fn append(invoice: Invoice, request: e.Request, choice: Choice) -> Invoice {
+  let .(total, purchases) = invoice.>select { Total.get; Purchases.get };
+  let cost = choice.>select { Cost.get };
+  (Total.mk(total + cost), Purchases.mk(cells.cons((request, choice), purchases)));
+}
+
+fn add_request(estimate: Estimate, _: I32, request: e.Request) -> Estimate {
+  r.bind (
+    , estimate
+    , .(invoice: Invoice) {
+        r.map(.(choice: Choice) { append(invoice, request, choice) }, choose(request));
+      }
+    );
+}
+
+pub fn quote(orders: e.Orders) -> Estimate { d.fold_asc(orders, r.ok(blank()), add_request) }

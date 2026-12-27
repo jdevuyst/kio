@@ -1,0 +1,1 @@
+Only the first source branch can supply A or B. There is no distinct source for each destination, even though both sums have three branches.

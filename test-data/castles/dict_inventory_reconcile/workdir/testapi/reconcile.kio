@@ -11,6 +11,8 @@ import testapi/fixtures { fn adjustment_dict; fn catalogue_dict; fn ledger_dict;
 import testapi/fmt { fn int_to_string }
 import testapi/text { fn string_concat }
 
+op __ + _ { impl add_i32 }
+
 fn sku_label(sku: I32) -> String { string_concat("sku ", int_to_string(sku)) }
 
 fn actual_or_zero(actual: I32 | .) -> I32 {
@@ -78,9 +80,7 @@ fn unknown_count(catalogue: Dict[I32][String], key: I32) -> I32 {
   };
 }
 
-fn sum5(a: I32, b: I32, c: I32, d: I32, e: I32) -> I32 {
-  add_i32(add_i32(add_i32(add_i32(a, b), c), d), e);
-}
+fn sum5(a: I32, b: I32, c: I32, d: I32, e: I32) -> I32 { a + b + c + d + e }
 
 pub fn build_report() -> Report {
   let base = ledger_dict();

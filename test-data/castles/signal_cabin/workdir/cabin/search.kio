@@ -1,0 +1,101 @@
+mod cabin/search;
+
+import cabin/frame as f;
+import cabin/frame { op __ ++ _ }
+import cabin/locks { type Rule }
+import cabin/route as r;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type String }
+import testapi/arith as a;
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+rec type Wave = { Trial: f.Setting & String & Wave } | .;
+
+type Seen = f.Setting -> Bool;
+
+fn mark(seen: Seen, added: f.Setting) -> Seen {
+  let code = added.>f.Setting.get;
+  .(candidate) {
+    let other = candidate.>f.Setting.get;
+    if (a.lt_i32(code, other) || a.lt_i32(other, code)) { seen(candidate) } else { .t };
+  };
+}
+
+rec(loop) fn reverse(batch: Wave, ordered: Wave) -> Wave {
+  match (batch) {
+    .(trial: Trial) {
+      let .(setting, moves, rest) = trial.>Trial.get;
+      recur reverse(rest, widen_sum(Trial.mk(setting, moves, ordered)));
+    };
+    .() { ordered };
+  };
+}
+
+rec(loop) fn expand (
+  , rack: f.Rack
+  , rule: Rule
+  , setting: f.Setting
+  , moves: String
+  , pending: Wave
+  , seen: Seen
+  ) -> Wave & Seen {
+  match (rack) {
+    .(slot: f.Slot) {
+      let .(lever, rest) = slot.>f.Slot.get;
+      let key = f.handle(lever);
+      let next = f.flip(setting, key);
+      if (seen(next)) {
+        recur expand(rest, rule, setting, moves, pending, seen);
+      } else match (rule(setting, lever)) {
+        .(_blocked: String) { recur expand(rest, rule, setting, moves, pending, seen) };
+        .() {
+          let trial = Trial.mk(next, moves ++ " " ++ f.name(key), pending);
+          recur expand(rest, rule, setting, moves, widen_sum(trial), mark(seen, next));
+        };
+      };
+    };
+    .() { (pending, seen) };
+  };
+}
+
+rec(loop) fn breadth (
+  , rack: f.Rack
+  , rule: Rule
+  , goal: r.Section
+  , current: Wave
+  , pending: Wave
+  , seen: Seen
+  ) -> String {
+  match (current) {
+    .(trial: Trial) {
+      let .(setting, moves, rest) = trial.>Trial.get;
+      match (r.fault(goal, setting)) {
+        .(_unready: String) {
+          let .(more, visited) = expand(rack, rule, setting, moves, pending, seen);
+          recur breadth(rack, rule, goal, rest, more, visited);
+        };
+        .() {
+          if (text.string_eq(moves, "")) { "ready" } else { "move" ++ moves };
+        };
+      };
+    };
+    .() {
+      match (pending) {
+        .(_more: Trial) {
+          let ordered = reverse(pending, widen_sum(()));
+          recur breadth(rack, rule, goal, ordered, widen_sum(()), seen);
+        };
+        .() { "wait for locks" };
+      };
+    };
+  };
+}
+
+pub fn plan(rack: f.Rack, rule: Rule, goal: r.Section, setting: f.Setting) -> String {
+  let start = Trial.mk(setting, "", widen_sum(()));
+  let seen = mark(.(_candidate) { .f }, setting);
+  breadth(rack, rule, goal, widen_sum(start), widen_sum(()), seen);
+}

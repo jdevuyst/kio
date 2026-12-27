@@ -1,0 +1,48 @@
+mod transport;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import testapi { type I32; type String }
+import testapi/text as text;
+
+pub type Pump[S] = (S & String) -> (S & String);
+
+fn chain[S](first: Pump[S], second: Pump[S])(state: S, rest: String) -> S & String {
+  let .(next, tail) = first(state, rest);
+  if (text.string_eq(tail, "")) { (next, tail) } else { second(next, tail) };
+}
+
+fn double[S](pump: Pump[S]) -> Pump[S] { chain(pump, pump) }
+
+fn eight[S](pump: Pump[S]) -> Pump[S] { double(double(double(pump))) }
+
+fn split(data: String, width: I32) -> String & String {
+  let end = text.string_len(data);
+  let cut =
+    match (text.string_code_at(data, width)) {
+      .(_code: I32) { width };
+      .() { end };
+    };
+  (text.string_slice(data, 0, cut), text.string_slice(data, cut, end));
+}
+
+fn byte[S](consume: (S & String) -> S)(state: S, data: String) -> S & String {
+  if (text.string_eq(data, "")) {
+    (state, data);
+  } else {
+    let .(glyph, rest) = split(data, 1);
+    (consume(state, glyph), rest);
+  };
+}
+
+fn burst[S](width: I32, pump: Pump[S])(state: S, wire: String) -> S & String {
+  let .(chunk, rest) = split(wire, width);
+  let .(next, unused) = pump(state, chunk);
+  (next, text.string_concat(unused, rest));
+}
+
+pub fn feed[S](consume: (S & String) -> S, odd: I32, even: I32) -> Pump[S] {
+  let reader = eight(byte(consume));
+  let pair = chain(burst(odd, reader), burst(even, reader));
+  double(double(eight(pair)));
+}

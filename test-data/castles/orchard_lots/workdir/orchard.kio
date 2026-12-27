@@ -1,0 +1,45 @@
+mod orchard;
+
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type I32; type String }
+import testapi/array { fn array_make_filled as filled; fn array_set as set }
+
+pub type Estimate = I32 & I32;
+
+pub type Lot = { Name: String; Feed: I32; Grafting: Estimate; Irrigation: Estimate };
+
+pub type Work = { Fallow: . } | { Graft: . } | { Pipe: . };
+
+pub type Rule = { Free: . } | { Required: . } | { Closed: . };
+
+pub fn fallow() -> Work { Fallow.mk(()).>widen_sum }
+
+pub fn graft() -> Work { Graft.mk(()).>widen_sum }
+
+pub fn pipe() -> Work { Pipe.mk(()).>widen_sum }
+
+pub fn free() -> Rule { Free.mk(()).>widen_sum }
+
+pub fn required() -> Rule { Required.mk(()).>widen_sum }
+
+pub fn closed() -> Rule { Closed.mk(()).>widen_sum }
+
+fn lot(name: String, feed: I32, grafting: Estimate, irrigation: Estimate) -> Lot {
+  (Name.mk(name), Feed.mk(feed), Grafting.mk(grafting), Irrigation.mk(irrigation));
+}
+
+pub fn survey() -> Array[Lot] {
+  let lots = filled(12, lot("Weir", -1, (3, 6), (2, -1)));
+  set(lots, 1, lot("Barn", -1, (3, 6), (2, -1)));
+  set(lots, 2, lot("Anjou", 0, (2, 7), (3, 4)));
+  set(lots, 3, lot("Bosc", 0, (2, 7), (4, 8)));
+  set(lots, 4, lot("Cox", 1, (2, 7), (3, 4)));
+  set(lots, 5, lot("Dabinett", 1, (2, 7), (4, 8)));
+  set(lots, 6, lot("Elm", 2, (1, 5), (3, 3)));
+  set(lots, 7, lot("Fern", 4, (1, 5), (3, 3)));
+  set(lots, 8, lot("Gala", 3, (3, 9), (3, 9)));
+  set(lots, 9, lot("Hessle", 5, (3, 9), (3, 9)));
+  set(lots, 10, lot("Ivy", 6, (2, 10), (4, 11)));
+  set(lots, 11, lot("Jubilee", 7, (3, 10), (5, 11)));
+  lots;
+}

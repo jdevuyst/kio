@@ -489,7 +489,7 @@ fn existential_oracle_preserves_the_selected_sequence_value() {
                 rows: None,
             };
             assert_eq!(control::expected_stdout(&probe), "selected\nselected\n");
-            let files = kio_gen::control_render::files(&probe, kio_gen::macro_sources().unwrap());
+            let files = kio_gen::control_render::files(&probe);
             let runtime = &files
                 .iter()
                 .find(|(p, _)| p == "workdir/kio_gen_control.kio")

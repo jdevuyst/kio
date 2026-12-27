@@ -1,0 +1,65 @@
+mod directory;
+
+import dict/dict as d;
+import dict/dict { macro get_or_lazy }
+import folio { type Ids; type Table; fn compare; op _ ++ __ }
+import list/core { fn cons; fn nil }
+import list/list as l;
+import macros/control { macro if }
+import macros/match { macro match }
+import pagination { type Proof; fn ranges }
+import testapi { type I32; type String }
+import testapi/arith { fn eq_i32 }
+import testapi/fmt { fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+
+pub fn name(names: Table[String], id: I32) -> String {
+  get_or_lazy (compare, names, id) { "#" ++ number(id) };
+}
+
+pub type Editions = Proof & Proof;
+
+type Vocabulary = Table[String] & Table[I32];
+
+fn entries((first: Proof, second: Proof), topic: I32) -> String {
+  ranges(first, topic) ++ " | " ++ ranges(second, topic);
+}
+
+rec(loop) fn trace(books: Editions, words: Vocabulary, id: I32, seen: Ids, prefix: String) -> String {
+  let .(names, links) = words;
+  let path = prefix ++ name(names, id);
+  if (l.elem(eq_i32, id, seen)) {
+    path ++ " | cycle";
+  } else match (d.get(compare, links, id)) {
+    .(target: I32) { recur trace(books, words, target, cons(id, seen), path ++ " > ") };
+    .() {
+      if (d.has_key(compare, names, id)) {
+        path ++ " | " ++ entries(books, id);
+      } else {
+        path ++ " | unknown";
+      };
+    };
+  };
+}
+
+pub fn print_index (
+  , books: Editions
+  , headings: Table[String]
+  , aliases: Table[String]
+  , links: Table[I32]
+  ) {
+  print("\nSubjects | A | B\n");
+  d.fold_asc (
+    , headings
+    , ()
+    , .(_, id, heading) { print("  " ++ heading ++ " | " ++ entries(books, id) ++ "\n") }
+    );
+  let words = (d.union(compare, headings, aliases), links);
+  print("\nSee references | A | B\n");
+  d.fold_asc (
+    , aliases
+    , ()
+    , .(_, id, _label) { print("  " ++ trace(books, words, id, nil[_], "") ++ "\n") }
+    );
+}

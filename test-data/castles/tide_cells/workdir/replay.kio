@@ -1,0 +1,94 @@
+mod replay;
+
+import basin as b;
+import drift as d;
+import logbook as log;
+import macros/control { fn not; macro and; macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import sweep as s;
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq; fn sub_i32 as sub }
+import testapi/array as a;
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as append; fn string_eq as equal }
+
+rec(loop) fn find[T](values: Array[T], accepts: T -> Bool, i: I32) -> I32 | . {
+  if (leq(a.array_len(values), i)) {
+    ().>widen_sum;
+  } else if (accepts(a.array_get(values, i))) {
+    i.>widen_sum;
+  } else {
+    recur find(values, accepts, add(i, 1));
+  };
+}
+
+fn same(before: b.Cell, after: b.Cell) -> Bool {
+  match (before) {
+    .(red: b.Coral) {
+      match (after) {
+        .(other: b.Coral) { equal(b.Coral.get(red), b.Coral.get(other)) };
+        .() { .f };
+      };
+    };
+    .(blue: b.Indigo) {
+      match (after) {
+        .(other: b.Indigo) { equal(b.Indigo.get(blue), b.Indigo.get(other)) };
+        .() { .f };
+      };
+    };
+    .() {
+      match (after) {
+        .(_red: b.Coral) { .f };
+        .(_blue: b.Indigo) { .f };
+        .() { .t };
+      };
+    };
+  };
+}
+
+rec(loop) fn conserved(before: b.Board, remaining: b.Board, i: I32) -> Bool {
+  if (leq(a.array_len(before), i)) {
+    s.equal(a.array_len(remaining), 0);
+  } else {
+    let token = a.array_get(before, i);
+    match (find(remaining, .(candidate) { same(token, candidate) }, 0)) {
+      .(index: I32) {
+        a.array_swap(remaining, index, sub(a.array_len(remaining), 1));
+        let _ = a.array_pop_back(remaining);
+        recur conserved(before, remaining, add(i, 1));
+      };
+      .() { .f };
+    };
+  };
+}
+
+rec(loop) fn follow (
+  , chart: b.Chart
+  , order: s.Order
+  , water: b.Water
+  , flood: Bool
+  , seen: Array[String]
+  , trace: String
+  , valid: Bool
+  ) -> String & Bool {
+  let turn = a.array_len(seen);
+  let key = append(log.phase(flood), log.state(water));
+  match (find(seen, .(prior) { equal(prior, key) }, 0)) {
+    .(first: I32) { (append(trace, log.repeat(turn, first, sub(turn, first))), valid) };
+    .() {
+      a.array_push(seen, key);
+      let .(flow, next) = d.advance(chart, water, flood, order);
+      let .(before, _old_gates) = water;
+      let .(after, _new_gates) = next;
+      let ok = and (conserved(before, a.array_clone(after), 0)) { valid };
+      let line = log.line(add(turn, 1), flood, flow, next);
+      recur follow(chart, order, next, not(flood), seen, append(trace, line), ok);
+    };
+  };
+}
+
+pub fn run(chart: b.Chart, start: b.Water, order: s.Order) -> String & Bool {
+  let first = append("Start | ", log.state(start)).>append("\n");
+  follow(chart, order, start, .t, a.array_make_empty[String](), first, .t);
+}

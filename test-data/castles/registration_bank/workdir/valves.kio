@@ -1,0 +1,79 @@
+mod valves;
+
+import console as c;
+import macros/control { macro if }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 as add; fn eq_i32 as eq; fn lt_i32 as lt }
+import testapi/fmt { fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import windchest as w;
+
+pub type Totals = I32 & I32 & I32;
+
+type Reading = I32 & I32 & Totals;
+
+fn announce(mark: String, rank: w.Rank, pitch: I32, count: I32) {
+  print(mark);
+  print(w.letter(rank));
+  print(number(pitch));
+  if (lt(1, count)) { print("x"); print(number(count)) } else { () };
+}
+
+fn change(rank: w.Rank, pitch: I32, old: w.Demand, new: w.Demand, totals: Totals) -> Totals {
+  let .(before, previous) = old;
+  let .(after, owners) = new;
+  let .(attacks, releases, transfers) = totals;
+  if (eq(previous, owners)) {
+    totals;
+  } else if (eq(before, 0)) {
+    announce(" +", rank, pitch, after);
+    (add(attacks, 1), releases, transfers);
+  } else if (eq(after, 0)) {
+    announce(" -", rank, pitch, after);
+    (attacks, add(releases, 1), transfers);
+  } else {
+    announce(" ~", rank, pitch, after);
+    (attacks, releases, add(transfers, 1));
+  };
+}
+
+rec(loop) fn scan(rank: w.Rank, before: w.Survey, after: w.Survey, pitch: I32, reading: Reading) -> Reading {
+  if (lt(w.top(rank), pitch)) {
+    reading;
+  } else {
+    let .(open, claims, totals) = reading;
+    let demand = after(pitch);
+    let .(count, _) = demand;
+    let sounding = if (eq(0, count)) { open } else { add(open, 1) };
+    let next = change(rank, pitch, before(pitch), demand, totals);
+    recur scan(rank, before, after, add(pitch, 1), (sounding, add(claims, count), next));
+  };
+}
+
+fn rank_report(reading: Reading, rank: w.Rank, before: c.Console, after: c.Console) -> Reading {
+  scan(rank, w.survey(rank, before), w.survey(rank, after), 60, reading);
+}
+
+pub fn listen(before: c.Console, after: c.Console, totals: Totals) -> Totals {
+  let first = rank_report((0, 0, totals), widen_sum(w.Flute.mk(())), before, after);
+  let .(pipes, claims, result) = rank_report(first, widen_sum(w.Reed.mk(())), before, after);
+  print("  |  pipes ");
+  print(number(pipes));
+  print(", claims ");
+  print(number(claims));
+  print("\n");
+  result;
+}
+
+pub fn report(totals: Totals) {
+  let .(attacks, releases, transfers) = totals;
+  print("Attacks ");
+  print(number(attacks));
+  print(", releases ");
+  print(number(releases));
+  print(", changes under held valves ");
+  print(number(transfers));
+  print("\n");
+}

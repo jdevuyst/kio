@@ -1,0 +1,92 @@
+mod seam;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import math { op _ + _; op _ - _; op _ <= _ }
+import raster as r;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_push as push;
+}
+import testapi/iter { fn loop }
+
+pub type Seam = { Energy: I32; Ways: I32; Track: Array[I32] };
+
+pub type Candidate = Seam | .;
+
+rec type { Steps: . | (I32 & Steps) }
+
+type Suffix = Energy & Ways & Steps;
+
+pub type Mask = r.Pixel -> Bool;
+
+fn end(ways: I32) -> Suffix {
+  (Energy.mk(0), Ways.mk(ways), Steps.mk(widen_sum(())[. | (I32 & Steps)]));
+}
+
+fn merge(first: Suffix, second: Suffix) -> Suffix {
+  let .(left, n, path) = first;
+  let .(right, m, _) = second;
+  if (Ways.get(n) <= 0) {
+    second;
+  } else if (Ways.get(m) <= 0) {
+    first;
+  } else if (Energy.get(left) <= Energy.get(right)) {
+    if (Energy.get(right) <= Energy.get(left)) {
+      (left, Ways.mk(Ways.get(n) + Ways.get(m)), path);
+    } else {
+      first;
+    };
+  } else {
+    second;
+  };
+}
+
+rec(loop) fn scan(row: Array[Suffix], x: I32, last: I32, best: Suffix) -> Suffix {
+  if (x <= last) { recur scan(row, x + 1, last, merge(best, get(row, x))) } else { best };
+}
+
+fn through(image: r.Raster, mask: Mask, x: I32, y: I32, below: Array[Suffix]) -> Suffix {
+  if (mask(r.pixel(image, x, y))) {
+    end(0);
+  } else {
+    // There is one empty continuation at the bottom, regardless of column.
+    let tail = if (len(below) <= 0) {
+      end(1);
+    } else {
+      scan(below, r.before(x), r.after(x, len(below)), end(0));
+    };
+    let .(cost, ways, path) = tail;
+    let steps = Steps.mk(widen_sum((x, path))[. | (I32 & Steps)]);
+    (Energy.mk(r.energy(image, x, y) + Energy.get(cost)), ways, steps);
+  };
+}
+
+rec(loop) fn ascend(image: r.Raster, mask: Mask, y: I32, below: Array[Suffix]) -> Suffix {
+  if (0 <= y) {
+    let row = r.tabulate(r.width(image), .(x) { through(image, mask, x, y, below) });
+    recur ascend(image, mask, y - 1, row);
+  } else {
+    scan(below, 0, len(below) - 1, end(0));
+  };
+}
+
+rec(loop) fn trace(path: Steps, result: Array[I32]) -> Array[I32] {
+  match (Steps.get(path)) {
+    .(x: I32, rest: Steps) { push(result, x); recur trace(rest, result) };
+    .() { result };
+  };
+}
+
+pub fn solve(image: r.Raster, mask: Mask) -> Candidate {
+  let .(cost, ways, path) = ascend(image, mask, r.height(image) - 1, empty());
+  if (Ways.get(ways) <= 0) {
+    widen_sum(());
+  } else {
+    widen_sum((cost, ways, Track.mk(trace(path, empty()))));
+  };
+}

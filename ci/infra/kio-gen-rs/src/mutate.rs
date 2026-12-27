@@ -211,11 +211,8 @@ fn corrupt_macro(files: &mut Vec<(String, String)>, sources: &crate::MacroSource
     // so inject the import and support files when absent. Otherwise the
     // call would fail before the intended exit 15 no-coercion error.
     emit::add_macro_support_files(files, sources);
-    // Of the bundled support modules only `testapi` declares `host`
-    // items; it is reachable from the bridged `prog` module through the
-    // injected `algebraic_macros` import, so the bridge-
-    // completeness check requires it in the package's bridge globs. The
-    // other macro modules carry no host items and need no glob.
+    // Keep the surface runner's role fixture. Injecting the coercion
+    // macro alone does not bring in the conditional Boolean provider.
     admit_root_module(files, "testapi");
     let source = prog_kio_mut(files);
     if !source.contains("import algebraic_macros { macro ") {
@@ -328,13 +325,13 @@ mod tests {
                         }
                         (Mutation::Import, true) => (
                             "kio_gen_empty",
-                            "bridge {\n  prog;\n  testapi;\n  control;\n  kio_gen_empty\n}\n",
+                            "bridge {\n  prog;\n  testapi;\n  types;\n  kio_gen_empty\n}\n",
                         ),
                         (Mutation::Macro, false) => {
                             ("testapi", "bridge {\n  prog;\n  testapi\n}\n")
                         }
                         (Mutation::Macro, true) => {
-                            ("testapi", "bridge {\n  prog;\n  testapi;\n  control\n}\n")
+                            ("testapi", "bridge {\n  prog;\n  testapi;\n  types\n}\n")
                         }
                         _ => unreachable!(),
                     };

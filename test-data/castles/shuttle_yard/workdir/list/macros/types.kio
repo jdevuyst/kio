@@ -1,0 +1,6 @@
+/// Host types for the macro library.
+mod list/macros/types;
+
+import testapi as _rehost_hegfhdhegbhagj;
+
+pub type Bool = _rehost_hegfhdhegbhagj.Bool;

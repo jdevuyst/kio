@@ -1,0 +1,83 @@
+mod workshop;
+
+import display as out;
+import macros/control { macro if; op_macro _ && .__ }
+import strand/tree as t;
+import testapi { type Bool; type I32 }
+import testapi/arith {
+  fn add_i32 as add;
+  fn leq_i32 as leq;
+  fn lt_i32 as lt;
+  fn mod_i32 as mod;
+  fn sub_i32 as sub;
+}
+import testapi/io { fn print }
+
+pub type Bench = t.Rope & t.Rope;
+
+pub fn checked(strand: t.Rope, tray: t.Rope) -> Bench { out.check(strand, tray); (strand, tray) }
+
+fn allowed(strand: t.Rope, start: I32, size: I32) -> Bool {
+  leq(0, start) && lt(0, size) && leq(size, sub(t.count(strand), start));
+}
+
+pub fn section(bench: Bench, cut: Bool, start: I32, size: I32) -> Bench {
+  let .(strand, tray) = bench;
+  print(if (cut) { "cut " } else { "turn " });
+  out.number(size);
+  print(" from #");
+  out.number(start);
+  if (cut && lt(0, t.count(tray))) {
+    print("  tray occupied\n");
+    bench;
+  } else if (allowed(strand, start, size)) {
+    let .(before, tail) = t.split(strand, start);
+    let .(piece, after) = t.split(tail, size);
+    if (cut) {
+      checked(t.join(before, after), piece);
+    } else {
+      checked(t.join(before, t.join(t.reverse(piece), after)), tray);
+    };
+  } else {
+    print("  invalid section\n");
+    bench;
+  };
+}
+
+pub fn flip(bench: Bench) -> Bench {
+  let .(strand, tray) = bench;
+  print("flip tray");
+  checked(strand, t.reverse(tray));
+}
+
+pub fn insert(bench: Bench, gap: I32) -> Bench {
+  let .(strand, tray) = bench;
+  print("insert at gap ");
+  out.number(gap);
+  if (leq(t.count(tray), 0)) {
+    print("  tray empty\n");
+    bench;
+  } else if (leq(0, gap) && leq(gap, t.count(strand))) {
+    let .(left, right) = t.split(strand, gap);
+    checked(t.join(t.join(left, tray), right), t.empty());
+  } else {
+    print("  invalid gap\n");
+    bench;
+  };
+}
+
+pub fn clasp(bench: Bench, shift: I32) -> Bench {
+  let .(strand, tray) = bench;
+  print("shift clasp by ");
+  out.number(shift);
+  let n = t.count(strand);
+  if (lt(0, n)) {
+    let remainder = mod(shift, n);
+    let offset = if (lt(remainder, 0)) { add(remainder, n) } else { remainder };
+    let .(left, right) = t.split(strand, offset);
+    checked(t.join(right, left), tray);
+  } else {
+    print("  empty strand\n");
+    bench;
+  };
+}

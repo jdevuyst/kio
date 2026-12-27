@@ -32,7 +32,8 @@ bridge {
 
 mod kiodoc;
 
-import macros/control {type Bool; macro if}
+import macros/types { type Bool }
+import macros/control { macro if }
 import macros/match {macro match}
 import macros/sequence {macro do}
 import macros/spine_macros {macro widen_sum}
@@ -296,7 +297,7 @@ that also take type constructors such as a collection type.
 
 ## Alternatives agree on one result
 
-For these examples, use `import macros/control {type Bool; macro if}`
+For these examples, use `import macros/types {type Bool}` and `import macros/control {macro if}`
 and `import macros/spine_macros {macro widen_sum}`.
 The condition must have the imported `Bool` type. See the
 [macro library setup](using-libraries.md#the-macro-library) for the bridge
@@ -465,6 +466,8 @@ host type Float role(f64);
 
 host type String role(str);
 
+host type Bool role(bool);
+
 fn chosen_number() -> Int { 42 }
 
 fn small_number() -> Small { 42[Small] }
@@ -472,6 +475,10 @@ fn small_number() -> Small { 42[Small] }
 fn greeting() -> String { "hello" }
 
 fn fraction() -> Float { 42.0 }
+
+fn enabled() -> Bool { .t }
+
+fn disabled() -> Bool { .f[Bool] }
 ```
 
 `role(...)` records which literal category a host type admits. It does not
@@ -479,7 +486,11 @@ make that type a candidate when the literal has no contextual type. Several
 visible types may admit the same category without ambiguity in an already
 concrete position. A transparent alias uses its normalized host type's role.
 
-There are four literal categories: integer, float, Boolean and string.
+The four literal categories are integer, float, Boolean and string.
+Write `.t` for true and `.f` for false. In `enabled`, the return type
+determines the type of `.t`. In `disabled`, the annotation `[Bool]`
+gives `.f` its type directly.
+
 Integer roles include all signed and unsigned widths; `i32` and `i64` belong
 to that same category. Float roles are `f32` and `f64`; Boolean and string
 use `bool` and `str`. An integer token never becomes a float through context:
@@ -514,8 +525,8 @@ shared definition unchanged. See the [literal diagnostic and edit rules](../../s
 The branching intrinsic separately checks one concrete Boolean specialization
 before becoming an ordinary callable value. A generic result type is allowed;
 a rigid generic Boolean type is not a role proof. The reference library's
-`if` uses its own declared `control.Bool`; consumers import that same type or
-rehost the control module to their existing Boolean capabilities. See
+`if` uses `types.Bool`. Import that type or rehost the `types` module
+to use your own Boolean type. See
 [builtin branching](builtin-modules.md#if-then-else).
 
 ## When Kio asks for more information

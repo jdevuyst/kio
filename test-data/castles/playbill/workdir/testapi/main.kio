@@ -1,0 +1,77 @@
+mod testapi/main;
+
+import link as link;
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import paper { type Mistake }
+import parse as parse;
+import performance as performance;
+import report { fn line; op _ ++ __ }
+import script as s;
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 }
+import testapi/fmt { fn int_to_string as show }
+import testapi/io { fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq }
+
+rec(loop) fn block(rev: List[String]) -> List[String] {
+  match (read_ascii_line()) {
+    .(text: String) {
+      if (string_eq(text, "")) { lists.reverse(rev) } else { recur block(cons(text, rev)) };
+    };
+    .() { lists.reverse(rev) };
+  };
+}
+
+rec(loop) fn rehearse(score: s.Score, takes: List[s.Take]) {
+  match (uncons(takes)) {
+    .(take: s.Take, rest: List[s.Take]) {
+      performance.perform(score, take);
+      recur rehearse(score, rest);
+    };
+    .() { () };
+  };
+}
+
+fn run_book(lines: List[String]) {
+  match (parse.parse(lines)) {
+    .(m: Mistake) {
+      let .(n, message) = Mistake.get(m);
+      line("Rejected on line " ++ show(n) ++ " / " ++ message);
+    };
+    .(drafts: List[s.Scene[String]], takes: List[s.Take]) {
+      match (link.compile(drafts)) {
+        .(message: String) { line("Rejected / " ++ message) };
+        .(score: s.Score) {
+          if (lists.null(takes)) {
+            line("Rejected / no takes");
+          } else {
+            line("Linked " ++ show(lists.length(score)) ++ " scenes");
+            rehearse(score, takes);
+          };
+        };
+      };
+    };
+  };
+}
+
+rec(loop) fn house(books: I32) {
+  match (read_ascii_line()) {
+    .(title: String) {
+      if (string_eq(title, "")) {
+        recur house(books);
+      } else {
+        line("=== " ++ title ++ " ===");
+        run_book(block(nil[_]));
+        line("");
+        recur house(add_i32(books, 1));
+      };
+    };
+    .() { line("Prompt books processed " ++ show(books)) };
+  };
+}
+
+pub fn main() { house(0) }

@@ -1,0 +1,54 @@
+mod testapi/main;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32; fn lt_i32 }
+import testapi/fmt { fn int_to_string; fn string_to_int }
+import testapi/io { fn print; fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/line as line;
+import testapi/text { fn string_eq; op_var [+ +] }
+
+fn emit(index: I32, row: line.Line) {
+  print([+ "line ", int_to_string(index), " ", line.render(row) +]);
+}
+
+rec(loop) fn read(width: I32, index: I32, row: line.Line, pending: Bool) {
+  match (read_ascii_line()) {
+    .(token: String) {
+      if (string_eq(token, "LF")) {
+        emit(index, row);
+        recur read(width, add_i32(index, 1), line.start(width), .f);
+      } else {
+        recur read(width, index, line.apply(row, token), .t);
+      };
+    };
+    .() {
+      if (pending) { emit(index, row) } else { () };
+    };
+  };
+}
+
+fn invalid_width() { print("Expected a width from 1 to 80.\n") }
+
+fn compose(width: I32) {
+  if (lt_i32(width, 1)) {
+    invalid_width();
+  } else if (lt_i32(80, width)) {
+    invalid_width();
+  } else {
+    print([+ "Overstrike proof, ", int_to_string(width), " columns\n" +]);
+    print("B bold   U underlined   * both   ! collision\n");
+    read(width, 1, line.start(width), .f);
+  };
+}
+
+pub fn main() {
+  match (read_ascii_line()) {
+    .(header: String) {
+      match (string_to_int(header)) { compose; invalid_width };
+    };
+    invalid_width;
+  };
+}

@@ -14,6 +14,8 @@ import macros/control { macro if }
 import testapi { type I32; type String }
 import testapi/arith { fn eq_i32 }
 
+op _ ++ __ { impl append }
+
 /// Symbol codes are the alphabet's indices, assigned in glyph order. The
 /// tie-break rule reads a leaf's ordering key straight off this number, so the
 /// assignment is part of the coder's contract, not a display detail.
@@ -60,16 +62,7 @@ fn word_canal() -> List[I32] { of5(code_c(), code_a(), code_n(), code_a(), code_
 fn word_panama() -> List[I32] { of6(code_p(), code_a(), code_n(), code_a(), code_m(), code_a()) }
 
 pub fn message() -> List[I32] {
-  append (
-    , word_a()
-    , append (
-        , word_man()
-        , append (
-            , word_a()
-            , append(word_plan(), append(word_a(), append(word_canal(), word_panama())))
-            )
-        )
-    );
+  word_a() ++ word_man() ++ word_a() ++ word_plan() ++ word_a() ++ word_canal() ++ word_panama();
 }
 
 pub fn message_text(symbols: List[I32]) -> String {

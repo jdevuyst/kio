@@ -1,0 +1,40 @@
+mod cabin/locks;
+
+import cabin/frame as f;
+import cabin/frame { op __ ++ _ }
+import cabin/motion as m;
+import cabin/route as r;
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type String }
+
+pub type Rule = (f.Setting & f.Lever) -> (String | .);
+
+fn owner(train: m.Train, section: String) -> String {
+  train.>select { m.Engine.get } ++ " holds " ++ section;
+}
+
+pub fn rules(first: m.Train, second: m.Train) -> Rule {
+  let a = m.held(first);
+  let b = m.held(second);
+  .(setting, lever) {
+    let key = f.handle(lever);
+    match (r.locked(a, key)) {
+      .(section: String) { widen_sum(owner(first, section)) };
+      .() {
+        match (r.locked(b, key)) {
+          .(section: String) { widen_sum(owner(second, section)) };
+          .() { f.interlock(setting, lever) };
+        };
+      };
+    };
+  };
+}
+
+pub fn conflict(other: m.Train, path: r.Section) -> String | . {
+  match (r.overlap(path, m.held(other))) {
+    .(section: String) { widen_sum(owner(other, section)) };
+    .() { widen_sum(()) };
+  };
+}

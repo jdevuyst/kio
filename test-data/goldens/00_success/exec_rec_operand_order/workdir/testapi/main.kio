@@ -1,8 +1,8 @@
 mod testapi/main;
 
 import macros/control { macro if }
-import macros/control { macro scope }
 import macros/row_macros { macro select }
+import macros/sequence { macro scope }
 import testapi { type I32; type String }
 import testapi/arith { fn leq_i32 }
 import testapi/io { fn print }
@@ -45,7 +45,7 @@ fn apply_i32(f: I32 -> I32, value: I32) -> I32 { f(value) }
 
 fn consume[A](f: A -> A, witness: A, tail: I32) -> I32 { let _ = f(witness); tail }
 
-fn consume_rank_n(f: [T] T -> T, tail: I32) -> I32 { let _ = f[.](()); tail }
+fn consume_rank_n(f: [T] T -> T, tail: I32) -> I32 { f[.](()); tail }
 
 fn consume_typed[A](tail: I32) -> I32 { tail }
 

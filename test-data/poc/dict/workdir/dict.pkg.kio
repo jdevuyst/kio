@@ -52,6 +52,6 @@ build {
 
 bridge {
   dict;
-  macros/control;
+  macros/types;
   macros/testapi;
 }

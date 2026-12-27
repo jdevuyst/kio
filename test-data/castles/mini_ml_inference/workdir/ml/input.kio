@@ -30,8 +30,9 @@ pub fn count() -> I32 | String {
 }
 
 rec(loop) fn read_tokens(remaining: I32, reversed: lists.List[String]) ->
-  lists.List[String] | String
-   {
+  | lists.List[String]
+  | String
+  {
   if (arith.leq_i32(remaining, 0)) {
     walk.reverse(reversed).>widen_sum;
   } else match (io.read_ascii_line()) {

@@ -920,17 +920,28 @@ mod tests {
     /// the body. The output contains no `if` surface call.
     #[test]
     fn if_else_replaced_by_intrinsic_call_in_emitted_output() {
-        let src = "mod main; import control {type Bool; macro if} fn pick(c: Bool) -> . { if (c) { () } else { () } }";
+        let src = "mod main; import types {type Bool} import control {macro if} fn pick(c: Bool) -> . { if (c) { () } else { () } }";
         let parsed = parse(src).expect("parse");
         let file_path = module_file_path(&parsed);
         let control = parse(include_str!(
             "../../../test-data/poc/macros/workdir/control.kio"
         ))
         .expect("parse control provider");
+        let types = parse(include_str!(
+            "../../../test-data/poc/macros/workdir/types.kio"
+        ))
+        .expect("parse canonical Boolean types");
         let control_path = module_file_path(&control);
-        let (lowered_modules, _) =
-            FullPipeline::lower_package(vec![(file_path, parsed), (control_path, control)], None)
-                .expect("lower");
+        let types_path = module_file_path(&types);
+        let (lowered_modules, _) = FullPipeline::lower_package(
+            vec![
+                (file_path, parsed),
+                (control_path, control),
+                (types_path, types),
+            ],
+            None,
+        )
+        .expect("lower");
         let package = Package::build(Path::new(""), lowered_modules, None).expect("Package::build");
         package.resolve_imports().expect("resolve_imports");
         package

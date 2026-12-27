@@ -23,8 +23,12 @@ import testapi { type Int; type String }
 import testapi/text { fn string_slice }
 
 fn token(src: String, kind: String, start: Int, stop: Int, depth: Int) ->
-  Token_kind & Token_text & Token_start & Token_stop & Token_depth
-   {
+  & Token_kind
+  & Token_text
+  & Token_start
+  & Token_stop
+  & Token_depth
+  {
   (
     , Token_kind.mk(kind)
     , Token_text.mk(string_slice(src, start, stop))
@@ -47,7 +51,7 @@ pub fn scan() ->
   & Mul_token
   & Literal_token
   & Close_token
-   {
+  {
   let src = fixture();
   (
     , Source_text.mk(src)

@@ -9,8 +9,9 @@ import macros/row_macros { macro select }
 import testapi/iter { fn loop }
 
 pub rec(loop) fn compile(m: engine.Manager, expression: expr.Expression) ->
-  engine.Manager & table.Node_id
-   {
+  & engine.Manager
+  & table.Node_id
+  {
   match (expression) {
     .(c: expr.Constant) {
       (m, table.from_bool(c.>select { expr.Constant.get }));

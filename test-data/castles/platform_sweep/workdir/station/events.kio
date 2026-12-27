@@ -1,0 +1,57 @@
+mod station/events;
+
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import station/scalar { op _ + _; op _ - _; op _ < _; op _ <= _; op _ == _ }
+import station/timetable as t;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Movement = { Enter: I32 } | { Leave: I32 };
+
+pub type Event = I32 & Movement;
+
+fn leaving(action: Movement) -> Bool {
+  match (action) {
+    .(_departure: Leave) { .t };
+    .(_arrival: Enter) { .f };
+  };
+}
+
+fn precedes(left: Event, right: Event) -> Bool {
+  let .(minute, action) = left;
+  let .(other, next) = right;
+  if (minute == other) { leaving(action) && not(leaving(next)) } else { minute < other };
+}
+
+rec(loop) fn sift(events: Array[Event], i: I32) {
+  if (i <= 0) {
+    ();
+  } else if (precedes(a.array_get(events, i), a.array_get(events, i - 1))) {
+    a.array_swap(events, i, i - 1);
+    recur sift(events, i - 1);
+  } else {
+    ();
+  };
+}
+
+fn insert(events: Array[Event], item: Event) {
+  a.array_push(events, item);
+  sift(events, a.array_len(events) - 1);
+}
+
+rec(loop) fn collect(stops: t.Timetable, i: I32, events: Array[Event]) -> Array[Event] {
+  if (a.array_len(stops) <= i) {
+    events;
+  } else {
+    let .(start, end) = a.array_get(stops, i).>select { t.Arrival.get; t.Departure.get };
+    insert(events, (start, Enter.mk(i).>widen_sum));
+    insert(events, (end, Leave.mk(i).>widen_sum));
+    recur collect(stops, i + 1, events);
+  };
+}
+
+pub fn chronological(stops: t.Timetable) -> Array[Event] { collect(stops, 0, a.array_make_empty()) }

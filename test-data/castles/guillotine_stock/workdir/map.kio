@@ -1,0 +1,55 @@
+mod map;
+
+import layout as plan;
+import list/list as lists;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import stock as s;
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq; fn lt_i32 as lt }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as join }
+
+fn covers(rect: plan.Rect, column: I32, row: I32) -> Bool {
+  let .(x, y, w, h) = plan.Rect.get(rect);
+  leq(x, column) && lt(column, add(x, w)) && leq(y, row) && lt(row, add(y, h));
+}
+
+fn paint(step: plan.Step, column: I32, row: I32, current: String) -> String {
+  let .(rect, action) = plan.Step.get(step);
+  if (covers(rect, column, row)) {
+    match (action) {
+      .(part: s.Make) { let .(code, _) = s.Make.get(part); code };
+      .(_waste: s.Scrap) { "." };
+      .() { current };
+    };
+  } else {
+    current;
+  };
+}
+
+fn pixel(steps: plan.Plan, column: I32, row: I32) -> String {
+  lists.foldl(.(ink, step) { paint(step, column, row, ink) }, "#", steps);
+}
+
+rec(loop) fn draw_row(steps: plan.Plan, width: I32, y: I32, x: I32, row: String) -> String {
+  if (lt(x, width)) {
+    let ink = pixel(steps, x, y);
+    recur draw_row(steps, width, y, add(x, 1), join(row, ink));
+  } else {
+    row;
+  };
+}
+
+rec(loop) fn draw(steps: plan.Plan, width: I32, height: I32, y: I32) {
+  if (lt(y, height)) {
+    let row = draw_row(steps, width, y, 0, "  ");
+    print(join(row, "\n"));
+    recur draw(steps, width, height, add(y, 1));
+  } else {
+    ();
+  };
+}
+
+pub fn show(size: s.Size, steps: plan.Plan) { let .(w, h) = s.Size.get(size); draw(steps, w, h, 0) }

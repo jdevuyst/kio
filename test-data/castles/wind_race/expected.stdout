@@ -1,0 +1,95 @@
+B beat / R run / H hold / T tack   P port / S starboard
+Start after tick 1. Times and crossing positions in sixths, penalties in ticks.
+Heat 1 / Estuary
+Kite (-2,-1)
+  1 HP wind=1 (-1,-1)
+  2 BP wind=1 (1,1) start x=0/6 clear
+  3 BP wind=1 (3,3)
+  4 BP wind=1 (5,5)
+  5 BP wind=-1 (5,7) mark x=30/6 buoy +1
+  6 RP wind=-1 (4,4)
+  7 RP wind=-1 (3,1) finish x=18/6 clear
+  mark=27/6 line=42/6 penalty=1 total=48/6
+Swift (0,-1)
+  1 HS wind=1 (1,-1)
+  2 BS wind=1 (1,1) start x=6/6 clear
+  3 BS wind=1 (1,3)
+  4 TP wind=1 (2,3)
+  5 BP wind=0 (3,5)
+  6 BP wind=-1 (3,7) mark x=18/6 clear
+  7 RP wind=-1 (2,4)
+  8 RP wind=-1 (1,1) finish x=6/6 clear
+  mark=33/6 line=48/6 penalty=0 total=48/6
+Winner Swift (fewer penalties)
+Heat 2 / Narrows
+Kite (-3,-1)
+  1 HP wind=0 (-3,-1)
+  2 BP wind=0 (-2,1) start x=-15/6 clear
+  3 BP wind=0 (-1,3)
+  4 BP wind=-1 (-1,5)
+  5 BP wind=1 (1,7) mark x=6/6 missed +2
+  6 RP wind=1 (2,4)
+  7 TS wind=-1 (1,4)
+  8 BS wind=-1 (-1,6)
+  9 BS wind=1 (-1,8) mark x=-6/6 clear
+  10 RS wind=1 (0,5)
+  11 RS wind=1 (1,2) finish x=6/6 clear
+  mark=51/6 line=66/6 penalty=2 total=78/6
+Swift (0,-1)
+  1 BS wind=0 (-1,1) start x=-3/6 early +3
+  2 RS wind=0 (-1,-2)
+  3 BS wind=0 (-2,0) start x=-12/6 clear
+  4 BS wind=-1 (-4,2)
+  5 TP wind=-1 (-5,2)
+  6 BP wind=-1 (-5,4)
+  7 BP wind=-1 (-5,6)
+  8 BP wind=1 (-3,8) mark x=-24/6 buoy +1
+  9 RP wind=1 (-2,5)
+  10 RP wind=1 (-1,2) finish x=-6/6 clear
+  mark=45/6 line=60/6 penalty=4 total=84/6
+Winner Kite (corrected time)
+Heat 3 / Narrows
+Kite (1,-1)
+  1 HS wind=0 (1,-1)
+  2 BS wind=0 (0,1) start x=3/6 clear
+  3 BS wind=0 (-1,3)
+  4 BS wind=-1 (-3,5)
+  5 BS wind=1 (-3,7) mark x=-18/6 clear
+  6 HS wind=1 (-2,7)
+  7 RS wind=1 (-1,4)
+  8 RS wind=-1 (-2,1) finish x=-10/6 clear
+  mark=30/6 line=46/6 penalty=0 total=46/6
+Swift (-1,-1)
+  1 HP wind=0 (-1,-1)
+  2 BP wind=0 (0,1) start x=-3/6 clear
+  3 BP wind=0 (1,3)
+  4 TS wind=-1 (0,3)
+  5 BS wind=-1 (-2,5)
+  6 BS wind=1 (-2,7) mark x=-12/6 clear
+  7 RS wind=1 (-1,4)
+  8 RS wind=-1 (-2,1) finish x=-10/6 clear
+  mark=36/6 line=46/6 penalty=0 total=46/6
+Winner Kite (earlier mark)
+Heat 4 / Estuary
+Kite (0,-1)
+  1 HP wind=1 (1,-1)
+  2 BP wind=1 (3,1) start x=12/6 clear
+  3 BP wind=1 (5,3)
+  4 BP wind=1 (7,5)
+  5 BP wind=-1 (7,7) mark x=42/6 missed +2
+  6 RP wind=-1 (6,4)
+  7 RP wind=-1 (5,1)
+  8 RP wind=0 (5,-2)
+  DNF penalty=2
+Swift (-3,-1)
+  1 BS wind=1 (-3,1) start x=-18/6 early +3
+  2 RS wind=1 (-2,-2)
+  3 BS wind=1 (-2,0) start x=-12/6 clear
+  4 TP wind=1 (-1,0)
+  5 BP wind=0 (0,2)
+  6 BP wind=0 (1,4)
+  7 BP wind=-1 (1,6) mark x=6/6 clear
+  8 RP wind=-1 (0,3)
+  9 RP wind=0 (0,0) finish x=0/6 clear
+  mark=42/6 line=52/6 penalty=3 total=70/6
+Winner Swift (only finisher)

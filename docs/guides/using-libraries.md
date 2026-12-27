@@ -202,11 +202,11 @@ your consumer's `bridge` block.
 | `vec/vec` | `I32` (`role(i32)`); `add`, `sub`, `mul`, `div`, `mod: (I32 & I32) -> I32`; `eq_i32`, `leq_i32`, `lt_i32: (I32 & I32) -> Bool`; `loop` |
 | `result/result` | No host declarations of its own |
 
-The public `Bool` names in `list/list`, `option/option` and `vec/vec` are
-transparent aliases of each library's imported `control.Bool`. The Boolean
-host declaration therefore lives under `list/macros/control`,
-`option/macros/control` or `vec/macros/control`, respectively. Include that
-provider in the bridge, or rehost it to an existing Boolean-capability module.
+The `Bool` names in `list/list`, `option/option`, `queue/core`,
+`result/result` and `vec/vec` and the `Flag` name in `dict/dict` are aliases.
+Each refers to the Boolean host type in that library's `macros/types`
+module. For example, a consumer of `list/list` can bridge `list/macros/types`
+or rehost it to an existing provider of `Bool`.
 
 Each `loop` has the same scheme, `[S][R] ((S -> (S | R)) & S) -> R`:
 call the step with the current state, continue with its left result, and return
@@ -236,8 +236,7 @@ bridge {
   invoice;
   list/core;
   list/list;
-  list/macros/control;
-  list/macros/testapi;
+  list/macros/types;
 }
 ```
 
@@ -262,15 +261,13 @@ that module:
 | Binding | Type or operation |
 | --- | --- |
 | `I32`, `String` | Host types with roles `i32` and `str` |
-| `Bool` | Alias of the host type `list/macros/control.Bool` |
+| `Bool` | Alias of the host type `list/macros/types.Bool` |
 | `add_i32`, `sub_i32` | `(I32 & I32) -> I32` |
 | `eq_i32`, `lt_i32` | `(I32 & I32) -> Bool` |
 | `loop` | `[S][R] ((S -> S \| R) & S) -> R`; continue on the left arm, return the right arm |
 | `string_concat` | `(String & String) -> String` |
 
-The `list/macros/control` bridge supplies `Bool` with `role(bool)`.
-The macro dependency also requires host types under `list/macros/testapi`:
-`Bool` (`bool`), `I32` and `Int` (both `i32`), and `String` (`str`).
+The `list/macros/types` bridge supplies `Bool` with `role(bool)`.
 
 These are the bridged modules' requirements even though this particular
 function only uses addition and iteration. With those bindings, calling
@@ -278,7 +275,7 @@ function only uses addition and iteration. With those bindings, calling
 show how to supply typed host values and functions in each language. To reuse
 bindings already provided by a consumer module, put
 `rehost list/list to your_module;` and
-`rehost list/macros/control to your_module;` in `list.dep.kio`, then bridge
+`rehost list/macros/types to your_module;` in `list.dep.kio`, then bridge
 that provider;
 [rehosting](pkg.md#rehosting-a-dependencys-host-items-with-rehost) explains the
 compatible-name and type requirements.
@@ -309,10 +306,11 @@ from the package root. Then import just the modules you need.
   `concat`, `flatten`, `group`, `zip`, and `map`.
 - `match` supplies exhaustive, first-match structural dispatch through
   `match`.
-- `control` supplies lazy `if` branches, `scope` blocks, and Boolean
+- `types` declares the host Boolean type used by the conditional macros.
+- `control` supplies lazy `if` branches and Boolean
   `and` / `or` macros with `&&` / `||` operator spellings, plus `not`.
-- `sequence` supplies `Bind` and `Sequence` types and `do` blocks that
-  sequence actions through an explicitly supplied bind function.
+- `sequence` supplies `scope` blocks for local statements. Its `Bind` and
+  `Sequence` types and `do` blocks let you sequence actions with a bind function.
 - `lookup` supplies the advanced conditional cross-sum helpers `lookup` and
   `contains`. They inspect whether an active sum branch contains a requested
   type; they operate on sum branches rather than product slots.
@@ -329,21 +327,23 @@ from the package root. Then import just the modules you need.
 For example:
 
 ```kio {@imports_check}
-import macros/control { type Bool; macro if; macro scope }
+import macros/control { macro if }
 import macros/lookup { macro contains; macro lookup }
 import macros/match { macro match }
 import macros/row_macros { macro record; macro record_; macro select; macro with; macro with_ }
-import macros/sequence { type Bind; type Sequence; macro do }
+import macros/sequence { type Bind; type Sequence; macro do; macro scope }
 import macros/spine_macros { macro fit; macro widen_sum }
+import macros/types { type Bool }
 ```
 
-If a bridged module uses `macros/control`, include `macros/control` in the
-package's `bridge` block too. The host supplies its `Bool` type. See the
+If your package uses `if`, include `macros/types` in the `bridge` block
+to let the host supply `Bool`. Importing the macro does not require
+exposing the functions in `macros/control`. See the
 [conditional example](../tutorials/language.md#conditionals) for a complete block.
 The [operator guide](operators.md#delay-an-operand) shows the selective imports
 and delayed right operands for `&&` and `||`. Use that same
 imported type for conditions and Boolean-producing host functions. If your
-package already declares `Bool`, add `rehost macros/control to app/types;`
+package already declares `Bool`, add `rehost macros/types to app/types;`
 to `macros.dep.kio`, where `app/types` is the provider module for that type,
 and fetch again. The generated alias keeps both sides at one exact identity;
 matching `role(bool)` alone does not unify distinct host types. Include the

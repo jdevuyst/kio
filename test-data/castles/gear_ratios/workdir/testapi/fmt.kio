@@ -1,0 +1,9 @@
+mod testapi/fmt;
+
+import testapi { type I128; type I64; type String; type U64 }
+
+host fn i64_to_string(v: I64) -> String;
+
+host fn u64_to_string(v: U64) -> String;
+
+host fn i128_to_string(v: I128) -> String;

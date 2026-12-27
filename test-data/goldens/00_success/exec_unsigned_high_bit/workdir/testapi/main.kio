@@ -1,0 +1,15 @@
+mod testapi/main;
+
+import testapi { type String; type U128; type U64 }
+import testapi/arith { fn add_u128; fn mul_u64 }
+import testapi/fmt { fn u128_to_string; fn u64_to_string }
+import testapi/io { fn print }
+
+fn line(s: String) { let _text = print(s); print("\n"[String]) }
+
+pub fn main() {
+  let _literal64 = line(u64_to_string(9223372036854775810[U64]));
+  let _product = line(u64_to_string(mul_u64(4611686018427387905[U64], 2[U64])));
+  let _literal128 = line(u128_to_string(170141183460469231731687303715884105729[U128]));
+  line(u128_to_string(add_u128(170141183460469231731687303715884105727[U128], 2[U128])));
+}

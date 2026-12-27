@@ -1,0 +1,57 @@
+mod station/timetable;
+
+import macros/control { macro if }
+import macros/row_macros { macro select; macro with }
+import station/scalar { op _ + _; op _ <= _ }
+import testapi { type Array; type I32; type String }
+import testapi/array as a;
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+pub type Stop = { Service: String; Arrival: I32; Departure: I32 };
+
+pub type Timetable = Array[Stop];
+
+fn stop(name: String, start: I32, end: I32) -> Stop {
+  (Service.mk(name), Arrival.mk(start), Departure.mk(end));
+}
+
+pub fn morning() -> Timetable {
+  let stops = a.array_make_empty[Stop]();
+  a.array_push(stops, stop("Flint", 20, 33));
+  a.array_push(stops, stop("Cove", 6, 20));
+  a.array_push(stops, stop("Grove", 20, 24));
+  a.array_push(stops, stop("Ash", 0, 10));
+  a.array_push(stops, stop("Holt", 24, 37));
+  a.array_push(stops, stop("Elm", 14, 28));
+  a.array_push(stops, stop("Bay", 3, 16));
+  a.array_push(stops, stop("Iris", 28, 34));
+  a.array_push(stops, stop("Dale", 10, 18));
+  a.array_push(stops, stop("Jet", 37, 41));
+  a.array_push(stops, stop("Kite", 33, 39));
+  a.array_push(stops, stop("Lake", 34, 37));
+  a.array_push(stops, stop("Moor", 37, 45));
+  a.array_push(stops, stop("North", 18, 20));
+  a.array_push(stops, stop("Opal", 20, 23));
+  stops;
+}
+
+rec(loop) fn delay(stops: Timetable, i: I32, name: String, minutes: I32) {
+  if (a.array_len(stops) <= i) {
+    ();
+  } else {
+    let current = a.array_get(stops, i);
+    let .(service, end) = current.>select { Service.get; Departure.get };
+    if (text.string_eq(service, name)) {
+      a.array_set(stops, i, current.>with { Departure.mk(end + minutes) });
+    } else {
+      recur delay(stops, i + 1, name, minutes);
+    };
+  };
+}
+
+pub fn hold(stops: Timetable, name: String, minutes: I32) -> Timetable {
+  let revised = a.array_clone(stops);
+  delay(revised, 0, name, minutes);
+  revised;
+}

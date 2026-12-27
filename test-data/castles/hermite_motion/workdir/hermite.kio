@@ -1,0 +1,52 @@
+mod hermite;
+
+import plane as v;
+import testapi { type F64 }
+import testapi/arith as a;
+
+pub type Key = v.Vec & v.Vec;
+
+pub type Curve = F64 -> Key;
+
+pub type Segment = F64 & F64 & Curve;
+
+fn interpolate(start: Key, finish: Key) -> Curve {
+  let .(p, incoming) = start;
+  let .(q, outgoing) = finish;
+  let chord = v.sub(q, p);
+  let cubic = v.sub(v.add(incoming, outgoing), v.scale(2.0, chord));
+  let quadratic = v.sub(v.sub(chord, incoming), cubic);
+  let slope = v.scale(2.0, quadratic);
+  let bend = v.scale(3.0, cubic);
+  .(u) {
+    let rate = v.advance(incoming, u, v.advance(quadratic, u, cubic));
+    let point = v.advance(p, u, rate);
+    let tangent = v.advance(incoming, u, v.advance(slope, u, bend));
+    (point, tangent);
+  };
+}
+
+pub fn motion(start: Key, finish: Key) -> Segment { (0.0, 1.0, interpolate(start, finish)) }
+
+pub fn sample(segment: Segment, u: F64) -> F64 & Key {
+  let .(origin, width, curve) = segment;
+  (a.add_f64(origin, a.mul_f64(width, u)), curve(u));
+}
+
+fn rescale(key: Key, fraction: F64) -> Key {
+  let .(position, tangent) = key;
+  (position, v.scale(fraction, tangent));
+}
+
+fn child(start: Key, finish: Key, fraction: F64) -> Curve {
+  interpolate(rescale(start, fraction), rescale(finish, fraction));
+}
+
+pub fn split(segment: Segment, cut: F64) -> Segment & Segment {
+  let .(origin, width, curve) = segment;
+  let .(time, pivot) = sample(segment, cut);
+  let rest = a.sub_f64(1.0, cut);
+  let left = child(curve(0.0), pivot, cut);
+  let right = child(pivot, curve(1.0), rest);
+  ((origin, a.mul_f64(width, cut), left), (time, a.mul_f64(width, rest), right));
+}

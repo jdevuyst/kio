@@ -260,7 +260,17 @@ fn ease_case(s: String) -> String { ease((s, ()))[String] }
 fn atom_case(s: String) -> String { atom(((), s))[String] }
 
 fn keep_algebraic(s: String) -> String {
-  atom_case(ease_case(align_case(onto_duplicate_collapse_case(onto_case(into_sum_widen_case(into_case(iso_distribute_case(iso_unit_absorb_case(iso_case(s))))))))));
+  s
+    .> iso_case
+    .> iso_unit_absorb_case
+    .> iso_distribute_case
+    .> into_case
+    .> into_sum_widen_case
+    .> onto_case
+    .> onto_duplicate_collapse_case
+    .> align_case
+    .> ease_case
+    .> atom_case;
 }
 
 fn string_clause(value: String) -> String { value }
@@ -502,6 +512,101 @@ equiv fit_function_return_law[A][B](f: A -> (A & B), a: A) {
 equiv fit_bottom_law[A](impossible: !) {
   fit(impossible)[A];
   __absurd__[A](impossible);
+}
+
+type { Derived_factory[*F]: F[Box[.]] { mk; get } }
+
+fn derive_box_factory_rule() -> Derived_factory[Box] { Derived_factory.mk[Box](Box.mk(Box.mk(()))) }
+
+fn derive_produce_rule[*F](factory: Derived_factory[F]) -> F[Box[.]] {
+  Derived_factory.get[F](factory);
+}
+
+fn derive_constant_rule[A](value: A) -> [B] B -> A {
+  .[B](_: B) { value };
+}
+
+equiv iso_repeated_arm_law[A](a: A) {
+  iso(__right__[A][A](a))[A | A];
+  __right__[A][A](a);
+}
+
+equiv iso_nested_factors_law[A][B][C](a: A, b: B, c: C) {
+  iso(((a, b), c))[A & B & C];
+  (a, b, c);
+}
+
+equiv into_repeated_arm_law[A][B](a: A) {
+  into(__right__[A][A](a))[A | A | B];
+  __right__[A][A | B](__left__[A][B](a));
+}
+
+equiv onto_shared_factor_law[A][B](a: A, b: B) {
+  onto(__right__[A][A & B]((a, b)))[A | B];
+  __right__[A][B](b);
+}
+
+equiv onto_forced_projection_law[A][B][C][D](c: C, d: D) {
+  onto(__right__[A & B][(B & C) | (C & D)](__right__[B & C][C & D]((c, d))))[A | B | C];
+  __right__[A][B | C](__right__[B][C](c));
+}
+
+equiv match_left_nested_order_law[A][B](x: A, y: A, z: B) {
+  match (((x, z), y)) {
+    .(first: A, second: A) { (first, second) };
+  };
+  (x, y);
+}
+
+equiv match_left_nested_sum_law[A][B][C][D](b: B, c: C, d: D) {
+  match (((__right__[A][B](b), c), d)) {
+    .(_: A, y: C) { (b, y) };
+    .(x: B, y: C) { (x, y) };
+  };
+  (b, c);
+}
+
+equiv match_polymorphic_nested_law[A][B][C](x: A, y: B, z: C) {
+  match (((Box.mk(x), z), Box.mk(y))) {
+    .[U](v: Box[U]) -> U { Box.get(v) };
+  };
+  x;
+}
+
+equiv match_polymorphic_projection_law[A][B][C](a: A, b: B, c: C) {
+  match ((c, b, Box.mk(a))) {
+    .[U](v: Box[U], other: C) -> U & C { (Box.get(v), other) };
+  };
+  (a, c);
+}
+
+equiv derive_constructor_head_law() {
+  derive((derive_box_factory_rule, derive_produce_rule))[Box[Box[.]]];
+  derive_produce_rule[Box](derive_box_factory_rule());
+}
+
+equiv derive_generic_head_law[*G](factory: Derived_factory[G]) {
+  derive((.() -> Derived_factory[G] { factory }, derive_produce_rule))[G[Box[.]]];
+  Derived_factory.get[G](factory);
+}
+
+equiv derive_universal_result_law() {
+  derive((derive_base_rule, derive_constant_rule))[[U] U -> Derived_base][.](());
+  derive_base_rule();
+}
+
+equiv match_whole_before_projection_law[A][B](x: A, y: B) {
+  match ((Box.mk(x), Identity.mk(y))) {
+    .[U](_: Box[U] | (Box[A] & Identity[U])) -> Witness[U] { Witness.mk[U](()) };
+  };
+  Witness.mk[B](());
+}
+
+equiv match_first_factor_law[A][B](x: A, y: B) {
+  match ((Identity.mk(x), Box.mk(y))) {
+    .[U](_: Box[U] | Identity[U]) -> Witness[U] { Witness.mk[U](()) };
+  };
+  Witness.mk[A](());
 }
 
 equiv iso_reorder_law[A][B](a: A, b: B) {
@@ -832,7 +937,25 @@ equiv type_of_opaque_law() {
 
 /// Runs every macro-demonstration case and prints its result.
 pub fn main() {
-  print(keep_match(keep_algebraic(keep_spine(fit_case(flatten_sum_case(one_sum_default_case(one_sum_case(narrow_sum_case(reorder_sum_case(widen_sum_case(flatten_prod_case(one_prod_default_case(one_prod_case(widen_prod_case(narrow_prod_case(reorder_prod_case("macros: ok\n")))))))))))))))));
+  print (
+    , "macros: ok\n"
+        .> reorder_prod_case
+        .> narrow_prod_case
+        .> widen_prod_case
+        .> one_prod_case
+        .> one_prod_default_case
+        .> flatten_prod_case
+        .> widen_sum_case
+        .> reorder_sum_case
+        .> narrow_sum_case
+        .> one_sum_case
+        .> one_sum_default_case
+        .> flatten_sum_case
+        .> fit_case
+        .> keep_spine
+        .> keep_algebraic
+        .> keep_match
+    );
   print(match_right_case());
   print(match_infer_left_case());
   print(match_infer_right_case());
@@ -857,4 +980,129 @@ pub fn main() {
   print(", ");
   print(bool_to_string(or (.f) { not(.f) }));
   print("\n");
+}
+
+equiv match_rebuild_product_law[A][B](a: A, b: B, both: A & B) {
+  match ((a, b, Box.mk(both))) {
+    .[U](box: Box[U], other: U) -> U & U { (Box.get(box), other) };
+  };
+  (both, (a, b));
+}
+
+equiv match_rebuild_unit_law() {
+  match (Box.mk(())) {
+    .[U](other: U, box: Box[U]) -> U & U { (Box.get(box), other) };
+  };
+  ((), ());
+}
+
+fn match_delayed_result[A][B][C](a: A, b: B, c: C) -> String {
+  match ((b, c, Box.mk(a))) {
+    .[U](_: Box[U], _: B) { "selected" };
+  };
+}
+
+equiv match_delayed_result_law() {
+  match_delayed_result((), (), ());
+  "selected"[String];
+}
+
+fn match_exact_result[A][B](a: A, b: B) -> String {
+  match ((Box.mk(a), b)) {
+    .[U](_: Box[U], _: B) { "exact" };
+  };
+}
+
+equiv match_exact_result_law() {
+  match_exact_result((), ());
+  "exact"[String];
+}
+
+equiv match_same_alternative_law[A][B][C](a: A, b: B, c: C) {
+  match ((Box.mk(a), Identity.mk(b), Identity.mk(a), c)) {
+    .[U](slot: (Box[U] & U) | (Identity[U] & C)) -> U {
+      __either__ (
+        , slot
+        , .(box: Box[U], _: U) { Box.get(box) }
+        , .(other: Identity[U], _: C) { Identity.get(other) }
+        );
+    };
+  };
+  b;
+}
+
+equiv iso_repeated_product_arms_law[A][B](a: A, b: B) {
+  iso((__right__[A][A](a), __left__[B][B](b)))[((B & A) | (B & A)) | (B & A) | (B & A)];
+  __right__[(B & A) | (B & A)][(B & A) | (B & A)](__left__[B & A][B & A]((b, a)));
+}
+
+equiv into_exact_reservation_law[A](a: A) {
+  into(__right__[A][A](a))[(A & A) | A | A];
+  __right__[A & A][A | A](__right__[A][A](a));
+}
+
+type { Derived_key[*F][A]: F[Box[A]] { mk; get } }
+
+fn derive_tower_rule[*F][A](x: Derived_key[F][A]) -> Box[F[Box[A]]] {
+  Box.mk[F[Box[A]]](Derived_key.get[F][A](x));
+}
+
+equiv derive_nested_constructor_law[*G][T](x: Derived_key[G][T]) {
+  derive((.() -> Derived_key[G][T] { x }, derive_tower_rule))[Box[G[Box[T]]]];
+  derive_tower_rule[G][T](x);
+}
+
+equiv match_left_grouped_law[A][B][C](a: A, b: B, c: C) {
+  match (((Box.mk(a), b), c)) {
+    .[U](v: Box[U] | ((Box[U] & B) & C)) -> Box[U] | ((Box[U] & B) & C) { v };
+  };
+  __right__[Box[A]][(Box[A] & B) & C](((Box.mk(a), b), c));
+}
+
+equiv match_right_grouped_law[A][B][C](a: A, b: B, c: C) {
+  match ((Box.mk(a), b, c)) {
+    .[U](v: Box[U] | (Box[U] & B & C)) -> Box[U] | (Box[U] & B & C) { v };
+  };
+  __right__[Box[A]][Box[A] & B & C]((Box.mk(a), b, c));
+}
+
+equiv match_function_slot_law[A][B][C](f: A -> (A & B), x: A, c: C) {
+  match (((f, x), c)) {
+    .(g: A -> A, a: A) { g(a) };
+  };
+  __fst__[A][B](f(x));
+}
+
+equiv match_first_fitting_slot_law[A][B][C](f: A -> (A & B), h: A -> (A & B), x: A, y: A, c: C) {
+  match (((f, x, y), (h, y, x), c)) {
+    .(g: A -> A, a: A, b: A) { (g(a), b) };
+  };
+  (__fst__[A][B](f(x)), y);
+}
+
+equiv match_whole_before_slot_law[A][B](f: A -> (A & B), x: A, y: A) {
+  match (((f, x), y)) {
+    .(g: A -> A, a: A) { g(a) };
+  };
+  __fst__[A][B](f(y));
+}
+
+equiv match_adapt_grouped_alternative_law[A][B][C][D](f: A -> (A & B), x: A, c: C) {
+  match (((f, x), c)) {
+    .(v: (((A -> A) | D) & A) & C) { v };
+  };
+  ((__left__[A -> A][D](.(a: A) { __fst__[A][B](f(a)) }), x), c);
+}
+
+type Left_grouped[A][C][D] = (((A -> A) | D) & A) & C;
+
+type Right_grouped[A][C][D] = ((A -> A) | D) & A & C;
+
+equiv match_alternative_order_law[A][B][C][D](f: A -> (A & B), x: A, c: C) {
+  match ((f, x, c)) {
+    .(v: Left_grouped[A][C][D] | Right_grouped[A][C][D]) { v };
+  };
+  __left__[Left_grouped[A][C][D]][Right_grouped[A][C][D]] (
+    , ((__left__[A -> A][D](.(a: A) { __fst__[A][B](f(a)) }), x), c)
+    );
 }

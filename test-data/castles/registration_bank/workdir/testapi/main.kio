@@ -1,0 +1,72 @@
+mod testapi/main;
+
+import console { fn chorus; fn verse }
+import drawknobs { fn great; fn octave; fn swell; fn unison }
+import macros/control { macro if }
+import performance as p;
+import testapi { type I32 }
+import testapi/arith as a;
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+
+fn registrations(take: p.Take) -> p.Take {
+  print("\nSet the pistons over two held octaves\n");
+  take
+    .> p.stop(great(), unison())
+    .> p.stop(swell(), unison())
+    .> p.store(verse())
+    .> p.down(great(), 60)
+    .> p.down(great(), 72)
+    .> p.down(swell(), 60)
+    .> p.down(swell(), 72)
+    .> p.revise(chorus(), great(), unison())
+    .> p.recall(chorus())
+    .> p.stop(great(), octave())
+    .> p.couple
+    .> p.stop(swell(), octave())
+    .> p.stop(great(), unison())
+    .> p.store(chorus());
+}
+
+fn exchanges(take: p.Take) -> p.Take {
+  print("\nKeep the Swell stops through a change of coupler\n");
+  take
+    .> p.recall(verse())
+    .> p.latch(swell())
+    .> p.recall(chorus())
+    .> p.latch(swell())
+    .> p.recall(chorus())
+    .> p.up(great(), 60)
+    .> p.up(swell(), 60)
+    .> p.revise(verse(), great(), octave())
+    .> p.latch(great())
+    .> p.recall(verse())
+    .> p.latch(great())
+    .> p.up(great(), 72)
+    .> p.up(swell(), 72);
+}
+
+rec(loop) fn legato(take: p.Take, current: I32, last: I32) -> p.Take {
+  if (a.leq_i32(last, current)) {
+    take.>p.up(great(), current);
+  } else {
+    let next = a.add_i32(current, 1);
+    let moved = take.>p.down(great(), next).>p.up(great(), current);
+    recur legato(moved, next, last);
+  };
+}
+
+fn high_register(take: p.Take) -> p.Take {
+  print("\nPlay across the break in the short reed rank\n");
+  take
+    .> p.recall(chorus())
+    .> p.down(swell(), 84)
+    .> p.down(great(), 71)
+    .> legato(71, 74)
+    .> p.down(great(), 84)
+    .> p.recall(verse())
+    .> p.up(swell(), 84)
+    .> p.up(great(), 84);
+}
+
+pub fn main() { p.start().>registrations.>exchanges.>high_register.>p.finish }

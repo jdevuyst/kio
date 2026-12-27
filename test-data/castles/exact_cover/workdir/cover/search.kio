@@ -1,0 +1,78 @@
+mod cover/search;
+
+import cover/matrix as m;
+import index { fn each; op _ + _; op _ == _ }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro record_; macro select; macro with }
+import testapi { type Array; type I32 }
+import testapi/array {
+  fn array_get as at;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_pop_back as pop;
+  fn array_push as push;
+}
+import testapi/iter { fn loop }
+
+pub type Report = { Solutions: I32; Choices: I32; Dead_ends: I32; First: Array[I32] };
+
+fn found(matrix: m.Matrix, path: Array[I32], report: Report) -> Report {
+  let .(n, first) = report.>select { Solutions.get; First.get };
+  if (n == 0) {
+    each(len(path), .(i) { push(first, m.row_of(matrix, at(path, i))) });
+  } else {
+    ();
+  };
+  report.>with { Solutions.mk(n + 1) };
+}
+
+fn blocked(report: Report) -> Report {
+  let dead = report.>select { Dead_ends.get };
+  report.>with { Dead_ends.mk(dead + 1) };
+}
+
+fn tried(report: Report) -> Report {
+  let choices = report.>select { Choices.get };
+  report.>with { Choices.mk(choices + 1) };
+}
+
+// A frame is one node, at the intersection of the branching column and
+// the chosen row. Its restored vertical successor resumes the parent's scan.
+rec(loop) {
+  fn descend(matrix: m.Matrix, path: Array[I32], report: Report) -> Report {
+    let column = m.shortest(matrix);
+    if (column == 0) {
+      recur unwind(matrix, path, found(matrix, path, report));
+    } else {
+      m.cover(matrix, column);
+      let node = m.below(matrix, column);
+      let tally = if (node == column) { blocked(report) } else { report };
+      recur choose(matrix, path, tally, column, node);
+    };
+  };
+  fn choose(matrix: m.Matrix, path: Array[I32], report: Report, column: I32, node: I32) -> Report {
+    if (node == column) {
+      m.uncover(matrix, column);
+      recur unwind(matrix, path, report);
+    } else {
+      m.take(matrix, node);
+      push(path, node);
+      recur descend(matrix, path, tried(report));
+    };
+  };
+  fn unwind(matrix: m.Matrix, path: Array[I32], report: Report) -> Report {
+    match (pop(path)) {
+      .(node: I32) {
+        m.release(matrix, node);
+        recur choose(matrix, path, report, m.column_of(matrix, node), m.below(matrix, node));
+      };
+      .() { report };
+    };
+  };
+}
+
+pub fn solve(matrix: m.Matrix) -> Report {
+  let initial = record_ { Solutions.mk(0); Choices.mk(0); Dead_ends.mk(0); First.mk(empty()) };
+  descend(matrix, empty(), initial);
+}

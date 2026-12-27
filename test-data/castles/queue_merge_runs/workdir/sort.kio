@@ -1,0 +1,93 @@
+mod sort;
+
+import entries { type Entries; type Entry; type Runs; fn key }
+import macros/control { macro if }
+import macros/match { macro match }
+import queue/core as fifo;
+import queue/list/core as list;
+import queue/queue as q;
+import testapi { type Bool; type I32 }
+import testapi/arith as math;
+import testapi/iter { fn loop }
+import trace as trace;
+
+type Buffer = fifo.Queue[Entry];
+
+rec(loop) fn scan(rest: Entries, last: I32, current: Buffer, ready: Runs) -> Runs {
+  match (list.uncons(rest)) {
+    .(item: Entry, tail: Entries) {
+      let value = key(item);
+      if (math.lt_i32(value, last)) {
+        recur scan(tail, value, fifo.singleton(item), q.snoc(ready, q.to_list(current)));
+      } else {
+        recur scan(tail, value, q.snoc(current, item), ready);
+      };
+    };
+    .() { q.snoc(ready, q.to_list(current)) };
+  };
+}
+
+fn discover(items: Entries) -> Runs {
+  match (list.uncons(items)) {
+    .(first: Entry, rest: Entries) { scan(rest, key(first), fifo.singleton(first), fifo.empty[_]) };
+    .() { fifo.empty[_] };
+  };
+}
+
+rec(loop) fn merge(left: Entries, right: Entries, prefix: Buffer, comparisons: I32) ->
+  & Entries
+  & I32
+  {
+  match (list.uncons(left)) {
+    .(a: Entry, after_a: Entries) {
+      match (list.uncons(right)) {
+        .(b: Entry, after_b: Entries) {
+          let count = math.add_i32(comparisons, 1);
+          if (math.leq_i32(key(a), key(b))) {
+            recur merge(after_a, right, q.snoc(prefix, a), count);
+          } else {
+            recur merge(left, after_b, q.snoc(prefix, b), count);
+          };
+        };
+        .() { (q.enqueue_all(left, prefix).>q.to_list, comparisons) };
+      };
+    };
+    .() { (q.enqueue_all(right, prefix).>q.to_list, comparisons) };
+  };
+}
+
+rec(loop) fn pair_up(pending: Runs, next: Runs, comparisons: I32) -> Runs & I32 & Bool {
+  match (q.dequeue(pending)) {
+    .(left: Entries, tail: Runs) {
+      match (q.dequeue(tail)) {
+        .(right: Entries, rest: Runs) {
+          let .(combined, count) = merge(left, right, fifo.empty[_], comparisons);
+          recur pair_up(rest, q.snoc(next, combined), count);
+        };
+        .() { (q.snoc(next, left), comparisons, .t) };
+      };
+    };
+    .() { (next, comparisons, .f) };
+  };
+}
+
+rec(loop) fn reduce(runs: Runs, pass: I32) -> Entries {
+  match (q.dequeue(runs)) {
+    .(first: Entries, rest: Runs) {
+      if (fifo.is_empty(rest)) {
+        first;
+      } else {
+        let .(next, comparisons, carried) = pair_up(runs, fifo.empty[_], 0);
+        trace.pass(pass, comparisons, carried, next);
+        recur reduce(next, math.add_i32(pass, 1));
+      };
+    };
+    .() { list.nil[_] };
+  };
+}
+
+pub fn sort(items: Entries) -> Entries {
+  let runs = discover(items);
+  trace.scan(runs);
+  reduce(runs, 1);
+}

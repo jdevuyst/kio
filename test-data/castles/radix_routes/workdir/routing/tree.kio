@@ -1,0 +1,141 @@
+mod routing/tree;
+
+import list/core { type List; fn cons; fn nil; fn singleton; fn uncons }
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import routing/codes { type Code; fn digits; fn display; fn split }
+import routing/list_ops { fn eq_i32 }
+import testapi { type I32; type String }
+import testapi/arith { fn lt_i32 }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+
+pub type Chute = String | .;
+
+rec {
+  pub type { Table: Chute & List[Branch] };
+  pub type { Branch: I32 & Code & Table };
+}
+
+pub type Edges = List[Branch];
+
+pub fn empty() -> Table { Table.mk(widen_sum(()), nil[_]) }
+
+fn lead(edge: Branch) -> I32 { let .(first, _suffix, _child) = edge.>Branch.get; first }
+
+pub fn open(edge: Branch) -> Code & Table {
+  let .(first, suffix, child) = edge.>Branch.get;
+  (cons(first, suffix), child);
+}
+
+type Slot = Edges & (Branch | .) & Edges;
+
+rec(loop) fn locate(digit: I32, before: Edges, rest: Edges) -> Slot {
+  match (uncons(rest)) {
+    .(edge: Branch, after: Edges) {
+      let first = lead(edge);
+      if (lt_i32(first, digit)) {
+        recur locate(digit, cons(edge, before), after);
+      } else if (lt_i32(digit, first)) {
+        (lists.reverse(before), widen_sum(()), rest);
+      } else {
+        (lists.reverse(before), widen_sum(edge), after);
+      };
+    };
+    .() { (lists.reverse(before), widen_sum(()), rest) };
+  };
+}
+
+// A split inside a label temporarily exposes a rule-free unary node.
+fn expose(suffix: Code, target: Table) -> Table {
+  match (uncons(suffix)) {
+    .(digit: I32, rest: Code) { Table.mk(widen_sum(()), singleton(Branch.mk(digit, rest, target))) };
+    .() { target };
+  };
+}
+
+// Keep a unary node if it carries a fallback rule. Otherwise fuse its two labels.
+fn attach(digit: I32, suffix: Code, child: Table, after: Edges) -> Edges {
+  let .(lane, next) = child.>Table.get;
+  let kept = Branch.mk(digit, suffix, child);
+  match (lane) {
+    .(_lane: String) { cons(kept, after) };
+    .() {
+      match (uncons(next)) {
+        .(one: Branch, more: Edges) {
+          if (lists.null(more)) {
+            let .(label, target) = open(one);
+            cons(Branch.mk(digit, lists.append(suffix, label), target), after);
+          } else {
+            cons(kept, after);
+          };
+        };
+        .() { after };
+      };
+    };
+  };
+}
+
+rec(loop) fn edit(table: Table, key: Code, change: Table -> Table) -> Table {
+  match (uncons(key)) {
+    .(digit: I32, suffix: Code) {
+      let .(lane, edges) = table.>Table.get;
+      let .(before, found, after) = locate(digit, nil[_], edges);
+      let updated =
+        match (found) {
+          .(edge: Branch) {
+            let .(_first, tail, child) = edge.>Branch.get;
+            let .(shared, old, incoming) = split(tail, suffix);
+            let next = recur(cont) edit(expose(old, child), incoming, change);
+            attach(digit, shared, next, after);
+          };
+          .() { attach(digit, suffix, change(empty()), after) };
+        };
+      Table.mk(lane, lists.append(before, updated));
+    };
+    .() { change(table) };
+  };
+}
+
+pub fn set(table: Table, key: Code, lane: Chute) -> Table {
+  edit(table, key, .(at: Table) { let .(_old, edges) = at.>Table.get; Table.mk(lane, edges) });
+}
+
+pub fn close(table: Table, prefix: Code) -> Table {
+  edit(table, prefix, .(_at: Table) { empty() });
+}
+
+pub type { Ticket: String & String }
+
+pub type Choice = Ticket | .;
+
+rec(loop) fn follow(table: Table, key: Code, prefix: String, fallback: Choice) -> Choice {
+  let .(lane, edges) = table.>Table.get;
+  let .(best: Choice) =
+    match (lane) {
+      .(name: String) { widen_sum(Ticket.mk(display(prefix), name)) };
+      .() { fallback };
+    };
+  match (uncons(key)) {
+    .(digit: I32, rest: Code) {
+      match (lists.find(.(edge: Branch) { eq_i32(digit, lead(edge)) }, edges)) {
+        .(edge: Branch) {
+          let .(_first, tail, child) = edge.>Branch.get;
+          let .(_shared, unmatched, remaining) = split(tail, rest);
+          if (lists.null(unmatched)) {
+            let next = string_concat(prefix, digits(cons(digit, tail)));
+            recur follow(child, remaining, next, best);
+          } else {
+            best;
+          };
+        };
+        .() { best };
+      };
+    };
+    .() { best };
+  };
+}
+
+pub fn route(table: Table, key: Code) -> Choice { follow(table, key, "", widen_sum(())) }

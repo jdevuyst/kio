@@ -1,0 +1,79 @@
+mod solver/expression;
+
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import solver/bounds { op _ ++ __ }
+import testapi { type I32; type String }
+import testapi/arith as a;
+import testapi/fmt { fn int_to_string }
+import testapi/iter { fn loop }
+
+pub type Operation = { Add: . } | { Subtract: . } | { Multiply: . };
+
+pub rec type Expr = { X: . } | { Y: . } | { Constant: I32 } | { Apply: Operation & Expr & Expr };
+
+pub fn x() -> Expr { X.mk(()).>widen_sum }
+
+pub fn y() -> Expr { Y.mk(()).>widen_sum }
+
+pub fn number(n: I32) -> Expr { n.>Constant.mk.>widen_sum }
+
+fn binary(op: Operation, left: Expr, right: Expr) -> Expr { Apply.mk(op, left, right).>widen_sum }
+
+pub fn sum(left: Expr, right: Expr) -> Expr { binary(Add.mk(()).>widen_sum, left, right) }
+
+pub fn difference(left: Expr, right: Expr) -> Expr {
+  binary(Subtract.mk(()).>widen_sum, left, right);
+}
+
+pub fn product(left: Expr, right: Expr) -> Expr { binary(Multiply.mk(()).>widen_sum, left, right) }
+
+pub op _ + _ { impl sum }
+
+pub op _ - _ { impl difference }
+
+pub op _ * _ { impl product }
+
+pub rec(loop) fn fold[A] (
+  , expr: Expr
+  , at_x: A
+  , at_y: A
+  , literal: I32 -> A
+  , combine: (Operation & A & A) -> A
+  ) -> A {
+  match (expr) {
+    .(_x: X) { at_x };
+    .(_y: Y) { at_y };
+    .(c: Constant) { literal(c.>Constant.get) };
+    .(node: Apply) {
+      let .(op, left, right) = node.>Apply.get;
+      let first = recur(cont) fold(left, at_x, at_y, literal, combine);
+      let second = recur(cont) fold(right, at_x, at_y, literal, combine);
+      combine(op, first, second);
+    };
+  };
+}
+
+fn operation(op: Operation, left: I32, right: I32) -> I32 {
+  match (op) {
+    .(_a: Add) { a.add_i32(left, right) };
+    .(_s: Subtract) { a.sub_i32(left, right) };
+    .(_m: Multiply) { a.mul_i32(left, right) };
+  };
+}
+
+pub fn evaluate(expr: Expr, i: I32, j: I32) -> I32 {
+  fold(expr, i, j, .(n) { n }, operation);
+}
+
+fn parenthesize(op: Operation, left: String, right: String) -> String {
+  let .(symbol: String) =
+    match (op) {
+      .(_a: Add) { " + " };
+      .(_s: Subtract) { " - " };
+      .(_m: Multiply) { " * " };
+    };
+  "(" ++ left ++ symbol ++ right ++ ")";
+}
+
+pub fn show(expr: Expr) -> String { fold(expr, "x", "y", int_to_string, parenthesize) }

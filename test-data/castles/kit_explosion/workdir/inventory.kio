@@ -1,0 +1,41 @@
+mod inventory;
+
+import dict/dict as d;
+import macros/row_macros { macro select }
+import numbers { fn compare; fn minimum; op _ + __; op _ - _ }
+import testapi { type I32; type String }
+
+pub type Stock = d.Dict[I32][I32 & I32];
+
+pub type Movement = { Item: String; Demand: I32; Floor: I32; Depot: I32; Net: I32 };
+
+pub type Book = { Balance: Stock; Usage: d.Dict[I32][Movement] };
+
+pub fn open(stock: Stock) -> Book { (Balance.mk(stock), Usage.mk(d.empty[_][_])) }
+
+pub fn bins(stock: Stock, sku: I32) -> I32 & I32 { d.get_or(compare, stock, sku, (0, 0)) }
+
+fn add_usage(prior: Movement, demand: I32, floor: I32, depot: I32, net: I32) -> Movement {
+  let .(item, total, f, d, n) = prior;
+  (
+    , item
+    , Demand.mk(Demand.get(total) + demand)
+    , Floor.mk(Floor.get(f) + floor)
+    , Depot.mk(Depot.get(d) + depot)
+    , Net.mk(Net.get(n) + net)
+    );
+}
+
+pub fn reserve(book: Book, sku: I32, item: String, demand: I32) -> Book & I32 {
+  let .(stock, usage) = book.>select { Balance.get; Usage.get };
+  let .(floor, depot) = bins(stock, sku);
+  let local = minimum(demand, floor);
+  let shipped = minimum(demand - local, depot);
+  let net = (demand - local) - shipped;
+  let rest = d.insert(compare, stock, sku, (floor - local, depot - shipped));
+  let empty = (Item.mk(item), Demand.mk(0), Floor.mk(0), Depot.mk(0), Net.mk(0));
+  let prior = d.get_or(compare, usage, sku, empty);
+  let row = add_usage(prior, demand, local, shipped, net);
+  let updated = d.insert(compare, usage, sku, row);
+  ((Balance.mk(rest), Usage.mk(updated)), net);
+}

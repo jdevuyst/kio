@@ -1,0 +1,29 @@
+mod index/math;
+
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import testapi { type Bool; type I32 }
+import testapi/arith as a;
+
+pub op _ + __ { impl a.add_i32 }
+
+pub op _ - _ { impl a.sub_i32 }
+
+pub op _ * _ { impl a.mul_i32 }
+
+pub op _ <= _ { impl a.leq_i32 }
+
+pub fn equal(x: I32, y: I32) -> Bool { (x <= y) && (y <= x) }
+
+pub fn less(x: I32, y: I32) -> Bool { not(y <= x) }
+
+pub op _ == _ { impl equal }
+
+pub op _ < _ { impl less }
+
+pub fn max(x: I32, y: I32) -> I32 {
+  if (x <= y) { y } else { x };
+}
+
+pub fn count(flag: Bool) -> I32 {
+  if (flag) { 1 } else { 0 };
+}

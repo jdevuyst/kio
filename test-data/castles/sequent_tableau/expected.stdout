@@ -1,0 +1,54 @@
+(p1 | p2), (p1 -> p3), (p2 -> p3) |- p3
+  *  +(p1 | p2) splits into +p1 or +p2
+  *L  +(p1 -> p3) splits into -p1 or +p3
+  *LL  closed by +p1 and -p1
+  *LR  closed by +p3 and -p3
+  *R  +(p1 -> p3) splits into -p1 or +p3
+  *RL  +(p2 -> p3) splits into -p2 or +p3
+  *RLL  closed by +p2 and -p2
+  *RLR  closed by +p3 and -p3
+  *RR  closed by +p3 and -p3
+  VALID  closed leaves 5
+((p1 | p2) & (p1 -> p3)) |- p3
+  *  +((p1 | p2) & (p1 -> p3)) gives +(p1 | p2) and +(p1 -> p3)
+  *  +(p1 | p2) splits into +p1 or +p2
+  *L  +(p1 -> p3) splits into -p1 or +p3
+  *LL  closed by +p1 and -p1
+  *LR  closed by +p3 and -p3
+  *R  +(p1 -> p3) splits into -p1 or +p3
+  *RL  open
+  INVALID  checked countermodel p1=F p2=T p3=F (others F)
+~(p1 & p2) |- (~p1 | ~p2)
+  *  -(~p1 | ~p2) gives -~p1 and -~p2
+  *  -~p1 gives +p1
+  *  -~p2 gives +p2
+  *  +~(p1 & p2) gives -(p1 & p2)
+  *  -(p1 & p2) splits into -p1 or -p2
+  *L  closed by +p1 and -p1
+  *R  closed by +p2 and -p2
+  VALID  closed leaves 2
+p1 |- (p1 & p2)
+  *  -(p1 & p2) splits into -p1 or -p2
+  *L  closed by +p1 and -p1
+  *R  open
+  INVALID  checked countermodel p1=T p2=F (others F)
+~p2 |- ((p1 | p3) -> p2)
+  *  +~p2 gives -p2
+  *  -((p1 | p3) -> p2) gives +(p1 | p3) and -p2
+  *  +(p1 | p3) splits into +p1 or +p3
+  *L  open
+  INVALID  checked countermodel p1=T p2=F (others F)
+(p1 -> p2) |- ~p1, p2
+  *  +(p1 -> p2) splits into -p1 or +p2
+  *L  -~p1 gives +p1
+  *L  closed by +p1 and -p1
+  *R  -~p1 gives +p1
+  *R  closed by +p2 and -p2
+  VALID  closed leaves 2
+ |- (((p1 -> p2) -> p1) -> p1)
+  *  -(((p1 -> p2) -> p1) -> p1) gives +((p1 -> p2) -> p1) and -p1
+  *  +((p1 -> p2) -> p1) splits into -(p1 -> p2) or +p1
+  *L  -(p1 -> p2) gives +p1 and -p2
+  *L  closed by +p1 and -p1
+  *R  closed by +p1 and -p1
+  VALID  closed leaves 2

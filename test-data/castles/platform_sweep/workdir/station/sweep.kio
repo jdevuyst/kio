@@ -1,0 +1,48 @@
+mod station/sweep;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import station/events as e;
+import station/scalar { op _ + _; op _ - _; op _ <= _ }
+import station/timetable { type Timetable }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+rec(loop) fn reserve(occupied: Array[Bool], slot: I32) -> I32 {
+  if (a.array_len(occupied) <= slot) {
+    a.array_push(occupied, .t);
+    slot;
+  } else if (a.array_get(occupied, slot)) {
+    recur reserve(occupied, slot + 1);
+  } else {
+    a.array_set(occupied, slot, .t);
+    slot;
+  };
+}
+
+rec(loop) fn sweep(events: Array[e.Event], i: I32, occupied: Array[Bool], platforms: Array[I32]) {
+  if (a.array_len(events) <= i) {
+    ();
+  } else {
+    let .(_minute, action) = a.array_get(events, i);
+    match (action) {
+      .(arrival: e.Enter) {
+        let slot = reserve(occupied, 0);
+        a.array_set(platforms, e.Enter.get(arrival), slot + 1);
+      };
+      .(departure: e.Leave) {
+        let number = a.array_get(platforms, e.Leave.get(departure));
+        a.array_set(occupied, number - 1, .f);
+      };
+    };
+    recur sweep(events, i + 1, occupied, platforms);
+  };
+}
+
+pub fn allocate(stops: Timetable) -> I32 & Array[I32] {
+  let occupied = a.array_make_empty[Bool]();
+  let platforms = a.array_make_filled(a.array_len(stops), 0[I32]);
+  sweep(e.chronological(stops), 0, occupied, platforms);
+  (a.array_len(occupied), platforms);
+}

@@ -7,26 +7,18 @@ import testapi { type String }
 import testapi/fmt as fmt;
 import testapi/text as text;
 
-fn cat2(a: String, b: String) -> String { text.string_concat(a, b) }
-
-fn cat3(a: String, b: String, c: String) -> String { cat2(a, cat2(b, c)) }
+op _ ++ __ { impl text.string_concat }
 
 pub fn bin_line(bin: Bin) -> String {
-  cat3 (
-    , "bin "
-    , bin.>select { Code.get }
-    , cat3 (
-        , " expected="
-        , fmt.int_to_string(bin.>select { Expected.get })
-        , cat3 (
-            , " observed="
-            , fmt.int_to_string(bin.>select { Observed.get })
-            , cat3 (
-                , " delta="
-                , fmt.int_to_string(audit.delta(bin))
-                , cat3(" status=", audit.status(bin), "\n")
-                )
-            )
-        )
-    );
+  "bin "
+    ++ bin.>select { Code.get }
+    ++ " expected="
+    ++ fmt.int_to_string(bin.>select { Expected.get })
+    ++ " observed="
+    ++ fmt.int_to_string(bin.>select { Observed.get })
+    ++ " delta="
+    ++ fmt.int_to_string(audit.delta(bin))
+    ++ " status="
+    ++ audit.status(bin)
+    ++ "\n";
 }

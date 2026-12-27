@@ -1,0 +1,40 @@
+mod catalog;
+
+import dict/dict { type Dict }
+import list/core { type List }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+
+pub type Line = { Sku: I32; Units: I32 };
+
+pub type Order = { Ticket: String; Deadline: I32; Lines: List[Line] };
+
+pub type Offer = { Vendor: String; Arrival: I32; Pack: I32; Cents: I32; Limit: I32 };
+
+pub type Source = { Assemble: List[Line] } | { Purchase: List[Offer] };
+
+pub type { Part: String & Source }
+
+pub type Catalog = Dict[I32][Part];
+
+pub type Failure =
+  { Missing: List[I32] } | { Cycle: List[I32] } | { Shortage: String & I32 & I32 & I32 }
+  ;
+
+pub fn line(sku: I32, units: I32) -> Line { (Sku.mk(sku), Units.mk(units)) }
+
+pub fn order(ticket: String, deadline: I32, lines: List[Line]) -> Order {
+  (Ticket.mk(ticket), Deadline.mk(deadline), Lines.mk(lines));
+}
+
+pub fn offer(vendor: String, arrival: I32, pack: I32, cents: I32, limit: I32) -> Offer {
+  (Vendor.mk(vendor), Arrival.mk(arrival), Pack.mk(pack), Cents.mk(cents), Limit.mk(limit));
+}
+
+pub fn kit(name: String, children: List[Line]) -> Part {
+  Part.mk(name, widen_sum(Assemble.mk(children)));
+}
+
+pub fn component(name: String, offers: List[Offer]) -> Part {
+  Part.mk(name, widen_sum(Purchase.mk(offers)));
+}

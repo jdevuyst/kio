@@ -1,0 +1,63 @@
+mod testapi/main;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import strip as s;
+import testapi { type Bool; type I32; type String }
+import testapi/arith as arith;
+import testapi/fmt as fmt;
+import testapi/io as io;
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+op _ ++ __ { impl text.string_concat }
+
+fn row(left: String, right: String) { io.print("  " ++ left ++ " || " ++ right ++ "\n") }
+
+fn align(left: String, back: s.Token) -> s.Token {
+  match (back) {
+    .(p: s.Patch) { let .(right, ink) = s.Patch.get(p); row(left, right); s.next(ink) };
+    .() { row(left, "-"); back };
+  };
+}
+
+rec(loop) fn fold(front: s.Token) -> s.Token {
+  match (front) {
+    .(p: s.Patch) { let .(left, ink) = s.Patch.get(p); align(left, recur(cont) fold(s.next(ink))) };
+    .(turn: s.Turn) { s.next(s.Turn.get(turn)) };
+    .() { front };
+  };
+}
+
+fn has_strip(first: s.Token) -> Bool {
+  match (first) {
+    .(_patch: s.Patch) { .t };
+    .(_turn: s.Turn) { .t };
+    .() { .f };
+  };
+}
+
+rec(loop) {
+  fn proof(number: I32) {
+    let first = s.first();
+    if (has_strip(first)) {
+      io.print("Strip " ++ fmt.int_to_string(number) ++ " / fold to edge\n");
+      recur overhang(number, fold(first));
+    } else {
+      ();
+    };
+  };
+  fn overhang(number: I32, back: s.Token) {
+    match (back) {
+      .(p: s.Patch) {
+        let .(right, ink) = s.Patch.get(p);
+        row("-", right);
+        recur overhang(number, s.next(ink));
+      };
+      .(_turn: s.Turn) { recur proof(arith.add_i32(number, 1)) };
+      .() { () };
+    };
+  };
+}
+
+pub fn main() { proof(1) }

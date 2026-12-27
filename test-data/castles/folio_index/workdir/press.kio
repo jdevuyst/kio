@@ -1,0 +1,36 @@
+mod press;
+
+import edition as e;
+import folio { fn code; op _ ++ __ }
+import list/core { type List }
+import list/list as l;
+import macros/match { macro match }
+import testapi { type String }
+import testapi/fmt { fn int_to_string as number }
+import testapi/io { fn print }
+
+fn request(edit: e.Edit) -> String {
+  match (edit) {
+    .(addition: e.Insert) {
+      let .(page, item) = e.Insert.get(addition);
+      "insert @" ++ number(code(item)) ++ " at p" ++ number(page);
+    };
+    .(removal: e.Cut) { "cut @" ++ number(e.Cut.get(removal)) };
+    .(shift: e.Move) {
+      let .(id, page) = e.Move.get(shift);
+      "move @" ++ number(id) ++ " to p" ++ number(page);
+    };
+  };
+}
+
+fn apply(book: e.Edition, edit: e.Edit) -> e.Edition {
+  print("  " ++ request(edit) ++ " -> ");
+  match (e.revise(book, edit)) {
+    .(revised: e.Edition) { print("accepted\n"); revised };
+    .(missing: e.Unknown) { print("missing @" ++ number(e.Unknown.get(missing)) ++ "\n"); book };
+    .(repeat: e.Duplicate) { print("duplicate @" ++ number(e.Duplicate.get(repeat)) ++ "\n"); book };
+    .(invalid: e.Outside) { print("outside p" ++ number(e.Outside.get(invalid)) ++ "\n"); book };
+  };
+}
+
+pub fn amend(first: e.Edition, edits: List[e.Edit]) -> e.Edition { l.foldl(apply, first, edits) }

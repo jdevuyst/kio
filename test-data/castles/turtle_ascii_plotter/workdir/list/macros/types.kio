@@ -1,0 +1,6 @@
+/// Host types for the macro library.
+mod list/macros/types;
+
+import turtle/list_host as _rehost_hehfhchegmgfcpgmgjhdhefpgigphdhe;
+
+pub type Bool = _rehost_hehfhchegmgfcpgmgjhdhefpgigphdhe.Bool;

@@ -1,0 +1,90 @@
+mod rename;
+
+import dominance as d;
+import graph as g;
+import indices as ix;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import placement as p;
+import sets as s;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as size;
+  fn array_make_empty;
+  fn array_make_filled;
+  fn array_pop_back as pop;
+  fn array_push as push;
+  fn array_set as put;
+}
+import testapi/iter { fn loop }
+
+pub type Version = { Input: . } | { Write: I32 } | { Phi: I32 };
+
+pub type Names = { Incoming: Array[Version]; Outgoing: Array[Version] };
+
+type { Frame: I32 & Version }
+
+pub fn equal(a: Version, b: Version) -> Bool {
+  match (a) {
+    .(_input: Input) {
+      match (b) {
+        .(_other: Input) { .t };
+        .(_rest: .) { .f };
+      };
+    };
+    .(w: Write) {
+      match (b) {
+        .(other: Write) { ix.same(Write.get(w), Write.get(other)) };
+        .(_rest: .) { .f };
+      };
+    };
+    .(f: Phi) {
+      match (b) {
+        .(other: Phi) { ix.same(Phi.get(f), Phi.get(other)) };
+        .(_rest: .) { .f };
+      };
+    };
+  };
+}
+
+rec(loop) fn assign (
+  , pending: Array[Frame]
+  , parents: d.Parents
+  , defs: s.Set
+  , sites: s.Set
+  , incoming: Array[Version]
+  , outgoing: Array[Version]
+  ) {
+  match (pop(pending)) {
+    .(frame: Frame) {
+      let .(i, inherited) = Frame.get(frame);
+      let before = if (get(sites, i)) { widen_sum(Phi.mk(i)) } else { inherited };
+      let after = if (get(defs, i)) { widen_sum(Write.mk(i)) } else { before };
+      put(incoming, i, before);
+      put(outgoing, i, after);
+      ix.each (
+        , size(parents)
+        , .(j) {
+            if (g.is_block(get(parents, j), i)) { push(pending, Frame.mk(j, after)) } else { () };
+          }
+        );
+      recur assign(pending, parents, defs, sites, incoming, outgoing);
+    };
+    .(_done: .) { () };
+  };
+}
+
+pub fn run(tree: d.Tree, plan: p.Plan) -> Names {
+  let parents = tree.>select { d.Immediate.get };
+  let .(defs, sites) = plan.>select { p.Definitions.get; p.Pruned.get };
+  let input = widen_sum(Input.mk(()))[Version];
+  let incoming = array_make_filled(size(parents), input);
+  let outgoing = array_make_filled(size(parents), input);
+  let pending = array_make_empty[Frame]();
+  push(pending, Frame.mk(0, input));
+  assign(pending, parents, defs, sites, incoming, outgoing);
+  (Incoming.mk(incoming), Outgoing.mk(outgoing));
+}

@@ -200,7 +200,7 @@ payload. [Using the option and result libraries](using-libraries.md#collection-a
 
 ## Destructuring product branches
 
-A clause can name multiple value parameters. That matches a product branch positionally:
+A clause can take several parameters from a product branch. `match` fills them from left to right by type.
 
 ```kio {@module}
 fn render(v: (String & Int) | String) -> String {
@@ -211,7 +211,7 @@ fn render(v: (String & Int) | String) -> String {
 }
 ```
 
-This is not record-style matching. The first product slot goes to `label`; the second goes to `n`.
+Here the first clause asks for both components of `String & Int`. Writing `.(n: Int, label: String)` would give the same values to `n` and `label`. A clause can also ask for just part of the product. For example, `.(n: Int)` takes the integer and ignores the string.
 
 ## Recursive sums
 

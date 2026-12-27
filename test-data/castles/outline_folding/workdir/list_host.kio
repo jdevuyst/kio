@@ -1,0 +1,25 @@
+mod list_host;
+
+import macros/control { macro and }
+import testapi as api;
+import testapi/arith as math;
+import testapi/iter as iter;
+import testapi/text as text;
+
+pub type I32 = api.I32;
+
+pub type String = api.String;
+
+pub fn add_i32(a: I32, b: I32) -> I32 { math.add_i32(a, b) }
+
+pub fn sub_i32(a: I32, b: I32) -> I32 { math.sub_i32(a, b) }
+
+pub fn lt_i32(a: I32, b: I32) -> api.Bool { math.lt_i32(a, b) }
+
+pub fn eq_i32(a: I32, b: I32) -> api.Bool {
+  and (math.leq_i32(a, b)) { math.leq_i32(b, a) };
+}
+
+pub fn loop[S][R](step: S -> (S | R), state: S) -> R { iter.loop(step, state) }
+
+pub fn string_concat(a: String, b: String) -> String { text.string_concat(a, b) }

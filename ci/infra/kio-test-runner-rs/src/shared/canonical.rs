@@ -139,24 +139,24 @@ pub enum CanonicalKind {
 #[cfg(feature = "typed-native")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArrayOp {
-    /// `host fn array_make_empty[T]() -> Array(T);`
+    /// `host fn array_make_empty[T]() -> Array[T];`
     MakeEmpty,
-    /// `host fn array_make_filled[T](n: I32, fill: T) -> Array(T);`
+    /// `host fn array_make_filled[T](n: I32, fill: T) -> Array[T];`
     MakeFilled,
-    /// `host fn array_len[T](a: Array(T)) -> I32;`
+    /// `host fn array_len[T](a: Array[T]) -> I32;`
     Len,
-    /// `host fn array_get[T](a: Array(T), i: I32) -> T;`
+    /// `host fn array_get[T](a: Array[T], i: I32) -> T;`
     Get,
-    /// `host fn array_set[T](a: Array(T), i: I32, v: T) -> .;`
+    /// `host fn array_set[T](a: Array[T], i: I32, v: T) -> .;`
     Set,
-    /// `host fn array_push[T](a: Array(T), v: T) -> .;`
+    /// `host fn array_push[T](a: Array[T], v: T) -> .;`
     Push,
-    /// `host fn array_pop_back[T](a: Array(T)) -> T | .;`
+    /// `host fn array_pop_back[T](a: Array[T]) -> T | .;`
     PopBack,
-    /// `host fn array_swap[T](a: Array(T), i: I32, j: I32) -> .;`
+    /// `host fn array_swap[T](a: Array[T], i: I32, j: I32) -> .;`
     Swap,
-    /// `host fn array_clear[T](a: Array(T)) -> .;`
+    /// `host fn array_clear[T](a: Array[T]) -> .;`
     Clear,
-    /// `host fn array_clone[T](a: Array(T)) -> Array(T);`
+    /// `host fn array_clone[T](a: Array[T]) -> Array[T];`
     Clone,
 }

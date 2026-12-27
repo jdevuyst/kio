@@ -1,0 +1,90 @@
+Shuttle yard | West - Oak - Center - Elm - East
+1 eastbound release 0 due 12 weight 2
+2 westbound release 0 due 12 weight 4
+3 eastbound release 1 due 13 weight 1
+
+Berths Oak 2 Elm 2
+  Center 1 before 2 | pairs 1 triples 0 deadlocks 0 late 0 clear 2
+    certified cost 5
+    1 depart 0/3/5 arrive 7 delay 0
+    2 depart 0/4/6 arrive 8 delay 1
+    3 depart 2/5/7 arrive 9 delay 1
+    t | West Oak Center Elm East
+    0 | 1 - - - 2
+    1 | 1 - - - 2
+    2 | 3 1 - 2 -
+    3 | 3 1 1 2 -
+    4 | - 3 2 1,2 - meet Elm
+    5 | - 2,3 3 1 1 meet Oak
+    6 | 2 2 - 3 1
+    7 | 2 - - 3 3
+    8 | - - - - 3
+  Center 2 before 1 | pairs 4 triples 1 deadlocks 5 late 2 clear 3
+    certified cost 4
+    1 depart 0/4/6 arrive 8 delay 1
+    2 depart 0/3/5 arrive 7 delay 0
+    3 depart 3/6/8 arrive 10 delay 2
+    t | West Oak Center Elm East
+    0 | 1 - - - 2
+    1 | 1 - - - 2
+    2 | - 1 - 2 -
+    3 | 3 1 2 2 -
+    4 | 3 1,2 1 - - meet Oak
+    5 | 2 2,3 - 1 - meet Oak
+    6 | 2 3 3 1 1
+    7 | - - - 3 1
+    8 | - - - 3 3
+    9 | - - - - 3
+  Dispatch 2 before 1 at cost 4
+
+Berths Oak 1 Elm 2
+  previous schedule rejected at tick 4 Oak over capacity (trains 1,2)
+  Center 1 before 2 | pairs 4 triples 0 deadlocks 2 late 1 clear 2
+    certified cost 13
+    1 depart 0/3/5 arrive 7 delay 0
+    2 depart 0/6/8 arrive 10 delay 3
+    3 depart 2/5/7 arrive 9 delay 1
+    t | West Oak Center Elm East
+    0 | 1 - - - 2
+    1 | 1 - - - 2
+    2 | 3 1 - 2 -
+    3 | 3 1 1 2 -
+    4 | - 3 - 1,2 - meet Elm
+    5 | - 3 3 1,2 1 meet Elm
+    6 | - - 2 2,3 1 meet Elm
+    7 | - 2 - 3 3
+    8 | 2 2 - - 3
+    9 | 2 - - - -
+  Center 2 before 1 | pairs 5 triples 0 deadlocks 4 late 2 clear 0
+    infeasible
+  Dispatch 1 before 2 at cost 13
+
+Berths Oak 2 Elm 1
+  previous schedule rejected at tick 4 Elm over capacity (trains 1,2)
+  Center 1 before 2 | pairs 6 triples 0 deadlocks 4 late 3 clear 0
+    infeasible
+  Center 2 before 1 | pairs 5 triples 1 deadlocks 6 late 3 clear 2
+    certified cost 4
+    1 depart 0/4/6 arrive 8 delay 1
+    2 depart 0/3/5 arrive 7 delay 0
+    3 depart 3/6/8 arrive 10 delay 2
+    t | West Oak Center Elm East
+    0 | 1 - - - 2
+    1 | 1 - - - 2
+    2 | - 1 - 2 -
+    3 | 3 1 2 2 -
+    4 | 3 1,2 1 - - meet Oak
+    5 | 2 2,3 - 1 - meet Oak
+    6 | 2 3 3 1 1
+    7 | - - - 3 1
+    8 | - - - 3 3
+    9 | - - - - 3
+  Dispatch 2 before 1 at cost 4
+
+Berths Oak 1 Elm 1
+  previous schedule rejected at tick 4 Oak over capacity (trains 1,2)
+  Center 1 before 2 | pairs 7 triples 0 deadlocks 5 late 3 clear 0
+    infeasible
+  Center 2 before 1 | pairs 5 triples 0 deadlocks 4 late 2 clear 0
+    infeasible
+  Hold all trains

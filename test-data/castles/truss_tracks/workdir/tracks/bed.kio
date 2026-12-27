@@ -1,0 +1,22 @@
+mod tracks/bed;
+
+import testapi { type Array; type I32 }
+import testapi/array { fn array_get as get; fn array_len as len }
+
+pub lit gap = 0;
+
+pub lit rock = 1;
+
+pub lit clay = 2;
+
+pub type Bed = Array[Array[I32]];
+
+pub fn width(bed: Bed) -> I32 { get(bed, 0).>len }
+
+pub fn ground(bed: Bed, lane: I32, column: I32) -> I32 { get(bed, lane).>get(column) }
+
+pub type Piece = { Tie: . } | { Stringer: . } | { Arch: . } | { Truss: . };
+
+pub type Placement = Piece & I32 & I32;
+
+pub type Plan = Array[Placement];

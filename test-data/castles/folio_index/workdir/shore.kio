@@ -1,0 +1,69 @@
+mod shore;
+
+import dict/dict { op _ => _; op_var [% %] }
+import edition { type Edit; fn cut; fn insert; fn move }
+import folio { type Leaf; type Table; fn compare; fn leaf }
+import list/core { type List }
+import list/list { op_var [] }
+import testapi { type I32; type String }
+
+pub fn headings() -> Table[String] {
+  [%
+    , 1 => "Anchorage"
+    , 2 => "Beacon"
+    , 3 => "Channel"
+    , 4 => "Dune"
+    , 5 => "Fog"
+    , 6 => "Marsh"
+    , 7 => "Reef"
+    , 8 => "Shoal"
+    , 9 => "Tide"
+    , 10 => "Wreck"
+    %](compare);
+}
+
+pub fn synonyms() -> Table[String] {
+  [%
+    , 11 => "Bar"
+    , 12 => "Sandbar"
+    , 13 => "Signal"
+    , 14 => "Foundering"
+    , 15 => "Cove"
+    , 16 => "Inlet"
+    , 17 => "Haze"
+    , 18 => "Flats"
+    %](compare);
+}
+
+pub fn redirects() -> Table[I32] {
+  [% 11 => 8, 12 => 11, 13 => 2, 14 => 10, 15 => 16, 16 => 15, 17 => 5, 18 => 19 %](compare);
+}
+
+pub fn original() -> List[Leaf] {
+  [
+    , leaf(31, "Bearings", [1, 2, 2, 3], [17, 11])
+    , leaf(17, "Outbound", [1, 3, 8, 9], [62, 40])
+    , leaf(62, "Narrows", [3, 3, 8, 9], [11])
+    , leaf(28, "Outer bank", [4, 8, 9], [94])
+    , leaf(94, "Salt pans", [6, 9], [31, 99])
+    , leaf(11, "Headland", [2, 7], [40])
+    , leaf(40, "Bell Rock", [7, 10], [11])
+    , leaf(87, "Inshore", [1, 2, 3, 7], [62])
+    , leaf(71, "Slack water", [3, 8, 9], [17])
+    , leaf(53, "Colophon", [], [])
+    ];
+}
+
+pub fn corrections() -> List[Edit] {
+  [
+    , insert(3, leaf(99, "Signals", [2, 5, 5, 9], [17, 11]))
+    , cut(40)
+    , move(71, 4)
+    , move(17, 7)
+    , insert(10, leaf(26, "Tide table", [9], [71]))
+    , insert(2, leaf(11, "Errata", [4], []))
+    , cut(40)
+    , move(87, 12)
+    , insert(0, leaf(50, "Flyleaf", [], []))
+    ];
+}

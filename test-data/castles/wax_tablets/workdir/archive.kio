@@ -1,0 +1,61 @@
+mod archive;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32 }
+import testapi/arith { fn add_i32 as add; fn lt_i32 as lt }
+import testapi/iter { fn loop }
+import timeline { type Timeline; fn blank }
+
+type { Revision: I32 & I32 & Timeline }
+
+rec type { Shelf: (Revision & Shelf) | . }
+
+pub type { Desk: Revision & Shelf & I32 { mk; get } }
+
+fn store(revision: Revision, shelf: Shelf, next: I32) -> Desk {
+  Desk.mk(revision, Shelf.mk(widen_sum((revision, shelf))), next);
+}
+
+pub fn open() -> Desk { store(Revision.mk(0, 0, blank()), Shelf.mk(widen_sum(())), 1) }
+
+fn current(desk: Desk) -> I32 & I32 & Timeline {
+  let .(revision, _, _) = Desk.get(desk);
+  Revision.get(revision);
+}
+
+pub fn id(desk: Desk) -> I32 { let .(number, _, _) = current(desk); number }
+
+pub fn parent(desk: Desk) -> I32 { let .(_, number, _) = current(desk); number }
+
+pub fn tree(desk: Desk) -> Timeline { let .(_, _, t) = current(desk); t }
+
+pub fn publish(desk: Desk, t: Timeline) -> Desk {
+  let .(_, shelf, next) = Desk.get(desk);
+  store(Revision.mk(next, id(desk), t), shelf, add(next, 1));
+}
+
+rec(loop) fn seek(shelf: Shelf, wanted: I32) -> Revision | . {
+  match (Shelf.get(shelf)) {
+    .(revision: Revision, rest: Shelf) {
+      let .(number, _, _) = Revision.get(revision);
+      if (lt(wanted, number)) {
+        recur seek(rest, wanted);
+      } else if (lt(number, wanted)) {
+        widen_sum(());
+      } else {
+        widen_sum(revision);
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub fn visit(desk: Desk, wanted: I32) -> Desk | . {
+  let .(_, shelf, next) = Desk.get(desk);
+  match (seek(shelf, wanted)) {
+    .(revision: Revision) { widen_sum(Desk.mk(revision, shelf, next)) };
+    .() { widen_sum(()) };
+  };
+}

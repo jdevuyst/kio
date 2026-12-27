@@ -1,0 +1,144 @@
+mod grid/report;
+
+import grid/check as check;
+import grid/ops { op _ + _; op _ <= _ }
+import grid/patterns as patterns;
+import grid/puzzle as p;
+import grid/search as search;
+import macros/control { macro if }
+import macros/match { macro match }
+import testapi { type Bool; type I32; type String }
+import testapi/array as a;
+import testapi/fmt { fn bool_to_string; fn int_to_string as decimal }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+op __ ++ _ { impl text.string_concat }
+
+rec(loop) fn write_runs(clue: p.Clue, i: I32) {
+  if (a.array_len(clue) <= i) {
+    if (i <= 0) { print("-") } else { () };
+  } else {
+    if (i <= 0) { () } else { print(",") };
+    print(decimal(a.array_get(clue, i)));
+    recur write_runs(clue, i + 1);
+  };
+}
+
+rec(loop) fn write_clues(clues: p.Clues, i: I32) {
+  if (a.array_len(clues) <= i) {
+    print("\n");
+  } else {
+    if (i <= 0) { () } else { print(" / ") };
+    write_runs(a.array_get(clues, i), 0);
+    recur write_clues(clues, i + 1);
+  };
+}
+
+fn glyph(cell: p.Cell) -> String {
+  match (cell) {
+    .(bit: Bool) {
+      if (bit) { "#" } else { "." };
+    };
+    .(_: .) { "?" };
+  };
+}
+
+rec(loop) fn write_line(puzzle: p.Puzzle, which: p.Line, board: p.Board, offset: I32) {
+  if (p.length(puzzle, which) <= offset) {
+    print("\n");
+  } else {
+    print(glyph(a.array_get(board, p.address(puzzle, which, offset))));
+    recur write_line(puzzle, which, board, offset + 1);
+  };
+}
+
+rec(loop) fn picture(puzzle: p.Puzzle, board: p.Board, y: I32) {
+  if (p.height(puzzle) <= y) {
+    ();
+  } else {
+    print("    ");
+    write_line(puzzle, p.line(puzzle, y), board, 0);
+    recur picture(puzzle, board, y + 1);
+  };
+}
+
+fn label(puzzle: p.Puzzle, which: p.Line) -> String & I32 {
+  match (which) {
+    .(r: p.Row) { ("R" ++ decimal(p.Row.get(r) + 1), p.Row.get(r)) };
+    .(c: p.Column) { ("C" ++ decimal(p.Column.get(c) + 1), p.height(puzzle) + p.Column.get(c)) };
+  };
+}
+
+fn deduction (
+  , puzzle: p.Puzzle
+  , book: patterns.Catalogue
+  , pass: I32
+  , which: p.Line
+  , count: I32
+  , board: p.Board
+  ) {
+  let .(name, index) = label(puzzle, which);
+  let total = a.array_len(a.array_get(book, index));
+  print (
+    , "  "
+        ++ decimal(pass)
+        ++ " "
+        ++ name
+        ++ " ["
+        ++ decimal(count)
+        ++ "/"
+        ++ decimal(total)
+        ++ "] "
+    );
+  write_line(puzzle, which, board, 0);
+}
+
+fn verdict(puzzle: p.Puzzle, result: search.Survey) {
+  let .(solutions, splits, dead) = result;
+  let n = a.array_len(solutions);
+  print (
+    , "  solutions "
+        ++ decimal(n)
+        ++ ", splits "
+        ++ decimal(splits)
+        ++ ", contradictions "
+        ++ decimal(dead)
+        ++ "\n"
+    );
+  if (1 <= n) {
+    print("  forced across all solutions\n");
+    picture(puzzle, search.forced(solutions), 0);
+  } else {
+    ();
+  };
+  if (2 <= n) {
+    print("  first completion\n");
+    picture(puzzle, a.array_get(solutions, 0), 0);
+  } else {
+    ();
+  };
+  let .(count, agrees) = check.verify(puzzle, solutions);
+  print("  independent count " ++ decimal(count) ++ ", agreement " ++ bool_to_string(agrees) ++ "\n");
+}
+
+pub fn show(title: String, puzzle: p.Puzzle) {
+  let .(rows, cols) = puzzle;
+  print(title ++ " " ++ decimal(p.width(puzzle)) ++ "x" ++ decimal(p.height(puzzle)) ++ "\n");
+  print("  rows ");
+  write_clues(rows, 0);
+  print("  cols ");
+  write_clues(cols, 0);
+  let book = patterns.catalogue(puzzle);
+  let board = p.empty(puzzle);
+  let result =
+    search.solve (
+      , puzzle
+      , (board, a.array_clone(book))
+      , .(pass, which, count, current) { deduction(puzzle, book, pass, which, count, current) }
+      );
+  print("  after deductions\n");
+  picture(puzzle, board, 0);
+  verdict(puzzle, result);
+}

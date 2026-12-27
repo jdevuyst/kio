@@ -1,0 +1,35 @@
+mod yard/operations;
+
+import macros/control { op_macro _ && .__ }
+import testapi as t;
+import testapi/arith as a;
+import testapi/iter as iter;
+import testapi/text as text;
+
+pub type I32 = t.I32;
+
+pub type String = t.String;
+
+pub fn add_i32(x: I32, y: I32) -> I32 { a.add_i32(x, y) }
+
+pub fn sub_i32(x: I32, y: I32) -> I32 { a.sub_i32(x, y) }
+
+pub fn lt_i32(x: I32, y: I32) -> t.Bool { a.lt_i32(x, y) }
+
+pub fn eq_i32(x: I32, y: I32) -> t.Bool { a.leq_i32(x, y) && a.leq_i32(y, x) }
+
+pub fn string_concat(x: String, y: String) -> String { text.string_concat(x, y) }
+
+pub fn loop[S][R](step: S -> (S | R), state: S) -> R { iter.loop(step, state) }
+
+pub op _ + __ { impl add_i32 }
+
+pub op _ - _ { impl sub_i32 }
+
+pub op _ < _ { impl lt_i32 }
+
+pub op _ <= _ { impl a.leq_i32 }
+
+pub op _ == _ { impl eq_i32 }
+
+pub op _ ++ __ { impl string_concat }

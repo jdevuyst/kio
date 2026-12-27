@@ -1,0 +1,24 @@
+mod arena/ops;
+
+import macros/control { fn not; op_macro _ && .__ }
+import testapi { type Bool; type I32 }
+import testapi/arith as math;
+import testapi/text as text;
+
+pub op _ + __ { impl math.add_i32 }
+
+pub op _ - _ { impl math.sub_i32 }
+
+pub op _ * _ { impl math.mul_i32 }
+
+pub op _ <= _ { impl math.leq_i32 }
+
+pub op _ ++ __ { impl text.string_concat }
+
+pub fn less(x: I32, y: I32) -> Bool { not(y <= x) }
+
+pub fn equal(x: I32, y: I32) -> Bool { (x <= y) && (y <= x) }
+
+pub op _ < _ { impl less }
+
+pub op _ == _ { impl equal }

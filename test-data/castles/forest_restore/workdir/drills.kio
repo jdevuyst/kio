@@ -1,0 +1,62 @@
+mod drills;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import radio as r;
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add }
+import testapi/array {
+  fn array_clone as clone;
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_filled as filled;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/io { fn print }
+import verify as v;
+import walk { fn first; fn same }
+
+fn review(label: String, grid: r.Grid, lines: r.Lines, ledger: r.Ledger) {
+  print("  ");
+  print(label);
+  print(" - ");
+  match (v.inspect(grid, r.Branch.mk(lines, ledger))) {
+    .(problem: v.Rejected) { print(v.Rejected.get(problem)) };
+    .(_ok: v.Cleared) { print("accepted") };
+  };
+  print("\n");
+}
+
+fn detour(grid: r.Grid, lines: r.Lines, extra: I32) -> r.Lines {
+  let receiver = r.receiver(r.quote(grid, extra));
+  let slot = first(len(lines), .(i) { same(receiver, r.receiver(r.quote(grid, get(lines, i)))) });
+  let changed = clone(lines);
+  set(changed, slot, extra);
+  changed;
+}
+
+fn adjust(ledger: r.Ledger, delta: I32) -> r.Ledger {
+  let changed = clone(ledger);
+  let .(mask, amount) = r.Price.get(get(ledger, 0));
+  set(changed, 0, r.Price.mk(mask, add(amount, delta)));
+  changed;
+}
+
+pub fn audit(grid: r.Grid, branch: r.Branch, back_feed: I32) {
+  let .(lines, ledger) = r.Branch.get(branch);
+  print("Fault drills\n");
+  let duplicate = clone(lines);
+  push(duplicate, get(lines, 0));
+  review("repeat a line", grid, duplicate, ledger);
+  review("feed Lake from Hut", grid, detour(grid, lines, back_feed), ledger);
+  review("raise a price", grid, lines, adjust(ledger, 1));
+  review("lower a price", grid, lines, adjust(ledger, -1));
+  let relays = filled[Bool](r.sites(grid), .t);
+  set(relays, r.root(grid), .f);
+  let discount = clone(ledger);
+  push(discount, r.Price.mk(relays, -1));
+  review("joint discount", grid, lines, discount);
+  print("  claim all relays isolated - ");
+  if (v.sealed(grid, relays)) { print("accepted\n") } else { print("incoming feed found\n") };
+}

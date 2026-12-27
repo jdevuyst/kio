@@ -1,0 +1,21 @@
+mod testapi/main;
+
+import macros/algebraic_macros { macro ease }
+import macros/spine_macros { macro fit }
+import testapi { type String }
+import testapi/io { fn print }
+
+type { First: String { mk; get } }
+
+type { Last: String { mk; get } }
+
+fn provide() -> First & Last { print("provide\n"); (First.mk("first\n"), Last.mk("last\n")) }
+
+pub fn main() {
+  let .(last, first) = ease(provide)[. -> (Last & First)]();
+  print(Last.get(last));
+  print(First.get(first));
+  let .(end_value, start_value) = fit(provide)[. -> (Last & First)]();
+  print(Last.get(end_value));
+  print(First.get(start_value));
+}

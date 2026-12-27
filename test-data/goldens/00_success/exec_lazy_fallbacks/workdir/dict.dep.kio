@@ -5,5 +5,5 @@ source {
 }
 
 rehost dict/dict to dict_host;
-rehost dict/macros/control to testapi;
 rehost dict/macros/testapi to testapi;
+rehost dict/macros/types to testapi;

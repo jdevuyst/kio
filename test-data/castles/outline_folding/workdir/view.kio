@@ -1,0 +1,59 @@
+mod view;
+
+import list/core { fn uncons }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import outline { type Forest; type Note; type Number; type Section; type Title; op _ ++ __ }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 as add }
+import testapi/fmt { fn int_to_string as decimal }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as eq }
+
+rec(loop) fn table(nodes: Forest, indent: String) -> I32 & I32 {
+  match (uncons(nodes)) {
+    .(section: Section, rest: Forest) {
+      let .(heading, folded, size, children) = section.>Section.get;
+      let .(number, title) = heading.>select { Number.get; Title.get };
+      print(indent ++ number ++ " " ++ title);
+      let .(open, hidden) =
+        if (folded) {
+          print(" [" ++ decimal(size) ++ " hidden]\n");
+          (0, size);
+        } else {
+          print("\n");
+          recur(cont) table(children, indent ++ "  ");
+        };
+      let .(shown, skipped) = recur(cont) table(rest, indent);
+      (add(1, add(open, shown)), add(hidden, skipped));
+    };
+    .() { (0, 0) };
+  };
+}
+
+pub fn contents(nodes: Forest) {
+  print("Contents\n");
+  let .(shown, hidden) = table(nodes, "");
+  print(decimal(shown) ++ " of " ++ decimal(add(shown, hidden)) ++ " visible\n");
+}
+
+rec(loop) fn search(nodes: Forest, query: String) -> I32 {
+  match (uncons(nodes)) {
+    .(section: Section, rest: Forest) {
+      let .(heading, _, _, children) = section.>Section.get;
+      let .(number, title, note) = heading.>select { Number.get; Title.get; Note.get };
+      let .(current: I32) =
+        if (eq(title, query)) { print("  " ++ number ++ "  " ++ note ++ "\n"); 1 } else { 0 };
+      let below = recur(cont) search(children, query);
+      add(current, add(below, recur(cont) search(rest, query)));
+    };
+    .() { 0 };
+  };
+}
+
+pub fn find(nodes: Forest, query: String) {
+  let count = search(nodes, query);
+  print("Matches " ++ decimal(count) ++ "\n");
+}

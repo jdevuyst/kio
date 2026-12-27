@@ -1,0 +1,85 @@
+mod track/timeline;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro record; macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32; fn leq_i32; fn lt_i32; fn sub_i32 }
+import testapi/text { fn string_concat }
+import track/report as report;
+
+type { Window: I32 & I32 & String }
+
+type Ledger = { Offset: I32; Pending: Window | .; Shown: I32; Skipped: I32; Duration: I32 };
+
+pub type { Track: Ledger { mk; get } }
+
+pub fn empty() -> Track {
+  Track.mk (
+    , record { Offset.mk(0); Pending.mk(widen_sum(())); Shown.mk(0); Skipped.mk(0); Duration.mk(0) }
+    );
+}
+
+pub fn shift(track: Track, ms: I32) -> Track {
+  report.shift(ms);
+  Track.mk(Track.get(track).>with { Offset.mk(ms) });
+}
+
+pub fn skip(track: Track, reason: String) -> Track {
+  let ledger = Track.get(track);
+  let count = ledger.>select { Skipped.get };
+  report.skip(reason);
+  Track.mk(ledger.>with { Skipped.mk(add_i32(count, 1)) });
+}
+
+fn show(ledger: Ledger, cue: Window, end: I32) -> Ledger {
+  let .(start, original_end, caption) = Window.get(cue);
+  let .(shown, duration) = ledger.>select { Shown.get; Duration.get };
+  let number = add_i32(shown, 1);
+  report.show(number, start, end, caption, sub_i32(original_end, end));
+  ledger.>with { Shown.mk(number); Duration.mk(add_i32(duration, sub_i32(end, start))) };
+}
+
+fn queue(ledger: Ledger, cue: Window) -> Track {
+  Track.mk(ledger.>with { Pending.mk(widen_sum(cue)) });
+}
+
+fn schedule(track: Track, start: I32, end: I32, caption: String) -> Track {
+  let ledger = Track.get(track);
+  let incoming = Window.mk(start, end, caption);
+  match (ledger.>select { Pending.get }) {
+    .(previous: Window) {
+      let .(from, to, _) = Window.get(previous);
+      if (leq_i32(start, from)) {
+        skip(track, string_concat("out of order ", caption));
+      } else {
+        let until = if (lt_i32(start, to)) { start } else { to };
+        queue(show(ledger, previous, until), incoming);
+      };
+    };
+    .() { queue(ledger, incoming) };
+  };
+}
+
+pub fn cue(track: Track, (caption: String, first: I32, last: I32)) -> Track {
+  let offset = Track.get(track).>select { Offset.get };
+  let start = add_i32(first, offset);
+  let end = add_i32(last, offset);
+  if (leq_i32(end, 0)) {
+    skip(track, string_concat("before playback ", caption));
+  } else {
+    let clipped = if (lt_i32(start, 0)) { 0 } else { start };
+    schedule(track, clipped, end, caption);
+  };
+}
+
+pub fn finish(track: Track) {
+  let ledger = Track.get(track);
+  let totals =
+    match (ledger.>select { Pending.get }) {
+      .(cue: Window) { let .(_, end, _) = Window.get(cue); show(ledger, cue, end) };
+      .() { ledger };
+    };
+  report.summary(totals.>select { Shown.get; Skipped.get; Duration.get });
+}

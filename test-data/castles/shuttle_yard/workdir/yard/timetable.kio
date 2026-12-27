@@ -1,0 +1,88 @@
+mod yard/timetable;
+
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32 }
+import testapi/arith { fn mul_i32 }
+import yard/operations { op _ + __; op _ - _; op _ < _; op _ <= _; op _ == _ }
+
+pub type Train = { East: Bool; Release: I32; Deadline: I32; Weight: I32 };
+
+pub type Sidings = { Oak: I32; Elm: I32 };
+
+pub type Triple[T] = T & T & T;
+
+pub type Roster = Triple[Train];
+
+pub type Times = Triple[I32];
+
+pub type Board = Triple[Times];
+
+pub type Position = { First: . } | { Second: . } | { Third: . };
+
+pub fn first() -> Position { widen_sum(First.mk(())) }
+
+pub fn second() -> Position { widen_sum(Second.mk(())) }
+
+pub fn third() -> Position { widen_sum(Third.mk(())) }
+
+pub fn read_at[T](pos: Position, (a: T, b: T, c: T)) -> T {
+  match (pos) {
+    .(_: First) { a };
+    .(_: Second) { b };
+    .(_: Third) { c };
+  };
+}
+
+pub fn change[T](pos: Position, value: T, (a: T, b: T, c: T)) -> Triple[T] {
+  match (pos) {
+    .(_: First) { (value, b, c) };
+    .(_: Second) { (a, value, c) };
+    .(_: Third) { (a, b, value) };
+  };
+}
+
+fn free_run(train: Train) -> Times {
+  let start = train.>select { Release.get };
+  (start, start + 3, start + 5);
+}
+
+pub fn earliest((a: Train, b: Train, c: Train)) -> Board { (free_run(a), free_run(b), free_run(c)) }
+
+fn on_time(train: Train, (_: I32, _: I32, finish: I32)) -> Bool {
+  (finish + 2) <= train.>select { Deadline.get };
+}
+
+pub fn meets_deadlines((a: Train, b: Train, c: Train), (x: Times, y: Times, z: Times)) -> Bool {
+  on_time(a, x) && on_time(b, y) && on_time(c, z);
+}
+
+pub fn delay(train: Train, (_: I32, _: I32, last: I32)) -> I32 {
+  last - (train.>select { Release.get } + 5);
+}
+
+fn cost(train: Train, times: Times) -> I32 {
+  mul_i32(train.>select { Weight.get }, delay(train, times));
+}
+
+pub fn score((a: Train, b: Train, c: Train), (x: Times, y: Times, z: Times)) -> I32 {
+  cost(a, x) + cost(b, y) + cost(c, z);
+}
+
+fn compare(a: I32, b: I32) -> I32 { a - b }
+
+fn lex[T](cmp: (T & T) -> I32, (a: T, b: T, c: T), (x: T, y: T, z: T)) -> I32 {
+  let one = cmp(a, x);
+  if (one == 0) {
+    let two = cmp(b, y);
+    if (two == 0) { cmp(c, z) } else { two };
+  } else {
+    one;
+  };
+}
+
+fn times_order(a: Times, b: Times) -> I32 { lex(compare, a, b) }
+
+pub fn precedes(a: Board, b: Board) -> Bool { lex(times_order, a, b) < 0 }

@@ -1,0 +1,20 @@
+mod testapi/main;
+
+import journal/evaluate as evaluate;
+import journal/machine as m;
+import journal/parser as parser;
+import macros/match { macro match }
+import testapi { type String }
+import testapi/io as io;
+
+pub fn main() {
+  match (parser.read()) {
+    .(code: parser.Program) {
+      match (evaluate.run(code, m.initial())) {
+        .(final: m.State) { io.print(m.report(final)) };
+        .(fault: m.Fault) { io.print("aborted "); io.print(m.diagnostic(fault)); io.print("\n") };
+      };
+    };
+    .(error: String) { io.print("syntax error "); io.print(error); io.print("\n") };
+  };
+}

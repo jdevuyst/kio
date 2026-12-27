@@ -1,0 +1,52 @@
+mod testapi/main;
+
+import list/core as cells;
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import notation as n;
+import parser as parser;
+import performance as player;
+import report as report;
+import testapi { type I32; type String }
+import testapi/io as io;
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq }
+import timeline as t;
+
+rec(loop) fn read_lines(acc: parser.Lines) -> parser.Lines {
+  match (io.read_ascii_line()) {
+    .(line: String) {
+      if (string_eq(line, "")) {
+        lists.reverse(acc);
+      } else {
+        recur read_lines(cells.cons(line, acc));
+      };
+    };
+    .() { lists.reverse(acc) };
+  };
+}
+
+fn play(title: String, lines: parser.Lines) {
+  match (parser.parse(lines)) {
+    .(beats: I32, tape: n.Tape) {
+      match (player.perform(beats, tape)) {
+        .(music: t.State) { report.show(title, beats, music) };
+        .(error: n.Problem) { report.reject(title, error) };
+      };
+    };
+    .(error: n.Problem) { report.reject(title, error) };
+  };
+}
+
+rec(loop) fn playlist() {
+  match (io.read_ascii_line()) {
+    .(title: String) {
+      if (string_eq(title, "")) { () } else { play(title, read_lines(cells.nil[_])) };
+      recur playlist();
+    };
+    .() { () };
+  };
+}
+
+pub fn main() { io.print("Score reader | one tick is a sixteenth note\n"); playlist() }

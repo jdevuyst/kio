@@ -16,6 +16,8 @@ import testapi/io as io;
 import testapi/iter { fn loop }
 import testapi/text as text;
 
+op _ ++ __ { impl text.string_concat }
+
 pub type Item = { Item_key: String; Amount: I32 };
 
 pub type Frozen = {
@@ -227,21 +229,12 @@ fn item_text(item: Item) -> String {
 
 pub fn print_frozen(frozen: Frozen) {
   io.print (
-    , text.string_concat (
-        , text.string_concat("retained ", frozen.>select { Label.get })
-        , text.string_concat (
-            , text.string_concat (
-                , " revision="
-                , fmt.int_to_string(frozen.>select { Root.get }.>select { history.Head.get })
-                )
-            , text.string_concat (
-                , text.string_concat (
-                    , " values="
-                    , lists.to_string(item_text, frozen.>select { Expected.get })
-                    )
-                , text.string_concat(" audit=", text.string_concat(status(frozen_ok(frozen)), "\n"))
-                )
-            )
-        )
+    , ("retained " ++ frozen.>select { Label.get })
+        ++ (" revision="
+              ++ fmt.int_to_string(frozen.>select { Root.get }.>select { history.Head.get }))
+        ++ (" values=" ++ lists.to_string(item_text, frozen.>select { Expected.get }))
+        ++ " audit="
+        ++ status(frozen_ok(frozen))
+        ++ "\n"
     );
 }

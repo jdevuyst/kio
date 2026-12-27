@@ -49,7 +49,7 @@ bridge {
   testapi/**;
   macros/testapi;
   dict/dict;
-  dict/macros/control;
+  dict/macros/types;
   dict/macros/testapi;
   dict_host;
   list/core;

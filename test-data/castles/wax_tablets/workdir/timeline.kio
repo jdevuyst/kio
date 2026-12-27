@@ -1,0 +1,117 @@
+mod timeline;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn leq_i32 as le; fn lt_i32 as lt }
+import testapi/fmt { fn i32_to_string as number }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as cat }
+
+type { Stroke: I32 & I32 & I32 & String }
+
+fn time(s: Stroke) -> I32 { let .(t, _, _, _) = Stroke.get(s); t }
+
+fn end(s: Stroke) -> I32 { let .(_, _, stop, _) = Stroke.get(s); stop }
+
+pub rec type { Timeline: (Stroke & Timeline & Timeline) | . { mk; get } }
+
+pub fn blank() -> Timeline { Timeline.mk(widen_sum(())) }
+
+fn node(s: Stroke, older: Timeline, newer: Timeline) -> Timeline {
+  Timeline.mk(widen_sum((s, older, newer)));
+}
+
+// The root reaches furthest to the right. A tie goes to the later stroke.
+rec(loop) fn join(a: Timeline, b: Timeline) -> Timeline {
+  match (Timeline.get(a)) {
+    .(first: Stroke, left: Timeline, middle_a: Timeline) {
+      match (Timeline.get(b)) {
+        .(last: Stroke, middle_b: Timeline, right: Timeline) {
+          if (lt(end(last), end(first))) {
+            node(first, left, recur(cont) join(middle_a, b));
+          } else {
+            node(last, recur(cont) join(a, middle_b), right);
+          };
+        };
+        .() { a };
+      };
+    };
+    .() { b };
+  };
+}
+
+// Both outputs omit the pivot. Replacing a stroke can change its priority.
+rec(loop) fn split(tree: Timeline, pivot: I32) -> Timeline & Timeline {
+  match (Timeline.get(tree)) {
+    .(s: Stroke, older: Timeline, newer: Timeline) {
+      if (lt(time(s), pivot)) {
+        let .(before, after) = recur(cont) split(newer, pivot);
+        (node(s, older, before), after);
+      } else if (lt(pivot, time(s))) {
+        let .(before, after) = recur(cont) split(older, pivot);
+        (before, node(s, after, newer));
+      } else {
+        (older, newer);
+      };
+    };
+    .() { (tree, tree) };
+  };
+}
+
+pub fn before(tree: Timeline, cutoff: I32) -> Timeline {
+  let .(past, _) = split(tree, cutoff);
+  past;
+}
+
+pub fn erase(tree: Timeline, t: I32) -> Timeline { join(split(tree, t)) }
+
+pub fn paint(tree: Timeline, t: I32, start: I32, stop: I32, pigment: String) -> Timeline {
+  let .(older, newer) = split(tree, t);
+  let stroke = node(Stroke.mk(t, start, stop, pigment), blank(), blank());
+  join(join(older, stroke), newer);
+}
+
+fn min(a: I32, b: I32) -> I32 {
+  if (lt(a, b)) { a } else { b };
+}
+
+type Trace = (Stroke | .) & I32;
+
+fn clear(stop: I32) -> Trace { (widen_sum(()), stop) }
+
+// Newer strokes that miss x can still interrupt the visible run to its right.
+rec(loop) fn scan(tree: Timeline, x: I32, limit: I32) -> Trace {
+  match (Timeline.get(tree)) {
+    .(s: Stroke, older: Timeline, newer: Timeline) {
+      let .(_, start, stop, _) = Stroke.get(s);
+      if (le(stop, x)) {
+        clear(limit);
+      } else {
+        let .(hit, bound) = recur(cont) scan(newer, x, limit);
+        match (hit) {
+          .(visible: Stroke) { (widen_sum(visible), bound) };
+          .() {
+            if (le(start, x)) {
+              (widen_sum(s), min(bound, stop));
+            } else {
+              recur scan(older, x, min(bound, start));
+            };
+          };
+        };
+      };
+    };
+    .() { clear(limit) };
+  };
+}
+
+pub fn span(tree: Timeline, x: I32, limit: I32) -> String & I32 {
+  let .(hit, bound) = scan(tree, x, limit);
+  match (hit) {
+    .(s: Stroke) { let .(t, _, _, color) = Stroke.get(s); (cat(color, cat("@", number(t))), bound) };
+    .() { ("wax", bound) };
+  };
+}
+
+pub fn at(tree: Timeline, x: I32) -> String { let .(label, _) = span(tree, x, x); label }

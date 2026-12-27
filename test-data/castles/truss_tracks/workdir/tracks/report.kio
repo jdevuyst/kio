@@ -1,0 +1,99 @@
+mod tracks/report;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import testapi { type Array; type I32; type String }
+import testapi/array { fn array_get as get; fn array_len as len }
+import testapi/fmt { fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text as text;
+import tracks/bed as b;
+import tracks/bed { lit gap; lit rock }
+import tracks/inspection as audit;
+import tracks/ledger as l;
+import tracks/math { op _ + __; op _ == _ }
+import tracks/rank as rank;
+
+op _ ++ __ { impl text.string_concat }
+
+type Cell = (I32 & I32) -> String;
+
+fn key(soil: I32) -> String {
+  if (soil == gap) { "x" } else if (soil == rock) { "." } else { "~" };
+}
+
+rec(loop) fn row(width: I32, read: Cell, r: I32, c: I32, line: String) {
+  if (c == width) {
+    print(line ++ "\n");
+  } else {
+    recur row(width, read, r, c + 1, line ++ read(r, c));
+  };
+}
+
+fn draw(width: I32, padding: String, read: Cell) {
+  row(width, read, 0, 0, padding);
+  row(width, read, 1, 0, padding);
+  row(width, read, 2, 0, padding);
+}
+
+fn receipt(bed: b.Bed, plan: b.Plan, minimum: I32) {
+  match (audit.check(bed, plan)) {
+    .(bill: audit.Bill) {
+      let .(stock, packing, seams, drawing, strip) = bill.>audit.Bill.get;
+      print (
+        , "   stock "
+            ++ number(stock)
+            ++ " + packing "
+            ++ number(packing)
+            ++ " + seams "
+            ++ number(seams)
+        );
+      if ((stock + packing + seams) == minimum) {
+        print("   verified\n");
+      } else {
+        print("   wrong cost\n");
+      };
+      draw(b.width(bed), "    ", .(r, c) { audit.glyph(drawing, r, c) });
+      print("     " ++ strip ++ "\n");
+    };
+    .() { print("   invalid placements\n") };
+  };
+}
+
+rec(loop) fn samples(bed: b.Bed, book: l.Book, minimum: I32, requests: Array[I32], i: I32) {
+  if (i == len(requests)) {
+    ();
+  } else {
+    let k = get(requests, i);
+    print("  #" ++ number(k));
+    match (rank.rebuild(book, k)) {
+      .(plan: b.Plan) { receipt(bed, plan, minimum) };
+      .() { print(" outside optimal ranks\n") };
+    };
+    recur samples(bed, book, minimum, requests, i + 1);
+  };
+}
+
+pub fn issue(name: String, bed: b.Bed, requests: Array[I32]) {
+  let width = b.width(bed);
+  print("\n[" ++ name ++ "] 3 x " ++ number(width) ++ "\n");
+  draw(width, "  ", .(r, c) { b.ground(bed, r, c).>key });
+  let book = l.solve(bed);
+  match (l.root(book)) {
+    .(offer: l.Offer) {
+      let .(total, price, count, _winners) = offer.>l.Offer.get;
+      print (
+        , "  legal "
+            ++ number(total)
+            ++ "   minimum "
+            ++ number(price)
+            ++ "   optimal "
+            ++ number(count)
+            ++ "\n"
+        );
+      samples(bed, book, price, requests, 0);
+    };
+    .() { print("  no rebuild\n") };
+  };
+}

@@ -1,0 +1,56 @@
+mod cave/ledger;
+
+import cave/flood as f;
+import cave/grid as g;
+import macros/control { op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro record; macro select; macro with }
+import testapi { type Bool; type I32 }
+import testapi/arith { op __ + _ }
+
+pub type Stock = { Sand: I32; Crystal: I32; Fresh: I32; Brine: I32 };
+
+fn count(_board: g.Cave, _p: g.Point, cell: g.Cell, stock: Stock) -> Stock {
+  match (cell) {
+    .(_: g.Grain) {
+      stock.>with {
+        Sand.mk(stock.>select { Sand.get } + 1);
+      };
+    };
+    .(_: g.Salt) {
+      stock.>with {
+        Crystal.mk(stock.>select { Crystal.get } + 1);
+      };
+    };
+    .(_: g.Fresh) {
+      stock.>with {
+        Fresh.mk(stock.>select { Fresh.get } + 1);
+      };
+    };
+    .(_: g.Brine) {
+      stock.>with {
+        Brine.mk(stock.>select { Brine.get } + 1);
+      };
+    };
+    .() { stock };
+  };
+}
+
+pub fn survey(cave: g.Cave) -> Stock {
+  g.downward(cave, record { Sand.mk(0); Crystal.mk(0); Fresh.mk(0); Brine.mk(0) }, count);
+}
+
+pub fn combine((water: I32, saltwater: I32), (fresh: I32, brine: I32)) -> f.Loss {
+  (water + fresh, saltwater + brine);
+}
+
+pub fn balanced(start: Stock, now: Stock, injected: I32, dissolved: I32, losses: f.Loss) -> Bool {
+  let .(sand0, crystal0, fresh0, brine0) =
+    start.>select { Sand.get; Crystal.get; Fresh.get; Brine.get };
+  let .(sand, crystal, fresh, brine) = now.>select { Sand.get; Crystal.get; Fresh.get; Brine.get };
+  let .(flow, brackish) = losses;
+  g.same(sand0, sand)
+    && g.same(crystal0, crystal + dissolved)
+    && g.same(brine0 + dissolved, brine + brackish)
+    && g.same(fresh0 + brine0 + injected, fresh + brine + flow + brackish);
+}

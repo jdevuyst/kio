@@ -1,0 +1,107 @@
+mod read;
+
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import outline {
+  type Forest;
+  type Heading;
+  type Note;
+  type Number;
+  type Section;
+  type Title;
+  op _ ++ __;
+}
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq; fn lt_i32 as lt; fn sub_i32 as sub }
+import testapi/fmt { fn int_to_string as decimal; fn string_to_int }
+import testapi/io { fn print; fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as eq }
+
+type Children = { Prefix: String; Next: I32; Total: I32; Reversed: Forest };
+
+type { Pending: Heading & Children }
+
+type Draft = I32 & List[Pending] & Children;
+
+fn empty(prefix: String) -> Children {
+  (prefix.>Prefix.mk, Next.mk(1), Total.mk(0), Reversed.mk(nil[_]));
+}
+
+fn attach(heading: Heading, parent: Children, children: Children) -> Children {
+  let .(prefix, next, total, siblings) = parent;
+  let .(_, _, count, nodes) = children;
+  let section = Section.mk(heading, .f, count.>Total.get, nodes.>Reversed.get.>lists.reverse);
+  (
+    , prefix
+    , Next.mk(add(next.>Next.get, 1))
+    , Total.mk(add(total.>Total.get, add(1, count.>Total.get)))
+    , Reversed.mk(cons(section, siblings.>Reversed.get))
+    );
+}
+
+rec(loop) fn close_to(draft: Draft, target: I32) -> Draft {
+  let .(depth, stack, children) = draft;
+  if (leq(depth, target)) {
+    draft;
+  } else match (uncons(stack)) {
+    .(frame: Pending, rest: List[Pending]) {
+      let .(heading, parent) = frame.>Pending.get;
+      recur close_to((sub(depth, 1), rest, attach(heading, parent, children)), target);
+    };
+    .() { draft };
+  };
+}
+
+fn finish(draft: Draft) -> Forest {
+  let .(_, _, roots) = close_to(draft, 0);
+  let .(_, _, _, nodes) = roots;
+  nodes.>Reversed.get.>lists.reverse;
+}
+
+fn insert(draft: Draft, level: I32, title: String, note: String) -> Draft {
+  let .(depth, _, _) = draft;
+  if (lt(level, 1) || lt(add(depth, 1), level)) {
+    let .(range: String) = if (lt(depth, 1)) { "1" } else { "1 through " ++ decimal(add(depth, 1)) };
+    print("Skipped '" ++ title ++ "' at level " ++ decimal(level) ++ ". Expected " ++ range ++ ".\n");
+    draft;
+  } else {
+    let .(_, stack, parent) = close_to(draft, sub(level, 1));
+    let .(prefix, next, _, _) = parent;
+    let number = prefix.>Prefix.get ++ decimal(next.>Next.get);
+    let heading = (number.>Number.mk, title.>Title.mk, note.>Note.mk);
+    (level, cons(Pending.mk(heading, parent), stack), empty(number ++ "."));
+  };
+}
+
+fn record(draft: Draft, raw: String, title: String, note: String) -> Draft {
+  if (eq(title, "")) {
+    print("Skipped empty heading at level " ++ raw ++ ".\n");
+    draft;
+  } else match (string_to_int(raw)) {
+    .(level: I32) { insert(draft, level, title, note) };
+    .() { print("Skipped '" ++ title ++ "' with invalid level '" ++ raw ++ "'.\n"); draft };
+  };
+}
+
+rec(loop) fn ingest(draft: Draft) -> Forest {
+  match (read_ascii_line()) {
+    .(level: String) {
+      if (eq(level, "browse")) {
+        finish(draft);
+      } else {
+        let title = read_ascii_line();
+        let note = read_ascii_line();
+        match ((title, note)) {
+          .(name: String, text: String) { recur ingest(record(draft, level, name, text)) };
+          .() { print("Skipped incomplete record at level " ++ level ++ ".\n"); finish(draft) };
+        };
+      };
+    };
+    .() { finish(draft) };
+  };
+}
+
+pub fn outline() -> Forest { ingest(0, nil[_], empty("")) }

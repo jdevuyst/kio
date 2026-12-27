@@ -3,7 +3,7 @@
 mod option/core;
 
 import __comptime__;
-import option/macros/control { fn checked_sum_dispatch }
+import option/macros/macro_util { fn checked_sum_dispatch }
 import option/macros/match { macro match }
 import option/macros/spine_macros { macro widen_sum }
 

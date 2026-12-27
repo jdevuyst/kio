@@ -1,0 +1,128 @@
+mod validate;
+
+import capabilities { fn eq_i32 }
+import cue as c;
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn leq_i32 }
+import testapi/iter { fn loop }
+
+fn all[A](items: List[A], check: A -> Bool) -> Bool {
+  lists.foldl(.(ok, x) { ok && check(x) }, .t, items);
+}
+
+fn any[A](items: List[A], check: A -> Bool) -> Bool {
+  lists.foldl(.(ok, x) { ok || check(x) }, .f, items);
+}
+
+fn separate(a: c.Slot, b: c.Slot) -> Bool {
+  all(c.crews(c.task(a)), .(team) { not(c.contains(c.crews(c.task(b)), team)) });
+}
+
+rec(loop) fn restore(items: c.Book, solution: c.Plan, rev: c.Plan) -> c.Plan | . {
+  match (uncons(items)) {
+    .(item: c.Cue, rest: c.Book) {
+      match (c.find(solution, c.label(item))) {
+        .(slot: c.Slot) { recur restore(rest, solution, cons((item, c.start(slot)), rev)) };
+        .() { widen_sum(()) };
+      };
+    };
+    .() { widen_sum(lists.reverse(rev)) };
+  };
+}
+
+pub fn original(book: c.Book, solution: c.Plan) -> c.Plan | . {
+  if (eq_i32(lists.length(book), lists.length(solution))) {
+    restore(book, solution, nil[_]);
+  } else {
+    widen_sum(());
+  };
+}
+
+fn follows(plan: c.Plan, slot: c.Slot, name: String) -> Bool {
+  match (c.find(plan, name)) {
+    .(prev: c.Slot) { leq_i32(c.finish(prev), c.start(slot)) };
+    .() { .f };
+  };
+}
+
+fn can_book(slot: c.Slot, other: c.Slot) -> Bool {
+  c.has_name(c.task(other), c.label(c.task(slot)))
+    || leq_i32(c.finish(slot), c.start(other))
+    || leq_i32(c.finish(other), c.start(slot))
+    || separate(slot, other);
+}
+
+fn valid(plan: c.Plan, slot: c.Slot, enforce: Bool) -> Bool {
+  let item = c.task(slot);
+  leq_i32(c.release(item), c.start(slot))
+    && all(c.after(item), .(name) { follows(plan, slot, name) })
+    && (not(enforce) || all(plan, .(other) { can_book(slot, other) }));
+}
+
+fn immediate(left: c.Slot, right: c.Slot, enforce: Bool) -> Bool {
+  let predecessor = c.task(left);
+  let successor = c.task(right);
+  eq_i32(c.finish(left), c.start(right))
+    && (c.contains(c.after(successor), c.label(predecessor))
+          || (enforce && not(separate(left, right))));
+}
+
+fn supported(slot: c.Slot, plan: c.Plan, enforce: Bool) -> Bool {
+  eq_i32(c.start(slot), c.release(c.task(slot)))
+    || any(plan, .(other) { immediate(other, slot, enforce) });
+}
+
+fn constrained(slot: c.Slot, plan: c.Plan, enforce: Bool, finish: I32) -> Bool {
+  eq_i32(c.finish(slot), finish) || any(plan, .(other) { immediate(slot, other, enforce) });
+}
+
+fn remains_before(first: c.Slot, second: c.Slot, late: c.Plan) -> Bool {
+  match (c.find(late, c.label(c.task(first)))) {
+    .(a: c.Slot) {
+      match (c.find(late, c.label(c.task(second)))) {
+        .(b: c.Slot) { leq_i32(c.finish(a), c.start(b)) };
+        .() { .f };
+      };
+    };
+    .() { .f };
+  };
+}
+
+fn same_order(slot: c.Slot, early: c.Plan, late: c.Plan) -> Bool {
+  all (
+    , early
+    , .(other) {
+        leq_i32(c.start(other), c.start(slot))
+          || separate(slot, other)
+          || remains_before(slot, other, late);
+      }
+    );
+}
+
+fn permits(slot: c.Slot, late: c.Plan) -> Bool {
+  match (c.find(late, c.label(c.task(slot)))) {
+    .(limit: c.Slot) { leq_i32(c.start(slot), c.start(limit)) };
+    .() { .f };
+  };
+}
+
+pub fn windows(early: c.Plan, late: c.Plan, enforce: Bool) -> Bool {
+  let end = c.end_time(early);
+  eq_i32(end, c.end_time(late))
+    && eq_i32(lists.length(early), lists.length(late))
+    && all (
+         , early
+         , .(slot) {
+             valid(early, slot, enforce)
+               && supported(slot, early, enforce)
+               && permits(slot, late)
+               && (not(enforce) || same_order(slot, early, late));
+           }
+         )
+    && all(late, .(slot) { valid(late, slot, enforce) && constrained(slot, late, enforce, end) });
+}

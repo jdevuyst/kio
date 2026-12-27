@@ -1,0 +1,6 @@
+/// Host types for the macro library.
+mod shared/dict/macros/types;
+
+import shared/testapi as _rehost_hegfhdhegbhagj;
+
+pub type Bool = _rehost_hegfhdhegbhagj.Bool;

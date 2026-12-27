@@ -1271,7 +1271,8 @@ fn lsp_symmetric_common_results_refresh_hover_and_inlay_hints() {
     let initial_source = concat!(
         "mod pkg/main;\n",
         "import pkg/common {macro common}\n",
-        "import control {type Bool; macro if}\n",
+        "import types {type Bool}\n",
+        "import control {macro if}\n",
         "\n",
         "host type I32 role(i32);\n",
         "host type String role(str);\n",
@@ -1301,11 +1302,15 @@ fn lsp_symmetric_common_results_refresh_hover_and_inlay_hints() {
         "control.kio",
         include_str!("../../test-data/poc/macros/workdir/control.kio"),
     );
+    dir.write(
+        "types.kio",
+        include_str!("../../test-data/poc/macros/workdir/types.kio"),
+    );
     let main_path = dir.write("pkg/main.kio", initial_source);
     dir.write("pkg.kio", "mod pkg;\n");
     dir.write(
         "pkg.pkg.kio",
-        "pkg pkg;\n\nbridge {\n  pkg;\n  pkg/**;\n  control;\n}\n",
+        "pkg pkg;\n\nbridge {\n  pkg;\n  pkg/**;\n  control;\n  types;\n}\n",
     );
 
     let mut lsp = LspProcess::spawn();
@@ -8055,7 +8060,7 @@ fn lsp_publishes_no_diagnostics_for_a_clean_rec_loop() {
     let source = concat!(
         "mod pkg/main;\n",
         "\n",
-        "import pkg {type Bool; type I32; fn add_i32; fn leq_i32; fn loop}\n",
+        "import pkg {type I32; fn add_i32; fn leq_i32; fn loop}\n",
         "import control {macro if}\n",
         "\n",
         // Three value params: the lowering unpacks the rec state tuple with a
@@ -8075,11 +8080,15 @@ fn lsp_publishes_no_diagnostics_for_a_clean_rec_loop() {
         include_str!("../../test-data/poc/macros/workdir/control.kio"),
     );
     dir.write(
+        "types.kio",
+        include_str!("../../test-data/poc/macros/workdir/types.kio"),
+    );
+    dir.write(
         "pkg.kio",
         concat!(
             "mod pkg;\n",
             "\n",
-            "host type Bool role(bool);\n",
+            "import types { type Bool }\n",
             "\n",
             "host type I32 role(i32);\n",
             "\n",
@@ -8092,7 +8101,18 @@ fn lsp_publishes_no_diagnostics_for_a_clean_rec_loop() {
     );
     dir.write(
         "pkg.pkg.kio",
-        "pkg pkg;\n\nbridge {\n  pkg;\n  pkg/**;\n}\n",
+        "pkg pkg;\n\nbridge {\n  types;\n  pkg;\n  pkg/**;\n}\n",
+    );
+
+    let checked = Command::new(test_binary!("kio"))
+        .arg("check")
+        .current_dir(dir.path())
+        .output()
+        .expect("check the recursive loop package");
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
     );
 
     let mut lsp = LspProcess::spawn();

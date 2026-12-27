@@ -1,0 +1,67 @@
+mod routing/codes;
+
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import routing/list_ops { fn eq_i32 }
+import testapi { type I32; type String }
+import testapi/arith { fn div_i32; fn leq_i32; fn lt_i32; fn mod_i32 }
+import testapi/fmt { fn int_to_string; fn string_to_int }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat; fn string_eq }
+
+pub type Code = List[I32];
+
+pub fn digits(code: Code) -> String {
+  lists.foldl(.(s: String, digit: I32) { string_concat(s, int_to_string(digit)) }, "", code);
+}
+
+pub fn display(prefix: String) -> String {
+  if (string_eq(prefix, "")) { "*" } else { prefix };
+}
+
+rec(loop) fn unpack(marked: I32, suffix: Code) -> Code {
+  if (lt_i32(marked, 10)) {
+    suffix;
+  } else {
+    recur unpack(div_i32(marked, 10), cons(mod_i32(marked, 10), suffix));
+  };
+}
+
+// The extra digit keeps leading zeros significant, even in an all-zero code.
+pub fn parse(line: String) -> Code | . {
+  if (string_eq(line, "*")) {
+    widen_sum(nil[I32]);
+  } else match (string_to_int(string_concat("1", line))) {
+    .(n: I32) {
+      let code = unpack(n, nil[_]);
+      if (leq_i32(10, n) && string_eq(line, digits(code))) {
+        widen_sum(code);
+      } else {
+        widen_sum(());
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub rec(loop) fn split(existing: Code, incoming: Code) -> Code & Code & Code {
+  match (uncons(existing)) {
+    .(old: I32, older: Code) {
+      match (uncons(incoming)) {
+        .(next: I32, newer: Code) {
+          if (eq_i32(old, next)) {
+            let .(shared, left, right) = recur(cont) split(older, newer);
+            (cons(old, shared), left, right);
+          } else {
+            (nil[_], existing, incoming);
+          };
+        };
+        .() { (nil[_], existing, incoming) };
+      };
+    };
+    .() { (nil[_], existing, incoming) };
+  };
+}

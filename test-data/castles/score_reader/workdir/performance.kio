@@ -1,0 +1,117 @@
+mod performance;
+
+import list/core as cells;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import notation as n;
+import notation { op _ + _; op _ ++ __; op _ - _; op _ < _; op _ <= _ }
+import testapi { type I32 }
+import testapi/fmt { fn int_to_string as decimal }
+import testapi/iter { fn loop }
+import timeline as time;
+
+type Frame = { Opened: I32; Body: n.Tape; Returns: I32; Previous_shift: I32 };
+
+type Stack = cells.List[Frame];
+
+type Player = { Pending: n.Tape; Blocks: Stack; Transpose: I32; Music: time.State };
+
+type Step = Player | n.Problem;
+
+fn update(player: Player, result: time.Result) -> Step {
+  match (result) {
+    .(music: time.State) {
+      let .(next: Player) = player.>with { Music.mk(music) };
+      widen_sum(next);
+    };
+    .(problem: n.Problem) { widen_sum(problem) };
+  };
+}
+
+fn enter(line: I32, player: Player, returns: I32, delta: I32) -> Step {
+  let .(tape, stack, shift) = player.>select { Pending.get; Blocks.get; Transpose.get };
+  let frame = (Opened.mk(line), Body.mk(tape), Returns.mk(returns), Previous_shift.mk(shift));
+  let .(next: Player) =
+    player.>with { Blocks.mk(cells.cons(frame, stack)); Transpose.mk(shift + delta) };
+  widen_sum(next);
+}
+
+fn close(line: I32, player: Player) -> Step {
+  let stack = player.>select { Blocks.get };
+  match (cells.uncons(stack)) {
+    .(frame: Frame, outer: Stack) {
+      let .(remaining, body, shift) = frame.>select { Returns.get; Body.get; Previous_shift.get };
+      if (0 < remaining) {
+        let .(again: Frame) = frame.>with { Returns.mk(remaining - 1) };
+        let .(next: Player) = player.>with { Pending.mk(body); Blocks.mk(cells.cons(again, outer)) };
+        widen_sum(next);
+      } else {
+        let .(next: Player) = player.>with { Blocks.mk(outer); Transpose.mk(shift) };
+        widen_sum(next);
+      };
+    };
+    .() { widen_sum(n.at(line, "unmatched end")) };
+  };
+}
+
+fn execute(line: I32, command: n.Command, player: Player) -> Step {
+  let .(shift, music) = player.>select { Transpose.get; Music.get };
+  match (command) {
+    .(note: n.Note) {
+      let .(key, ticks) = n.Note.get(note);
+      let sounding = key + shift;
+      if ((sounding < 0) || (127 < sounding)) {
+        widen_sum (
+          , n.at(line, n.pitch_name(key) ++ " shifted by " ++ decimal(shift) ++ " leaves C-1..G9")
+          );
+      } else {
+        update(player, time.strike(line, music, widen_sum(sounding), ticks));
+      };
+    };
+    .(rest: n.Rest) { update(player, time.strike(line, music, widen_sum(()), n.Rest.get(rest))) };
+    .(hold: n.Hold) { update(player, time.hold(line, music, n.Hold.get(hold))) };
+    .(_bar: n.Bar) { update(player, time.bar(line, music)) };
+    .(tempo: n.Tempo) { update(player, time.tempo(line, music, n.Tempo.get(tempo))) };
+    .(repeat: n.Repeat) { enter(line, player, n.Repeat.get(repeat) - 1, 0) };
+    .(delta: n.Shift) { enter(line, player, 0, n.Shift.get(delta)) };
+    .(_end: n.End) { close(line, player) };
+  };
+}
+
+fn finish(player: Player) -> time.Result {
+  let .(stack, state) = player.>select { Blocks.get; Music.get };
+  match (cells.head(stack)) {
+    .(frame: Frame) {
+      let open = frame.>select { Opened.get };
+      widen_sum(n.at(open, "block missing end"));
+    };
+    .() { time.finish(state) };
+  };
+}
+
+rec(loop) fn run(player: Player, budget: I32) -> time.Result {
+  let tape = player.>select { Pending.get };
+  match (cells.uncons(tape)) {
+    .(entry: n.Instruction, tail: n.Tape) {
+      let .(line, command) = entry;
+      if (budget <= 0) {
+        widen_sum(n.at(line, "score exceeds playback limit"));
+      } else {
+        let .(current: Player) = player.>with { Pending.mk(tail) };
+        match (execute(line, command, current)) {
+          .(next: Player) { recur run(next, budget - 1) };
+          .(problem: n.Problem) { widen_sum(problem) };
+        };
+      };
+    };
+    .() { finish(player) };
+  };
+}
+
+pub fn perform(beats: I32, tape: n.Tape) -> time.Result {
+  let player =
+    (Pending.mk(tape), Blocks.mk(cells.nil[_]), Transpose.mk(0), Music.mk(time.start(beats)));
+  run(player, 2048);
+}

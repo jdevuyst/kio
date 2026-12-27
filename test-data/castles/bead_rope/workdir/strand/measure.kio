@@ -1,0 +1,52 @@
+mod strand/measure;
+
+import macros/control { macro if; op_macro _ && .__ }
+import macros/row_macros { macro select; macro with }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq; fn lt_i32 as lt; fn sub_i32 as sub }
+import testapi/text { fn string_eq as same }
+
+pub type { Bead: String & I32 }
+
+pub type Measure = { Count: I32; Width: I32; Height: I32; First: String; Last: String; Runs: I32 };
+
+pub fn zero() -> Measure {
+  (Count.mk(0), Width.mk(0), Height.mk(0), First.mk(""), Last.mk(""), Runs.mk(0));
+}
+
+pub fn single(bead: Bead) -> Measure {
+  let .(color, size) = Bead.get(bead);
+  (Count.mk(1), Width.mk(size), Height.mk(1), First.mk(color), Last.mk(color), Runs.mk(1));
+}
+
+pub fn reverse(m: Measure) -> Measure {
+  let .(first, last) = m.>select { First.get; Last.get };
+  m.>with { First.mk(last); Last.mk(first) };
+}
+
+pub fn combine(left: Measure, right: Measure) -> Measure {
+  let .(lc, lw, lh, lf, ll, lr) =
+    left.>select { Count.get; Width.get; Height.get; First.get; Last.get; Runs.get };
+  let .(rc, rw, rh, rf, rl, rr) =
+    right.>select { Count.get; Width.get; Height.get; First.get; Last.get; Runs.get };
+  let taller = if (lt(lh, rh)) { rh } else { lh };
+  let runs = add(lr, rr);
+  (
+    , Count.mk(add(lc, rc))
+    , Width.mk(add(lw, rw))
+    , Height.mk(add(taller, 1))
+    , First.mk(lf)
+    , Last.mk(rl)
+    , Runs.mk(if (same(ll, rf)) { sub(runs, 1) } else { runs })
+    );
+}
+
+fn equal(x: I32, y: I32) -> Bool { leq(x, y) && leq(y, x) }
+
+pub fn agrees(a: Measure, b: Measure) -> Bool {
+  let .(ac, aw, ah, af, al, ar) =
+    a.>select { Count.get; Width.get; Height.get; First.get; Last.get; Runs.get };
+  let .(bc, bw, bh, bf, bl, br) =
+    b.>select { Count.get; Width.get; Height.get; First.get; Last.get; Runs.get };
+  equal(ac, bc) && equal(aw, bw) && equal(ah, bh) && same(af, bf) && same(al, bl) && equal(ar, br);
+}

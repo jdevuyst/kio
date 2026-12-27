@@ -1,0 +1,88 @@
+mod input;
+
+import list/core { fn cons; fn nil }
+import list/list as lists;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import stock as s;
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn leq_i32 as leq; fn sub_i32 as sub }
+import testapi/fmt { fn string_to_int }
+import testapi/io { fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as same }
+
+fn line() -> String {
+  match (read_ascii_line()) {
+    .(text: String) { text };
+    .() { "" };
+  };
+}
+
+fn number() -> I32 {
+  match (string_to_int(line())) {
+    .(n: I32) { n };
+    .() { -1 };
+  };
+}
+
+fn valid_dimension(n: I32) -> Bool { leq(1, n) && leq(n, 32) }
+
+fn valid_size(width: I32, height: I32) -> Bool { valid_dimension(width) && valid_dimension(height) }
+
+fn available(catalog: s.Catalog, key: String) -> Bool {
+  let taken =
+    lists.find(.(part) { let .(name, _, _, _) = s.Part.get(part); same(name, key) }, catalog);
+  match (taken) {
+    .(_part: s.Part) { .f };
+    .() { .t };
+  };
+}
+
+rec(loop) fn read_parts(count: I32, parts: s.Catalog) -> s.Catalog | . {
+  if (leq(count, 0)) {
+    widen_sum(lists.reverse(parts));
+  } else {
+    let key = line();
+    let width = number();
+    let height = number();
+    let price = number();
+    let mode = line();
+    let valid_key = not(same(key, ""))
+                      && not(same(key, "."))
+                      && not(same(key, "#"))
+                      && available(parts, key);
+    let valid_price = leq(1, price) && leq(price, 100000);
+    let may_turn = same(mode, "turn");
+    if (valid_key && valid_price && valid_size(width, height) && (may_turn || same(mode, "fixed"))) {
+      let part = s.Part.mk(key, s.Size.mk(width, height), price, may_turn);
+      recur read_parts(sub(count, 1), cons(part, parts));
+    } else {
+      widen_sum(());
+    };
+  };
+}
+
+pub fn catalog() -> s.Catalog | . {
+  let count = number();
+  if (leq(1, count) && leq(count, 64)) { read_parts(count, nil[_]) } else { widen_sum(()) };
+}
+
+pub type { Invalid: String }
+
+pub fn order() -> s.Order | Invalid | . {
+  match (read_ascii_line()) {
+    .(label: String) {
+      let width = number();
+      let height = number();
+      let kerf = number();
+      if (not(same(label, "")) && valid_size(width, height) && leq(0, kerf) && leq(kerf, 32)) {
+        widen_sum(s.Order.mk(label, s.Size.mk(width, height), kerf));
+      } else {
+        widen_sum(Invalid.mk(label));
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}

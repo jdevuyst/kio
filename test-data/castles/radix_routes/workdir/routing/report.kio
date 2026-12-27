@@ -1,0 +1,95 @@
+mod routing/report;
+
+import list/core { fn uncons }
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import routing/codes { type Code; fn digits; fn display }
+import routing/tree { type Branch; type Edges; type Table; type Ticket; fn open; fn route }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32; fn leq_i32; fn lt_i32; fn mul_i32; fn sub_i32 }
+import testapi/fmt { fn int_to_string }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+
+op _ ++ __ { impl string_concat }
+
+fn destination(prefix: String, name: String) -> String { prefix ++ " -> " ++ name }
+
+pub fn parcel(table: Table, code: Code) -> String {
+  let label = "parcel " ++ display(digits(code));
+  match (route(table, code)) {
+    .(ticket: Ticket) { label ++ " via " ++ destination(ticket.>Ticket.get) };
+    .() { label ++ " unrouted" };
+  };
+}
+
+rec(loop) {
+  fn draw(table: Table) -> String {
+    let .(lane, children) = table.>Table.get;
+    let rule =
+      match (lane) {
+        .(name: String) { "=" ++ name };
+        .() { "" };
+      };
+    if (lists.null(children)) { rule } else { rule ++ "{" ++ recur(cont) branches(children) ++ "}" };
+  };
+  fn branches(children: Edges) -> String {
+    match (uncons(children)) {
+      .(edge: Branch, rest: Edges) {
+        let .(label, child) = open(edge);
+        let current = digits(label) ++ recur(cont) draw(child);
+        if (lists.null(rest)) { current } else { current ++ ", " ++ recur(cont) branches(rest) };
+      };
+      .() { "" };
+    };
+  };
+}
+
+pub fn diagram(table: Table) -> String { "table *" ++ draw(table) }
+
+rec(loop) fn capacity(width: I32) -> I32 {
+  if (leq_i32(width, 0)) { 1 } else { mul_i32(10, recur(cont) capacity(sub_i32(width, 1))) };
+}
+
+type Coverage = I32 & String;
+
+// The count returned to a parent includes every code claimed at or below this node.
+rec(loop) {
+  fn survey(table: Table, prefix: String, width: I32) -> Coverage {
+    let .(lane, children) = table.>Table.get;
+    let .(claimed, rows) = recur(cont) collect(children, prefix, width);
+    match (lane) {
+      .(name: String) {
+        let total = capacity(width);
+        let owned = sub_i32(total, claimed);
+        let rule = destination(display(prefix), name);
+        (total, "  " ++ rule ++ " = " ++ int_to_string(owned) ++ "\n" ++ rows);
+      };
+      .() { (claimed, rows) };
+    };
+  };
+  fn collect(children: Edges, prefix: String, width: I32) -> Coverage {
+    match (uncons(children)) {
+      .(edge: Branch, rest: Edges) {
+        let .(label, child) = open(edge);
+        let left = sub_i32(width, lists.length(label));
+        if (lt_i32(left, 0)) {
+          recur collect(rest, prefix, width);
+        } else {
+          let .(under, first) = recur(cont) survey(child, prefix ++ digits(label), left);
+          let .(others, more) = recur(cont) collect(rest, prefix, width);
+          (add_i32(under, others), first ++ more);
+        };
+      };
+      .() { (0, "") };
+    };
+  };
+}
+
+pub fn volume(table: Table, width: I32) -> String {
+  let total = capacity(width);
+  let .(claimed, rows) = survey(table, "", width);
+  let head = "width " ++ int_to_string(width) ++ ", total " ++ int_to_string(total) ++ "\n";
+  head ++ rows ++ "  unrouted = " ++ int_to_string(sub_i32(total, claimed));
+}

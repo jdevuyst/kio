@@ -1,7 +1,8 @@
 mod main;
 
-import macros/control { type Bool; macro if }
+import macros/control { macro if }
 import macros/row_macros { macro with_ }
+import macros/types { type Bool }
 
 host type First_payload;
 

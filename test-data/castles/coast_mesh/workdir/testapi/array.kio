@@ -1,0 +1,17 @@
+mod testapi/array;
+
+import testapi { type Array; type I32 }
+
+host fn array_make_empty[T]() -> Array[T];
+
+host fn array_make_filled[T](length: I32, value: T) -> Array[T];
+
+host fn array_len[T](array: Array[T]) -> I32;
+
+host fn array_get[T](array: Array[T], index: I32) -> T;
+
+host fn array_set[T](array: Array[T], index: I32, value: T);
+
+host fn array_push[T](array: Array[T], value: T);
+
+host fn array_pop_back[T](array: Array[T]) -> T | .;

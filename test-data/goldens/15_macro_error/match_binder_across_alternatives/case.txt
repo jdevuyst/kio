@@ -1,0 +1,1 @@
+Evidence from a rejected parameter alternative cannot specialize a binder absent from the fitting alternative.

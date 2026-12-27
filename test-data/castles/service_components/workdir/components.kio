@@ -1,0 +1,138 @@
+mod components;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import network as graph;
+import testapi { type Array; type I32 }
+import testapi/arith { fn leq_i32 as leq }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_pop_back as pop;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+import walk { fn next; fn previous; fn same }
+
+pub type Partition = { Owner: Array[I32]; Groups: Array[Array[I32]] };
+
+type Frame = { Vertex: I32; Cursor: I32 };
+
+type Search = {
+  Order: Array[I32];
+  Low: Array[I32];
+  Active: Array[I32];
+  Frames: Array[Frame];
+  Found: Partition;
+};
+
+fn start(size: I32) -> Search {
+  let partition = (Owner.mk(filled(size, -1)), Groups.mk(empty()));
+  (
+    , Order.mk(filled(size, 0))
+    , Low.mk(filled(size, 0))
+    , Active.mk(empty())
+    , Frames.mk(empty())
+    , Found.mk(partition)
+    );
+}
+
+fn enter(search: Search, vertex: I32, stamp: I32) {
+  let .(order, low, active, frames) = search.>select { Order.get; Low.get; Active.get; Frames.get };
+  set(order, vertex, stamp);
+  set(low, vertex, stamp);
+  push(active, vertex);
+  push(frames, (Vertex.mk(vertex), Cursor.mk(0)));
+}
+
+fn lower(low: Array[I32], vertex: I32, candidate: I32) {
+  if (leq(candidate, get(low, vertex))) { set(low, vertex, candidate) } else { () };
+}
+
+rec(loop) fn drain (
+  , active: Array[I32]
+  , root: I32
+  , owner: Array[I32]
+  , group: I32
+  , members: Array[I32]
+  ) {
+  match (pop(active)) {
+    .(vertex: I32) {
+      set(owner, vertex, group);
+      push(members, vertex);
+      if (same(vertex, root)) { () } else { recur drain(active, root, owner, group, members) };
+    };
+    .() { () };
+  };
+}
+
+fn finish(search: Search, vertex: I32) {
+  let .(order, low, frames) = search.>select { Order.get; Low.get; Frames.get };
+  if (same(get(low, vertex), get(order, vertex))) {
+    let .(owner, groups) = search.>select { Found.get }.>select { Owner.get; Groups.get };
+    let members = empty[I32]();
+    drain(search.>select { Active.get }, vertex, owner, len(groups), members);
+    push(groups, members);
+  } else {
+    ();
+  };
+  if (leq(1, len(frames))) {
+    let parent = get(frames, previous(len(frames))).>select { Vertex.get };
+    lower(low, parent, get(low, vertex));
+  } else {
+    ();
+  };
+}
+
+fn advance(network: graph.Graph, search: Search, frame: Frame, stamp: I32) -> I32 {
+  let .(vertex, cursor) = frame.>select { Vertex.get; Cursor.get };
+  let edges = graph.inputs(network, vertex);
+  if (leq(len(edges), cursor)) {
+    finish(search, vertex);
+    stamp;
+  } else {
+    let target = get(edges, cursor);
+    let .(order, frames) = search.>select { Order.get; Frames.get };
+    push(frames, (Vertex.mk(vertex), Cursor.mk(next(cursor))));
+    if (leq(get(order, target), 0)) {
+      enter(search, target, stamp);
+      next(stamp);
+    } else {
+      let owner = search.>select { Found.get }.>select { Owner.get };
+      if (leq(0, get(owner, target))) {
+        ();
+      } else {
+        lower(search.>select { Low.get }, vertex, get(order, target));
+      };
+      stamp;
+    };
+  };
+}
+
+rec(loop) fn explore(network: graph.Graph, search: Search, stamp: I32) -> I32 {
+  match (pop(search.>select { Frames.get })) {
+    .(frame: Frame) { recur explore(network, search, advance(network, search, frame, stamp)) };
+    .() { stamp };
+  };
+}
+
+rec(loop) fn roots(network: graph.Graph, search: Search, vertex: I32, stamp: I32) -> Partition {
+  if (leq(len(network), vertex)) {
+    search.>select { Found.get };
+  } else {
+    let order = search.>select { Order.get };
+    if (leq(1, get(order, vertex))) {
+      recur roots(network, search, next(vertex), stamp);
+    } else {
+      enter(search, vertex, stamp);
+      let after = explore(network, search, next(stamp));
+      recur roots(network, search, next(vertex), after);
+    };
+  };
+}
+
+pub fn partition(network: graph.Graph) -> Partition { roots(network, start(len(network)), 0, 1) }

@@ -1,0 +1,151 @@
+mod link;
+
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import script as s;
+import script { type Address; type Scene }
+import testapi { type I32; type String }
+import testapi/arith { fn lt_i32 }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as cat; fn string_eq as eq }
+
+type Link[A] = { Bound[A]: A } | { Fault: String };
+
+type Index = List[String];
+
+fn bound[A](value: A) -> Link[A] { Bound.mk(value).>widen_sum }
+
+fn fault[A](message: String) -> Link[A] { Fault.mk(message).>widen_sum }
+
+rec(loop) fn resolve_all[A][B](remaining: List[A], resolve: A -> Link[B], rev: List[B]) -> Link[List[B]] {
+  match (uncons(remaining)) {
+    .(item: A, rest: List[A]) {
+      match (resolve(item)) {
+        .(f: Fault) { f.>widen_sum };
+        .(b: Bound[B]) { recur resolve_all(rest, resolve, cons(Bound.get(b), rev)) };
+      };
+    };
+    .() { bound(lists.reverse(rev)) };
+  };
+}
+
+rec(loop) fn duplicate(entries: Index, seen: Index) -> String | . {
+  match (uncons(entries)) {
+    .(name: String, tail: Index) {
+      if (lists.elem(eq, name, seen)) {
+        name.>widen_sum;
+      } else {
+        recur duplicate(tail, cons(name, seen));
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+fn lookup(index: Index, name: String) -> Link[Address] {
+  match (lists.index_of(eq, name, index)) {
+    .(n: I32) { bound(Address.mk(n, name)) };
+    .() { fault(cat("unknown scene ", name)) };
+  };
+}
+
+fn beat(index: Index, action: s.Beat[String]) -> Link[s.Beat[Address]] {
+  match (action) {
+    .(speech: s.Speech) { bound(speech.>widen_sum) };
+    .(change: s.Change) { bound(change.>widen_sum) };
+    .(call: s.Call[String]) {
+      match (lookup(index, s.Call.get(call))) {
+        .(f: Fault) { f.>widen_sum };
+        .(dest: Bound[Address]) { bound(s.Call.mk(Bound.get(dest)).>widen_sum) };
+      };
+    };
+  };
+}
+
+fn option(index: Index, choice: s.Choice[String]) -> Link[s.Choice[Address]] {
+  let .(answer, name) = s.Choice.get(choice);
+  match (lookup(index, name)) {
+    .(f: Fault) { f.>widen_sum };
+    .(dest: Bound[Address]) { bound(s.Choice.mk(answer, Bound.get(dest))) };
+  };
+}
+
+fn ballot(index: Index, vote: s.Vote[String]) -> Link[s.Ending[Address]] {
+  let .(question, choices) = s.Vote.get(vote);
+  let labels = lists.map(.(choice) { let .(answer, _) = s.Choice.get(choice); answer }, choices);
+  if (lt_i32(lists.length(labels), 2)) {
+    fault("vote needs at least two options");
+  } else match (duplicate(labels, nil[_])) {
+    .(repeated: String) { fault(cat("duplicate option ", repeated)) };
+    .() {
+      match (resolve_all(choices, .(item) { option(index, item) }, nil[_])) {
+        .(f: Fault) { f.>widen_sum };
+        .(b: Bound[List[s.Choice[Address]]]) { bound(s.Vote.mk(question, Bound.get(b)).>widen_sum) };
+      };
+    };
+  };
+}
+
+fn branch(index: Index, test: s.Branch[String]) -> Link[s.Ending[Address]] {
+  let .(key, threshold, yes, no) = s.Branch.get(test);
+  match (lookup(index, yes)) {
+    .(f: Fault) { f.>widen_sum };
+    .(a: Bound[Address]) {
+      match (lookup(index, no)) {
+        .(f: Fault) { f.>widen_sum };
+        .(b: Bound[Address]) {
+          bound(s.Branch.mk(key, threshold, Bound.get(a), Bound.get(b)).>widen_sum);
+        };
+      };
+    };
+  };
+}
+
+fn ending(index: Index, last: s.Ending[String]) -> Link[s.Ending[Address]] {
+  match (last) {
+    .(go: s.Jump[String]) {
+      match (lookup(index, s.Jump.get(go))) {
+        .(f: Fault) { f.>widen_sum };
+        .(dest: Bound[Address]) { bound(s.Jump.mk(Bound.get(dest)).>widen_sum) };
+      };
+    };
+    .(test: s.Branch[String]) { branch(index, test) };
+    .(vote: s.Vote[String]) { ballot(index, vote) };
+    .(back: s.Resume) { bound(back.>widen_sum) };
+    .(close: s.Curtain) { bound(close.>widen_sum) };
+  };
+}
+
+fn scene(index: Index, draft: Scene[String]) -> Link[Scene[Address]] {
+  let .(name, beats, last) = Scene.get(draft);
+  let problem = .(f: Fault) -> Link[Scene[Address]] { fault(cat(name, cat(" / ", Fault.get(f)))) };
+  match (resolve_all(beats, .(action) { beat(index, action) }, nil[_])) {
+    problem;
+    .(body: Bound[List[s.Beat[Address]]]) {
+      match (ending(index, last)) {
+        problem;
+        .(exit: Bound[s.Ending[Address]]) {
+          bound(Scene.mk(name, Bound.get(body), Bound.get(exit)));
+        };
+      };
+    };
+  };
+}
+
+pub fn compile(drafts: List[Scene[String]]) -> s.Score | String {
+  let names = lists.map(.(draft) { let .(name, _, _) = Scene.get(draft); name }, drafts);
+  if (lists.null(names)) {
+    "no scenes"[String].>widen_sum;
+  } else match (duplicate(names, nil[_])) {
+    .(name: String) { cat("duplicate scene ", name).>widen_sum };
+    .() {
+      match (resolve_all(drafts, .(draft) { scene(names, draft) }, nil[_])) {
+        .(f: Fault) { Fault.get(f).>widen_sum };
+        .(b: Bound[s.Score]) { Bound.get(b).>widen_sum };
+      };
+    };
+  };
+}

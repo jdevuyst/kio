@@ -1,0 +1,55 @@
+mod testapi/main;
+
+import macros/spine_macros { macro widen_sum }
+import network { fn create; fn needs; fn service }
+import planner as plan;
+import report as show;
+
+pub fn main() {
+  let graph = create();
+  let gateway = service(graph, "gateway");
+  let checkout = service(graph, "checkout");
+  let inventory = service(graph, "inventory");
+  let ledger = service(graph, "ledger");
+  let pricing = service(graph, "pricing");
+  let identity = service(graph, "identity");
+  let session = service(graph, "session");
+  let keys = service(graph, "keys");
+  let schema = service(graph, "schema");
+  let catalog = service(graph, "catalog");
+  let events = service(graph, "events");
+  let dashboard = service(graph, "dashboard");
+  let audit = service(graph, "audit");
+  let heartbeat = service(graph, "heartbeat");
+  needs(graph, gateway, checkout);
+  needs(graph, gateway, catalog);
+  needs(graph, gateway, identity);
+  needs(graph, checkout, inventory);
+  needs(graph, checkout, pricing);
+  needs(graph, checkout, identity);
+  needs(graph, inventory, ledger);
+  needs(graph, inventory, schema);
+  needs(graph, ledger, checkout);
+  needs(graph, ledger, schema);
+  needs(graph, pricing, ledger);
+  needs(graph, pricing, schema);
+  needs(graph, identity, session);
+  needs(graph, identity, schema);
+  needs(graph, session, identity);
+  needs(graph, session, keys);
+  needs(graph, catalog, pricing);
+  needs(graph, catalog, schema);
+  needs(graph, events, events);
+  needs(graph, events, schema);
+  needs(graph, dashboard, events);
+  needs(graph, dashboard, ledger);
+  needs(graph, dashboard, identity);
+  needs(graph, audit, events);
+  needs(graph, audit, keys);
+  let release = plan.condense(graph);
+  show.dependencies(graph, release);
+  show.stages(graph, release, plan.Full.mk(()).>widen_sum);
+  show.stages(graph, release, plan.Changed.mk(schema).>widen_sum);
+  show.stages(graph, release, plan.Changed.mk(pricing).>widen_sum);
+  show.stages(graph, release, plan.Changed.mk(heartbeat).>widen_sum);
+}

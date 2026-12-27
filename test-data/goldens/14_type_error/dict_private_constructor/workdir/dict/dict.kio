@@ -3,9 +3,11 @@
 mod dict/dict;
 
 import __comptime__;
-import dict/macros/control { type Bool as Control_bool; fn checked_sum_dispatch; macro if }
+import dict/macros/control { macro if }
+import dict/macros/macro_util { fn checked_sum_dispatch }
 import dict/macros/match { macro match }
 import dict/macros/spine_macros { macro narrow_sum; macro widen_sum }
+import dict/macros/types { type Bool as Library_bool }
 
 host type I32 role(i32);
 
@@ -36,7 +38,7 @@ pub fn ord_select[A](on_lt: A, on_eq: A, on_gt: A, o: Ordering) -> A {
 }
 
 /// Boolean values shared with the control library.
-pub type Flag = Control_bool;
+pub type Flag = Library_bool;
 
 /// Returns true.
 pub fn yes() -> Flag { .t }
@@ -376,21 +378,12 @@ pub fn get_or[K][V](cmp: Compare[K], d: Dict[K][V], target: K, default: V) -> V 
 }
 
 pure fn get_or_lazy_source(ct: __Comptime__, get: __Checked_term__, inputs: __Checked_term__) -> __Checked_term__ {
-  let inputs_type = __term_type__(ct, inputs);
-  let cmp = __intrinsic_fst__(ct, inputs_type, inputs);
-  let tail = __intrinsic_snd__(ct, inputs_type, inputs);
-  let tail_type = __term_type__(ct, tail);
-  let dict = __intrinsic_fst__(ct, tail_type, tail);
-  let last = __intrinsic_snd__(ct, tail_type, tail);
-  let key = __intrinsic_fst__(ct, __term_type__(ct, last), last);
-  let args = __intrinsic_pair__(ct, cmp, __intrinsic_pair__(ct, dict, key));
+  let args = __intrinsic_fst__(ct, __term_type__(ct, inputs), inputs);
   __term_call__(ct, __term_type__(ct, get), get, args);
 }
 
 pure fn get_or_lazy_fallback(ct: __Comptime__, inputs: __Checked_term__) -> __Checked_term__ {
-  let tail = __intrinsic_snd__(ct, __term_type__(ct, inputs), inputs);
-  let last = __intrinsic_snd__(ct, __term_type__(ct, tail), tail);
-  let thunk = __intrinsic_snd__(ct, __term_type__(ct, last), last);
+  let thunk = __intrinsic_snd__(ct, __term_type__(ct, inputs), inputs);
   __term_call__(ct, __term_type__(ct, thunk), thunk, __term_unit__(ct));
 }
 
@@ -415,8 +408,10 @@ pure fn get_or_lazy_checked (
     );
 }
 
-/// Returns the value at the target key, or calls the default thunk when absent.
-pub macro get_or_lazy : [K][V] (Compare[K] & Dict[K][V] & K & (. -> V)) -> V { captures get; block thunk; impl(fills) get_or_lazy_checked }
+/// Looks up a key and evaluates the fallback block only if the key is absent.
+/// Use `get_or_lazy (compare, names, id) { default_name() }`. To pass an existing
+/// fallback function, write `get_or_lazy((compare, names, id), fallback)`.
+pub macro get_or_lazy : [K][V] ((Compare[K] & Dict[K][V] & K) & (. -> V)) -> V { captures get; block thunk; impl(fills) get_or_lazy_checked }
 
 // Insertion records only the ancestors and sibling subtrees needed to
 // rebuild one search path, then restores the black root invariant.

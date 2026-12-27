@@ -1,0 +1,70 @@
+mod scan;
+
+import journey as j;
+import list/core as cells;
+import list/list as lists;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import shore as shore;
+import testapi/arith { fn leq_i32 as leq; fn sub_i32 as sub }
+import testapi/text { fn string_eq as same }
+import timetable as t;
+
+type Fleet = cells.List[j.Journey];
+
+type State = Fleet & shore.Frontier;
+
+fn continue_trip(aboard: Fleet, leg: t.Sailing) -> j.Journey | . {
+  let name = leg.>select { t.Boat.get };
+  match (lists.find(.(route) { same(j.boat(route), name) }, aboard)) {
+    .(route: j.Journey) { widen_sum(j.extend(route, leg)) };
+    .() { widen_sum(()) };
+  };
+}
+
+fn sail(state: State, request: t.Request, leg: t.Sailing) -> j.Journey | . {
+  let .(aboard, ashore) = state;
+  let .(origin, ready, minimum) =
+    request.>select { t.Origin.get; t.Ready.get; t.Minimum_change.get };
+  let .(pier, departure) = leg.>select { t.Depart_from.get; t.Leaves.get };
+  if (same(pier, origin) && leq(ready, departure)) {
+    widen_sum(j.board(ready, leg));
+  } else {
+    let through = continue_trip(aboard, leg);
+    match (shore.transfer(ashore, pier, sub(departure, minimum))) {
+      .(incoming: j.Journey) {
+        let alternative = j.extend(incoming, leg);
+        match (through) {
+          .(ride: j.Journey) {
+            if (leq(j.changes(ride), j.changes(alternative))) {
+              through;
+            } else {
+              widen_sum(alternative);
+            };
+          };
+          .() { widen_sum(alternative) };
+        };
+      };
+      .() { through };
+    };
+  };
+}
+
+fn advance(request: t.Request, state: State, leg: t.Sailing) -> State {
+  let .(aboard, ashore) = state;
+  match (sail(state, request, leg)) {
+    .(ride: j.Journey) {
+      let others = lists.filter(.(old) { not(same(j.boat(old), j.boat(ride))) }, aboard);
+      (cells.cons(ride, others), shore.offer(ashore, ride));
+    };
+    .() { state };
+  };
+}
+
+pub fn journeys(schedule: t.Schedule, request: t.Request) -> shore.Frontier {
+  let .(start: State) = (cells.nil[_], cells.nil[_]);
+  let .(_, ashore) = lists.foldl(.(state, leg) { advance(request, state, leg) }, start, schedule);
+  shore.at(ashore, request.>select { t.Destination.get });
+}

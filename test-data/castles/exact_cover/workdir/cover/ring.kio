@@ -1,0 +1,71 @@
+mod cover/ring;
+
+import index { fn all; op _ == _ }
+import macros/control { macro if; op_macro _ && .__ }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_clone as copy;
+  fn array_get as at;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_push as push;
+  fn array_set as set;
+}
+
+pub(cover) type { Links: Array[I32] & Array[I32] { mk; get } }
+
+pub(cover) fn create() -> Links { Links.mk(empty(), empty()) }
+
+pub(cover) fn next(links: Links, node: I32) -> I32 {
+  let .(_, forward) = Links.get(links);
+  at(forward, node);
+}
+
+pub(cover) fn prev(links: Links, node: I32) -> I32 {
+  let .(backward, _) = Links.get(links);
+  at(backward, node);
+}
+
+fn join(links: Links, left: I32, right: I32) {
+  let .(backward, forward) = Links.get(links);
+  set(forward, left, right);
+  set(backward, right, left);
+}
+
+// All rings on this axis share one address space. A self-anchor starts a new ring.
+pub(cover) fn insert(links: Links, anchor: I32) {
+  let .(backward, forward) = Links.get(links);
+  let node = len(forward);
+  if (node == anchor) {
+    push(backward, node);
+    push(forward, node);
+  } else {
+    let left = prev(links, anchor);
+    push(backward, left);
+    push(forward, anchor);
+    join(links, left, node);
+    join(links, node, anchor);
+  };
+}
+
+// Only the neighbours change. The removed node remembers its own splice point.
+pub(cover) fn unlink(links: Links, node: I32) { join(links, prev(links, node), next(links, node)) }
+
+pub(cover) fn restore(links: Links, node: I32) {
+  join(links, prev(links, node), node);
+  join(links, node, next(links, node));
+}
+
+pub(cover) fn checkpoint(values: Array[I32]) -> . -> Bool {
+  let original = copy(values);
+  .() {
+    (len(values) == len(original)) && all(len(values), .(i) { at(values, i) == at(original, i) });
+  };
+}
+
+pub(cover) fn verify(links: Links) -> . -> Bool {
+  let .(backward, forward) = Links.get(links);
+  let left = checkpoint(backward);
+  let right = checkpoint(forward);
+  .() { left() && right() };
+}

@@ -1,0 +1,98 @@
+mod tableau;
+
+import formula { fn name; op _ ++ __ }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import rules as rule;
+import sequent { type Entry; type Sequent; fn heading; fn label; fn push; fn refuted_by; fn same }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32 }
+import testapi/fmt { fn int_to_string }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import valuation as v;
+
+rec type Agenda = { Branch: String & Sequent & v.Facts & Agenda } | .;
+
+fn schedule(path: String, todo: Sequent, facts: v.Facts, rest: Agenda) -> Agenda {
+  widen_sum(Branch.mk(path, todo, facts, rest));
+}
+
+type Step = { Continue: Agenda } | { Clash: I32 } | { Open: v.Facts };
+
+fn trace(path: String, action: String) { print("  " ++ path ++ "  " ++ action ++ "\n") }
+
+fn advance(branch: Branch) -> Step {
+  let .(path, todo, facts, rest) = Branch.get(branch);
+  match (todo) {
+    .(head: Entry) {
+      let .(item, tail) = Entry.get(head);
+      match (rule.expand(item)) {
+        .(a: rule.Literal) {
+          let .(n, sign) = rule.Literal.get(a);
+          match (v.lookup(facts, n)) {
+            .(known: Bool) {
+              if (same(known, sign)) {
+                widen_sum(Continue.mk(schedule(path, tail, facts, rest)));
+              } else {
+                widen_sum(Clash.mk(n));
+              };
+            };
+            .() { widen_sum(Continue.mk(schedule(path, tail, v.bind(n, sign, facts), rest))) };
+          };
+        };
+        .(one: rule.Flip) {
+          let next = rule.Flip.get(one);
+          trace(path, label(item) ++ " gives " ++ label(next));
+          widen_sum(Continue.mk(schedule(path, push(next, tail), facts, rest)));
+        };
+        .(both: rule.Together) {
+          let .(p, q) = rule.Together.get(both);
+          trace(path, label(item) ++ " gives " ++ label(p) ++ " and " ++ label(q));
+          let next = push(p, push(q, tail));
+          widen_sum(Continue.mk(schedule(path, next, facts, rest)));
+        };
+        .(split: rule.Split) {
+          let .(p, q) = rule.Split.get(split);
+          trace(path, label(item) ++ " splits into " ++ label(p) ++ " or " ++ label(q));
+          let right = schedule(path ++ "R", push(q, tail), facts, rest);
+          let left = schedule(path ++ "L", push(p, tail), facts, right);
+          widen_sum(Continue.mk(left));
+        };
+      };
+    };
+    .() { widen_sum(Open.mk(facts)) };
+  };
+}
+
+rec(loop) fn search(root: Sequent, agenda: Agenda, closed: I32) {
+  match (agenda) {
+    .(branch: Branch) {
+      let .(path, _, _, rest) = Branch.get(branch);
+      match (advance(branch)) {
+        .(c: Continue) { recur search(root, Continue.get(c), closed) };
+        .(clash: Clash) {
+          let p = name(Clash.get(clash));
+          trace(path, "closed by +" ++ p ++ " and -" ++ p);
+          recur search(root, rest, add_i32(closed, 1));
+        };
+        .(o: Open) {
+          let facts = Open.get(o);
+          trace(path, "open");
+          if (refuted_by(root, v.complete(facts))) {
+            print("  INVALID  checked countermodel " ++ v.report(facts) ++ "\n");
+          } else {
+            print("  ERROR  countermodel failed verification\n");
+          };
+        };
+      };
+    };
+    .() { print("  VALID  closed leaves " ++ int_to_string(closed) ++ "\n") };
+  };
+}
+
+pub fn prove(root: Sequent) {
+  print(heading(root) ++ "\n");
+  search(root, schedule("*", root, v.empty(), widen_sum(())), 0);
+}

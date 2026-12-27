@@ -1,0 +1,6 @@
+/// Host types for the macro library.
+mod macros/types;
+
+import probe as _rehost_hahcgpgcgf;
+
+pub type Bool = _rehost_hahcgpgcgf.Bool;

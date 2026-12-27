@@ -1,0 +1,34 @@
+mod network;
+
+import macros/row_macros { macro select }
+import testapi { type Array; type I32; type String }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_push as push;
+}
+
+pub type Service = { Name: String; Requires: Array[I32] };
+
+pub type Graph = Array[Service];
+
+pub fn create() -> Graph { empty() }
+
+pub fn service(graph: Graph, name: String) -> I32 {
+  let id = len(graph);
+  push(graph, (Name.mk(name), Requires.mk(empty())));
+  id;
+}
+
+pub fn name(graph: Graph, id: I32) -> String {
+  get(graph, id).>select { Name.get };
+}
+
+pub fn inputs(graph: Graph, id: I32) -> Array[I32] {
+  get(graph, id).>select { Requires.get };
+}
+
+pub fn needs(graph: Graph, service_id: I32, dependency: I32) {
+  push(inputs(graph, service_id), dependency);
+}

@@ -54,5 +54,5 @@ bridge {
   core;
   list;
   macros/testapi;
-  macros/control;
+  macros/types;
 }

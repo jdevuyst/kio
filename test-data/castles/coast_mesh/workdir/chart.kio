@@ -1,0 +1,41 @@
+mod chart;
+
+import lattice as g;
+import numbers { op _ + _; op _ - _; op _ <= _ }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+
+fn append[T](items: Array[T], item: T) -> Array[T] { a.array_push(items, item); items }
+
+op_var [] { foldl append a.array_make_empty }
+
+pub type Chart = Array[Array[I32]];
+
+pub fn heights() -> Chart {
+  [
+    , [3, 3, 0, 0, 0, 0, 0, 2, 3, 3, 3, 0, 0]
+    , [3, 3, 3, 3, 3, 3, 3, 0, 0, 0, 3, 0, 0]
+    , [3, 0, 0, 0, 0, 0, 3, 0, 0, 3, 3, 0, 0]
+    , [3, 0, 0, 0, 0, 0, 3, 0, 0, 3, 0, 3, 3]
+    , [3, 0, 3, 3, 0, 0, 3, 1, 1, 3, 3, 3, 3]
+    , [3, 0, 3, 2, 0, 0, 3, 0, 0, 3, 0, 0, 3]
+    , [3, 0, 0, 1, 0, 0, 3, 0, 0, 3, 3, 3, 3]
+    , [3, 3, 3, 2, 3, 3, 3, 0, 0, 0, 0, 0, 0]
+    ];
+}
+
+pub fn expose(chart: Chart, tide: I32) -> g.Field[Bool] {
+  let width = a.array_len(a.array_get(chart, 0));
+  let height = a.array_len(chart);
+  let sea = g.filled((width + 2, height + 2), .f[Bool]);
+  g.fold (
+    , (width, height)
+    , sea
+    , .(field, point) {
+        let .(x, y) = point;
+        let row = a.array_get(chart, (height - 1) - y);
+        g.write(field, (x + 1, y + 1), tide <= a.array_get(row, x));
+        field;
+      }
+    );
+}

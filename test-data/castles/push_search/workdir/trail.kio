@@ -1,0 +1,33 @@
+mod trail;
+
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array }
+import testapi/array { fn array_make_empty as empty; fn array_push as push }
+import testapi/iter { fn loop }
+import warehouse { type Direction }
+
+pub type Step = { Walk: Direction } | { Shove: Direction };
+
+pub rec type { Path: (Step & Path) | . }
+
+pub fn start() -> Path { Path.mk(widen_sum(())) }
+
+pub fn walk(path: Path, direction: Direction) -> Path {
+  let step = widen_sum(Walk.mk(direction))[Step];
+  Path.mk(widen_sum((step, path)));
+}
+
+pub fn shove(path: Path, direction: Direction) -> Path {
+  let step = widen_sum(Shove.mk(direction))[Step];
+  Path.mk(widen_sum((step, path)));
+}
+
+rec(loop) fn unwind(path: Path, stack: Array[Step]) -> Array[Step] {
+  match (Path.get(path)) {
+    .(step: Step, prior: Path) { push(stack, step); recur unwind(prior, stack) };
+    .() { stack };
+  };
+}
+
+pub fn reverse_steps(path: Path) -> Array[Step] { unwind(path, empty[Step]()) }

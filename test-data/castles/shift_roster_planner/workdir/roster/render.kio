@@ -27,6 +27,8 @@ import testapi/io { fn print }
 import testapi/iter { fn loop }
 import testapi/text { fn string_concat }
 
+op _ ++ __ { impl string_concat }
+
 fn cat3(a: String, b: String, c: String) -> String { string_concat(a, string_concat(b, c)) }
 
 fn cat5(a: String, b: String, c: String, d: String, e: String) -> String {
@@ -34,10 +36,7 @@ fn cat5(a: String, b: String, c: String, d: String, e: String) -> String {
 }
 
 fn cat7(a: String, b: String, c: String, d: String, e: String, f: String, g: String) -> String {
-  string_concat (
-    , a
-    , string_concat(b, string_concat(c, string_concat(d, string_concat(e, string_concat(f, g)))))
-    );
+  a ++ b ++ c ++ d ++ e ++ f ++ g;
 }
 
 fn bool_word(value: Bool) -> String { bool_to_string(value) }

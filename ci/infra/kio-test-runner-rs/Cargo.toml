@@ -127,7 +127,7 @@ required-features = ["dyn-load-prime"]
 # the package module emitted by `kio build js` has no imports of its
 # own, so a loader implementation isn't needed at runtime, but the
 # Module APIs are gated behind this feature.
-rquickjs = { version = "0.11", features = ["loader"], optional = true }
+rquickjs = { version = "0.15", features = ["loader"], optional = true }
 tempfile = { version = "3", optional = true }
 # blake3 keys the shared content-addressed build cache
 # (`src/shared/build_cache/`). Cryptographic-grade collision

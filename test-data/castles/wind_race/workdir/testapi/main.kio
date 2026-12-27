@@ -1,0 +1,42 @@
+mod testapi/main;
+
+import chart as c;
+import helm {
+  type Entry;
+  fn beat;
+  fn hold;
+  fn port;
+  fn race;
+  fn run;
+  fn starboard;
+  fn tack;
+  op __ >> _;
+}
+import results as r;
+import testapi { type String }
+import testapi/io { fn print }
+
+fn heat(title: String, course: c.Course, kite: Entry, swift: Entry) {
+  print(title);
+  let a = r.record(race(course, "Kite", kite));
+  let b = r.record(race(course, "Swift", swift));
+  r.verdict(a, b);
+}
+
+pub fn main() {
+  print("B beat / R run / H hold / T tack   P port / S starboard\n");
+  print (
+    , "Start after tick 1. Times and crossing positions in sixths, penalties in "
+      "ticks.\n"
+    );
+  let dash = hold() >> beat(4) >> run(3);
+  let zigzag = hold() >> beat(2) >> tack() >> beat(2) >> run(3);
+  heat("Heat 1 / Estuary\n", c.estuary(), (-2, port(), dash), (0, starboard(), zigzag));
+  let recover = hold() >> beat(4) >> run(1) >> tack() >> beat(2) >> run(3);
+  let restart = beat(1) >> run(1) >> beat(2) >> tack() >> beat(3) >> run(3);
+  heat("Heat 2 / Narrows\n", c.narrows(), (-3, port(), recover), (0, starboard(), restart));
+  let pause = hold() >> beat(4) >> hold() >> run(3);
+  heat("Heat 3 / Narrows\n", c.narrows(), (1, starboard(), pause), (-1, port(), zigzag));
+  let early_tack = beat(1) >> run(1) >> beat(1) >> tack() >> beat(3) >> run(3);
+  heat("Heat 4 / Estuary\n", c.estuary(), (0, port(), dash), (-3, starboard(), early_tack));
+}

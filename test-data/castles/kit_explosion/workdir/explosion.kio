@@ -1,0 +1,85 @@
+mod explosion;
+
+import catalog as c;
+import dict/dict as d;
+import inventory as inv;
+import list/core as cells;
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import numbers { fn compare; fn minimum; op _ * _; op _ + __; op _ == _ }
+import result/result as r;
+import testapi { type I32; type String }
+import testapi/arith { fn eq_i32 }
+import testapi/iter { fn loop }
+
+pub type Request = { Item: String; Required: I32; Due: I32; Offers: cells.List[c.Offer] };
+
+pub type Orders = d.Dict[I32][Request];
+
+pub type State = inv.Book & Orders;
+
+type Path = cells.List[I32];
+
+type { Task: c.Line & Path }
+
+type Pending = cells.List[Task];
+
+fn expand(lines: cells.List[c.Line], times: I32, path: Path, rest: Pending) -> Pending {
+  lists.foldr (
+    , .(line: c.Line, tail: Pending) {
+        let .(sku, qty) = line.>select { c.Sku.get; c.Units.get };
+        cells.cons(Task.mk(c.line(sku, qty * times), path), tail);
+      }
+    , rest
+    , lines
+    );
+}
+
+fn procure(orders: Orders, sku: I32, name: String, need: I32, day: I32, supply: c.Purchase) -> Orders {
+  let initial = (Item.mk(name), Required.mk(0), Due.mk(day), Offers.mk(c.Purchase.get(supply)));
+  let .(item, count, due, offers) = d.get_or(compare, orders, sku, initial);
+  let merged =
+    (item, Required.mk(Required.get(count) + need), Due.mk(minimum(Due.get(due), day)), offers);
+  d.insert(compare, orders, sku, merged);
+}
+
+rec(loop) fn walk(catalog: c.Catalog, day: I32, pending: Pending, book: inv.Book, orders: Orders) -> r.Result[State][c.Failure] {
+  match (cells.uncons(pending)) {
+    .(task: Task, rest: Pending) {
+      let .(line, path) = Task.get(task);
+      let .(sku, demand) = line.>select { c.Sku.get; c.Units.get };
+      let branch = cells.cons(sku, path);
+      if (lists.elem(eq_i32, sku, path)) {
+        r.err(widen_sum(c.Cycle.mk(lists.reverse(branch))));
+      } else match (d.get(compare, catalog, sku)) {
+        .(part: c.Part) {
+          let .(name, source) = c.Part.get(part);
+          let .(reserved, net) = inv.reserve(book, sku, name, demand);
+          if (net == 0) {
+            recur walk(catalog, day, rest, reserved, orders);
+          } else match (source) {
+            .(kit: c.Assemble) {
+              let children = expand(c.Assemble.get(kit), net, branch, rest);
+              recur walk(catalog, day, children, reserved, orders);
+            };
+            .(supply: c.Purchase) {
+              let updated = procure(orders, sku, name, net, day, supply);
+              recur walk(catalog, day, rest, reserved, updated);
+            };
+          };
+        };
+        .() { r.err(widen_sum(c.Missing.mk(lists.reverse(branch)))) };
+      };
+    };
+    .() { r.ok((book, orders)) };
+  };
+}
+
+pub fn apply(catalog: c.Catalog, order: c.Order, state: State) -> r.Result[State][c.Failure] {
+  let .(day, lines) = order.>select { c.Deadline.get; c.Lines.get };
+  let pending = expand(lines, 1, cells.nil[_], cells.nil[_]);
+  walk(catalog, day, pending, state);
+}

@@ -1,0 +1,95 @@
+mod input;
+
+import list/core as cells;
+import list/list as lists;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro record }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn leq_i32 as leq; fn lt_i32 as lt; fn sub_i32 as sub }
+import testapi/fmt as fmt;
+import testapi/io as io;
+import testapi/iter { fn loop }
+import testapi/text as text;
+import timetable as t;
+
+fn field() -> String {
+  match (io.read_ascii_line()) {
+    .(value: String) { value };
+    .() { "" };
+  };
+}
+
+fn number() -> I32 {
+  match (fmt.string_to_int(field())) {
+    .(value: I32) { value };
+    .() { sub(0, 1) };
+  };
+}
+
+fn named(s: String) -> Bool { not(text.string_eq(s, "")) }
+
+fn minute(n: I32) -> Bool { leq(0, n) && lt(n, 1440) }
+
+rec(loop) fn read_schedule(remaining: I32, last_departure: I32, seen: t.Schedule) ->
+  | t.Schedule
+  | .
+  {
+  if (leq(remaining, 0)) {
+    widen_sum(lists.reverse(seen));
+  } else {
+    let boat = field();
+    let pier = field();
+    let depart = number();
+    let landing = field();
+    let arrival = number();
+    let valid = named(boat)
+                  && named(pier)
+                  && named(landing)
+                  && leq(last_departure, depart)
+                  && lt(depart, arrival)
+                  && minute(arrival);
+    let .(sailing: t.Sailing) = record {
+      t.Boat.mk(boat);
+      t.Depart_from.mk(pier);
+      t.Leaves.mk(depart);
+      t.Arrive_at.mk(landing);
+      t.Docks.mk(arrival);
+    };
+    if (valid && t.follows(seen, sailing)) {
+      recur read_schedule(sub(remaining, 1), depart, cells.cons(sailing, seen));
+    } else {
+      widen_sum(());
+    };
+  };
+}
+
+pub fn timetable() -> t.Schedule | . {
+  let count = number();
+  if (lt(count, 0)) { widen_sum(()) } else { read_schedule(count, 0, cells.nil[_]) };
+}
+
+pub type Query = { Invalid: . } | t.Request | .;
+
+pub fn query() -> Query {
+  match (io.read_ascii_line()) {
+    .(from: String) {
+      let to = field();
+      let ready = number();
+      let minimum = number();
+      if (not(named(from) && named(to)) || not(minute(ready) && minute(minimum))) {
+        widen_sum(Invalid.mk(()));
+      } else {
+        let .(request: t.Request) = record {
+          t.Origin.mk(from);
+          t.Destination.mk(to);
+          t.Ready.mk(ready);
+          t.Minimum_change.mk(minimum);
+        };
+        widen_sum(request);
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}

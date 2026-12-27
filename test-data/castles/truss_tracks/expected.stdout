@@ -1,0 +1,63 @@
+TRACK WORKS  . rock  ~ clay  x gap
+  <> and ^v sleepers   <-> and ^|v bridges
+  aligned seams per cut  . zero  ! one  * two
+
+[Needle] 3 x 7
+  ..~.~~.
+  ..x....
+  ~.~...~
+  legal 41   minimum 55   optimal 1
+  #1   stock 51 + packing 0 + seams 4   verified
+    ^<><><>
+    v<->^<>
+    <><>v<>
+     !..!*.
+  #2 outside optimal ranks
+
+[Clay Bend] 3 x 9
+  ~...~..~.
+  x.......x
+  ....x..~.
+  legal 40   minimum 76   optimal 5
+  #1   stock 66 + packing 2 + seams 8   verified
+    ^^<><><>^
+    |v<><><>|
+    v<><-><>v
+     *!.!.*.*
+  #3   stock 64 + packing 2 + seams 10   verified
+    ^^^^<><>^
+    |vvv<><>|
+    v<><-><>v
+     *!*!.*.*
+  #5   stock 64 + packing 2 + seams 10   verified
+    ^<>^<><>^
+    |^^v<><>|
+    vvv<-><>v
+     *!*!.*.*
+
+[Iron Wash] 3 x 16
+  ................
+  x..............x
+  ................
+  legal 7953   minimum 128   optimal 1458
+  #1   stock 117 + packing 0 + seams 11   verified
+    ^^<><><><><><>^^
+    |v<><><><><><>v|
+    v<><><><><><><>v
+     *!.!.!.!.!.!.!*
+  #938   stock 109 + packing 0 + seams 19   verified
+    ^<><><>^^<><>^^^
+    |^<>^^^vv^<>^vv|
+    vv<>vvv<>v<>v<>v
+     *!.!*!*!*!.!*!*
+  #1458   stock 105 + packing 0 + seams 23   verified
+    ^<><><><><><><>^
+    |^^^^^^^^^^^^^^|
+    vvvvvvvvvvvvvvvv
+     *!*!*!*!*!*!*!*
+
+[Split Cut] 3 x 8
+  ..x.....
+  ........
+  ..x.....
+  no rebuild

@@ -3,13 +3,13 @@ mod float_signal_filter/scoring;
 import testapi { type F64 }
 import testapi/arith { fn add_f64; fn mul_f64; fn sub_f64 }
 
+op __ + _ { impl add_f64 }
+
 fn square(value: F64) -> F64 { mul_f64(value, value) }
 
 fn residual(raw: F64, smoothed: F64) -> F64 { sub_f64(raw, smoothed) }
 
-fn sum5(a: F64, b: F64, c: F64, d: F64, e: F64) -> F64 {
-  add_f64(add_f64(add_f64(add_f64(a, b), c), d), e);
-}
+fn sum5(a: F64, b: F64, c: F64, d: F64, e: F64) -> F64 { a + b + c + d + e }
 
 fn weighted_level(s0: F64, s1: F64, s2: F64, s3: F64, s4: F64) -> F64 {
   sum5 (
@@ -34,8 +34,11 @@ fn roughness(raw: F64 & F64 & F64 & F64 & F64, smoothed: F64 & F64 & F64 & F64 &
 }
 
 pub fn score_report(calibrated: F64 & F64 & F64 & F64 & F64, smoothed: F64 & F64 & F64 & F64 & F64) ->
-  F64 & F64 & F64 & F64
-   {
+  & F64
+  & F64
+  & F64
+  & F64
+  {
   let .(s0: F64, s1: F64, s2: F64, s3: F64, s4: F64) = smoothed;
   let level = weighted_level(s0, s1, s2, s3, s4);
   let rough = roughness(calibrated, smoothed);

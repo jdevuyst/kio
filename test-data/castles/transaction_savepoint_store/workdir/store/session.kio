@@ -16,6 +16,8 @@ import testapi/io as io;
 import testapi/iter { fn loop }
 import testapi/text as text;
 
+op _ ++ __ { impl text.string_concat }
+
 type Session = {
   Database: tx.State;
   Frozen: cells.List[audit.Frozen];
@@ -28,27 +30,15 @@ fn print_reply(number: I32, reply: tx.Reply, ok: Bool) {
   let state = reply.>select { tx.Updated.get };
   let .(prefix: String) = if (reply.>select { tx.Successful.get }) { " OK " } else { " ERROR " };
   io.print (
-    , text.string_concat (
-        , fmt.int_to_string(number)
-        , text.string_concat (
-            , text.string_concat(prefix, reply.>select { tx.Message.get })
-            , text.string_concat (
-                , text.string_concat (
-                    , " | revision="
-                    , fmt.int_to_string (
-                        , state.>select { tx.Working.get }.>select { history.Head.get }
-                        )
-                    )
-                , text.string_concat (
-                    , text.string_concat(" values=", history.view(state.>select { tx.Working.get }))
-                    , text.string_concat (
-                        , text.string_concat(" savepoints=", tx.point_names(state))
-                        , text.string_concat(" audit=", text.string_concat(audit.status(ok), "\n"))
-                        )
-                    )
-                )
-            )
-        )
+    , fmt.int_to_string(number)
+        ++ (prefix ++ reply.>select { tx.Message.get })
+        ++ (" | revision="
+              ++ fmt.int_to_string(state.>select { tx.Working.get }.>select { history.Head.get }))
+        ++ (" values=" ++ history.view(state.>select { tx.Working.get }))
+        ++ (" savepoints=" ++ tx.point_names(state))
+        ++ " audit="
+        ++ audit.status(ok)
+        ++ "\n"
     );
 }
 
@@ -104,34 +94,13 @@ fn finish(session: Session) {
   let state = session.>select { Database.get };
   print_snapshots(lists.reverse(session.>select { Frozen.get }));
   io.print (
-    , text.string_concat (
-        , text.string_concat (
-            , "summary operations="
-            , fmt.int_to_string(session.>select { Operations.get })
-            )
-        , text.string_concat (
-            , text.string_concat(" rejected=", fmt.int_to_string(session.>select { Rejected.get }))
-            , text.string_concat (
-                , text.string_concat (
-                    , " commits="
-                    , fmt.int_to_string(state.>select { tx.Commits.get })
-                    )
-                , text.string_concat (
-                    , text.string_concat (
-                        , " allocated-revisions="
-                        , fmt.int_to_string(state.>select { tx.Clock.get })
-                        )
-                    , text.string_concat (
-                        , " audit-failures="
-                        , text.string_concat (
-                            , fmt.int_to_string(session.>select { Failures.get })
-                            , "\n"
-                            )
-                        )
-                    )
-                )
-            )
-        )
+    , ("summary operations=" ++ fmt.int_to_string(session.>select { Operations.get }))
+        ++ (" rejected=" ++ fmt.int_to_string(session.>select { Rejected.get }))
+        ++ (" commits=" ++ fmt.int_to_string(state.>select { tx.Commits.get }))
+        ++ (" allocated-revisions=" ++ fmt.int_to_string(state.>select { tx.Clock.get }))
+        ++ " audit-failures="
+        ++ fmt.int_to_string(session.>select { Failures.get })
+        ++ "\n"
     );
   io.print (
     , history.view(state.>select { tx.Committed.get })

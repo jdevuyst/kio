@@ -1,0 +1,196 @@
+mod verify;
+
+import blocks { type Block; type Sites }
+import forest as f;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import network as net;
+import numbers { fn range; op _ + _; op _ - _; op _ < _; op _ == _ }
+import routing as routes;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_filled as filled;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+rec(loop) fn flood (
+  , pipes: Array[net.Pipe]
+  , failed: I32
+  , wet: Array[Bool]
+  , cursor: I32
+  , changed: Bool
+  ) {
+  if (cursor < len(pipes)) {
+    let .(a, b) = get(pipes, cursor);
+    let open = not((a == failed) || (b == failed));
+    if (open && get(wet, a) && not(get(wet, b))) {
+      set(wet, b, .t);
+      recur flood(pipes, failed, wet, cursor + 1, .t);
+    } else if (open && get(wet, b) && not(get(wet, a))) {
+      set(wet, a, .t);
+      recur flood(pipes, failed, wet, cursor + 1, .t);
+    } else {
+      recur flood(pipes, failed, wet, cursor + 1, changed);
+    };
+  } else if (changed) {
+    recur flood(pipes, failed, wet, 0, .f);
+  } else {
+    ();
+  };
+}
+
+fn components(graph: net.Graph, failed: I32) -> Array[I32] {
+  let pipes = graph.>select { net.Pipes.get };
+  let n = net.size(graph);
+  let labels = filled[I32](n, -1);
+  range (
+    , 0
+    , n
+    , .(start) {
+        if (not(start == failed) && (get(labels, start) < 0)) {
+          let wet = filled[Bool](n, .f);
+          set(wet, start, .t);
+          flood(pipes, failed, wet, 0, .f);
+          range (
+            , 0
+            , n
+            , .(site) {
+                if (get(wet, site)) { set(labels, site, start) } else { () };
+              }
+            );
+        } else {
+          ();
+        };
+      }
+    );
+  labels;
+}
+
+rec(loop) fn follow (
+  , graph: net.Graph
+  , route: f.Trail
+  , failed: I32
+  , here: I32
+  , goal: I32
+  , cursor: I32
+  ) -> Bool {
+  if (here == failed) {
+    .f;
+  } else if (cursor < len(route)) {
+    let .(a, b) = net.endpoints(graph, get(route, cursor));
+    if (a == here) {
+      recur follow(graph, route, failed, b, goal, cursor + 1);
+    } else if (b == here) {
+      recur follow(graph, route, failed, a, goal, cursor + 1);
+    } else {
+      .f;
+    };
+  } else {
+    here == goal;
+  };
+}
+
+rec(loop) fn side (
+  , sites: Array[I32]
+  , failed: I32
+  , labels: Array[I32]
+  , expected: I32
+  , pos: I32
+  , found: Bool
+  ) -> Bool {
+  if (pos < len(sites)) {
+    let site = get(sites, pos);
+    if (site == failed) {
+      recur side(sites, failed, labels, expected, pos + 1, .t);
+    } else if (get(labels, site) == expected) {
+      recur side(sites, failed, labels, expected, pos + 1, found);
+    } else {
+      .f;
+    };
+  } else {
+    found && (1 < len(sites));
+  };
+}
+
+fn joins(blocks: Array[Block], block: I32, failed: I32, labels: Array[I32], site: I32) -> Bool {
+  let sites = get(blocks, block).>select { Sites.get };
+  side(sites, failed, labels, get(labels, site), 0, .f);
+}
+
+pub type System = {
+  Network: net.Graph;
+  Blocks: Array[Block];
+  Index: f.Forest;
+  Baseline: Array[I32];
+};
+
+pub fn prepare(graph: net.Graph, blocks: Array[Block], index: f.Forest) -> System {
+  (graph.>Network.mk, blocks.>Blocks.mk, index.>Index.mk, components(graph, -1).>Baseline.mk);
+}
+
+fn assess(system: System, start: I32, goal: I32, failed: I32, labels: Array[I32]) -> Bool & Bool {
+  let .(graph, blocks, index, roots) =
+    system.>select { Network.get; Blocks.get; Index.get; Baseline.get };
+  let endpoint = (start == failed) || (goal == failed);
+  let before = get(roots, start) == get(roots, goal);
+  let after = not(endpoint) && (get(labels, start) == get(labels, goal));
+  match (f.plan(index, start, goal, failed)) {
+    .(_off: f.Offline) { (.f, endpoint) };
+    .(separate: f.Separate) {
+      let .(a, b) = separate.>f.Separate.get;
+      let original = (a == get(roots, start)) && (b == get(roots, goal));
+      (.f, original && not(endpoint) && not(before) && not(after));
+    };
+    .(cut: f.Cut) {
+      let .(left, right) = cut.>f.Cut.get;
+      let n = net.size(graph);
+      let split = not(endpoint) && before && not(after);
+      let left_ok = joins(blocks, left - n, failed, labels, start);
+      let right_ok = joins(blocks, right - n, failed, labels, goal);
+      (.t, split && left_ok && right_ok);
+    };
+    .(supply: f.Supply) {
+      let .(found, route) = routes.pipes(graph, blocks, supply.>f.Supply.get, failed);
+      (.f, before && after && found && follow(graph, route, failed, start, goal, 0));
+    };
+  };
+}
+
+pub type Tally = { Checked: I32; Lost: I32; Errors: I32 };
+
+fn record(tally: Tally, (cut: Bool, valid: Bool)) -> Tally {
+  let .(checked, lost, errors) = tally.>select { Checked.get; Lost.get; Errors.get };
+  (
+    , Checked.mk(checked + 1)
+    , Lost.mk(if (cut) { lost + 1 } else { lost })
+    , Errors.mk(if (valid) { errors } else { errors + 1 })
+    );
+}
+
+rec(loop) fn pairs (
+  , system: System
+  , failed: I32
+  , labels: Array[I32]
+  , start: I32
+  , goal: I32
+  , tally: Tally
+  ) -> Tally {
+  if (start == len(labels)) {
+    tally;
+  } else if (goal == len(labels)) {
+    recur pairs(system, failed, labels, start + 1, start + 1, tally);
+  } else {
+    let result = assess(system, start, goal, failed, labels);
+    recur pairs(system, failed, labels, start, goal + 1, record(tally, result));
+  };
+}
+
+pub fn audit(system: System, failed: I32) -> Tally {
+  let graph = system.>select { Network.get };
+  let labels = components(graph, failed);
+  pairs(system, failed, labels, 0, 0, (Checked.mk(0), Lost.mk(0), Errors.mk(0)));
+}

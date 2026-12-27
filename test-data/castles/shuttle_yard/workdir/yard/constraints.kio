@@ -1,0 +1,75 @@
+mod yard/constraints;
+
+import list/core { type List; fn cons; fn nil }
+import list/list { fn foldl }
+import macros/control { fn not; macro if }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32 }
+import testapi/iter { fn loop }
+import yard/operations { op _ + __; op _ - _; op _ < _; op _ == _ }
+import yard/timetable {
+  type Board;
+  type Position;
+  fn change;
+  fn first;
+  fn read_at;
+  fn second;
+  fn third;
+}
+
+pub type Event = Position & Position;
+
+pub type Edge = Event & Event & I32;
+
+pub type Rules = List[Edge];
+
+fn route(train: Position, rest: Rules) -> Rules {
+  let start = (train, first());
+  let middle = (train, second());
+  let finish = (train, third());
+  cons((start, middle, 3), cons((middle, finish, 2), rest));
+}
+
+pub fn initial(one_first: Bool) -> Rules {
+  let one = (first(), second());
+  let two = (second(), second());
+  let order = if (one_first) { (one, two, 1[I32]) } else { (two, one, 1[I32]) };
+  route(first(), route(second(), route(third(), cons(order, nil[_]))));
+}
+
+pub fn time(board: Board, (train: Position, leg: Position)) -> I32 {
+  read_at(leg, read_at(train, board));
+}
+
+fn push(board: Board, (train: Position, leg: Position), tick: I32) -> Board {
+  let before = read_at(train, board);
+  change(train, change(leg, tick, before), board);
+}
+
+type Pass = Board & Bool;
+
+fn relax((board: Board, changed: Bool), (source: Event, target: Event, gap: I32)) -> Pass {
+  let required = time(board, source) + gap;
+  if (time(board, target) < required) {
+    (push(board, target, required), .t);
+  } else {
+    (board, changed);
+  };
+}
+
+pub type { Schedule: Board }
+
+// A change on the ninth pass needs a path longer than eight edges
+// through nine departures. Its repeated event has gained time.
+rec(loop) fn settle(remaining: I32, rules: Rules, board: Board) -> Schedule | . {
+  let .(next, changed) = foldl(relax, (board, .f), rules);
+  if (not(changed)) {
+    widen_sum(Schedule.mk(next));
+  } else if (remaining == 1) {
+    widen_sum(());
+  } else {
+    recur settle(remaining - 1, rules, next);
+  };
+}
+
+pub fn propagate(earliest: Board, rules: Rules) -> Schedule | . { settle(9, rules, earliest) }

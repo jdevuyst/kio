@@ -1,0 +1,99 @@
+mod regions;
+
+import lattice as g;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import numbers { op _ + _; op _ - _; op _ == _ }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Labels = g.Field[I32];
+
+pub type Survey = { Islands: I32; Lakes: I32; Area: I32; Perimeter: I32 };
+
+rec(loop) fn drain(pending: Array[g.Point], dry: Bool, visit: g.Point -> .) {
+  match (a.array_pop_back(pending)) {
+    .(x: I32, y: I32) {
+      visit(x + 1, y);
+      visit(x, y + 1);
+      visit(x - 1, y);
+      visit(x, y - 1);
+      if (dry) {
+        ();
+      } else {
+        visit(x + 1, y + 1);
+        visit(x + 1, y - 1);
+        visit(x - 1, y + 1);
+        visit(x - 1, y - 1);
+      };
+      recur drain(pending, dry, visit);
+    };
+    .() { () };
+  };
+}
+
+fn fill(mask: g.Field[Bool], labels: Labels, start: g.Point, id: I32, dry: Bool) {
+  let pending = a.array_make_empty[g.Point]();
+  let visit =
+    .(point: g.Point) {
+      if (g.inside(g.extent(mask), point) && (g.read(labels, point) == 0)) {
+        let exposed = g.read(mask, point);
+        let same = if (dry) { exposed } else { not(exposed) };
+        if (same) { g.write(labels, point, id); a.array_push(pending, point) } else { () };
+      } else {
+        ();
+      };
+    };
+  visit(start);
+  drain(pending, dry, visit);
+}
+
+fn classify(mask: g.Field[Bool], labels: Labels) -> I32 & I32 {
+  g.fold (
+    , g.extent(mask)
+    , (0, 0)
+    , .(counts, point) {
+        let .(land, water) = counts;
+        if (g.read(labels, point) == 0) {
+          if (g.read(mask, point)) {
+            fill(mask, labels, point, land + 1, .t);
+            (land + 1, water);
+          } else {
+            fill(mask, labels, point, 0 - (water + 1), .f);
+            (land, water + 1);
+          };
+        } else {
+          counts;
+        };
+      }
+    );
+}
+
+fn shared(mask: g.Field[Bool], point: g.Point) -> I32 {
+  if (g.read(mask, point)) { 2 } else { 0 };
+}
+
+fn measure(mask: g.Field[Bool]) -> I32 & I32 {
+  g.fold (
+    , g.extent(mask)
+    , (0, 0)
+    , .(counts, point) {
+        let .(area, perimeter) = counts;
+        let .(x, y) = point;
+        if (g.read(mask, point)) {
+          let internal = shared(mask, (x - 1, y)) + shared(mask, (x, y - 1));
+          (area + 1, (perimeter + 4) - internal);
+        } else {
+          counts;
+        };
+      }
+    );
+}
+
+pub fn survey(mask: g.Field[Bool]) -> Labels & Survey {
+  let labels = g.filled(g.extent(mask), 0[I32]);
+  let .(land, water) = classify(mask, labels);
+  let .(area, perimeter) = measure(mask);
+  (labels, (Islands.mk(land), Lakes.mk(water - 1), Area.mk(area), Perimeter.mk(perimeter)));
+}

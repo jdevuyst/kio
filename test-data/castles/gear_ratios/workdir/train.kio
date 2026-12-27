@@ -1,0 +1,38 @@
+mod train;
+
+import testapi { type I128; type I64; type String; type U64 }
+import testapi/arith as arith;
+
+pub type Trim = I64 & I128;
+
+pub type Reading = String & I64 & I128;
+
+pub type Shaft = (U64 & U64) & Reading & Reading;
+
+pub type Drive[A] = Shaft -> A;
+
+pub type Section = Drive[Shaft];
+
+fn correct((run: String, phase: I64, time: I128), (ticks: I64, delay: I128)) -> Reading {
+  (run, arith.add_i64(phase, ticks), arith.add_i128(time, delay));
+}
+
+pub fn mesh(driver: U64, driven: U64, cw: Trim, ccw: Trim) -> Section {
+  .(shaft) {
+    let .((n, d), clockwise, counterclockwise) = shaft;
+    let ratio = (arith.mul_u64(n, driver), arith.mul_u64(d, driven));
+    (ratio, correct(counterclockwise, cw), correct(clockwise, ccw));
+  };
+}
+
+pub fn series[A](section: Section, next: Drive[A]) -> Drive[A] {
+  .(shaft) { next(section(shaft)) };
+}
+
+pub fn tap[A](next: Drive[A]) -> Drive[Shaft & A] {
+  .(shaft) { (shaft, next(shaft)) };
+}
+
+pub fn split[A][B](left: Drive[A], right: Drive[B]) -> Drive[A & B] {
+  .(shaft) { (left(shaft), right(shaft)) };
+}

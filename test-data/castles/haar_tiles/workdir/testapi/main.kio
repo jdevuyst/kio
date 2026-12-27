@@ -1,0 +1,71 @@
+mod testapi/main;
+
+import haar as h;
+import testapi { type F64; type String }
+import testapi/fmt as fmt;
+import testapi/io { fn print }
+
+// Swapping the middle two pairs converts rows to quadrants and quadrants back to rows.
+fn weave(a: h.Block, b: h.Block) -> h.Block & h.Block {
+  let .(a1, a2, a3, a4) = a;
+  let .(b1, b2, b3, b4) = b;
+  ((a1, a2, b1, b2), (a3, a4, b3, b4));
+}
+
+fn retile(a: h.Block, b: h.Block, c: h.Block, d: h.Block) -> h.Tile {
+  let .(first, second) = weave(a, b);
+  let .(third, fourth) = weave(c, d);
+  (first, second, third, fourth);
+}
+
+fn number(value: F64) { print(fmt.f64_to_string(value)) }
+
+fn triple(x: F64, y: F64, xy: F64) {
+  number(x);
+  print(" ");
+  number(y);
+  print(" ");
+  number(xy);
+  print("\n");
+}
+
+fn line(a: F64, b: F64, c: F64, d: F64) { number(a); print(" "); triple(b, c, d) }
+
+fn raster(label: String, image: h.Tile) {
+  print(label);
+  let .(a, b, c, d) = retile(image);
+  line(a);
+  line(b);
+  line(c);
+  line(d);
+}
+
+fn display(name: String, image: h.Tile) {
+  let .(encode, decode) = h.transform();
+  let pyramid = encode(retile(image));
+  let .(coarse, (nw, ne, sw, se)) = h.Pyramid.get(pyramid);
+  print(name);
+  print(" coarse (mean x y xy)\n");
+  line(coarse);
+  print("fine (x y xy) NW NE SW SE\n");
+  triple(nw);
+  triple(ne);
+  triple(sw);
+  triple(se);
+  let preview = h.filter((1.0, 1.0, 1.0), (0.0, 0.0, 0.0));
+  let directional = h.filter((1.0, 0.5, 0.0), (0.0, 1.0, 0.5));
+  raster("reconstructed\n", decode(pyramid));
+  raster("block averages\n", decode(preview(pyramid)));
+  raster("directional mix\n", decode(directional(pyramid)));
+}
+
+pub fn main() {
+  display (
+    , "ridge"
+    , ((1.0, 3.0, 9.0, 11.0), (2.0, 2.0, 8.0, 10.0), (4.0, 6.0, 12.0, 15.0), (5.0, 7.0, 16.0, 19.0))
+    );
+  display (
+    , "impulse"
+    , ((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 16.0, 0.0), (0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0))
+    );
+}

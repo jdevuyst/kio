@@ -1,0 +1,115 @@
+mod layouts;
+
+import macros/control { macro if; op_macro _ || .__ }
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as size;
+  fn array_make_empty as empty;
+  fn array_push as push;
+}
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as is }
+import warehouse as board;
+import warehouse { op _ + _; op _ <= _ }
+
+fn append[T](items: Array[T], value: T) -> Array[T] { push(items, value); items }
+
+op_var [] { foldl append empty }
+
+type Rows = Array[Array[String]];
+
+rec(loop) fn scan(rows: Rows, x: I32, y: I32, tile: String -> .) {
+  if (size(rows) <= y) {
+    ();
+  } else {
+    let row = get(rows, y);
+    if (size(row) <= x) {
+      print("\n");
+      recur scan(rows, 0, y + 1, tile);
+    } else {
+      let mark = get(row, x);
+      print(mark);
+      tile(mark);
+      recur scan(rows, x + 1, y, tile);
+    };
+  };
+}
+
+fn read(rows: Rows) -> board.Floor & board.Start {
+  let walls = empty[Bool]();
+  let goals = empty[I32]();
+  let crates = empty[I32]();
+  let keeper = empty[I32]();
+  scan (
+    , rows
+    , 0
+    , 0
+    , .(mark) {
+        let square = size(walls);
+        push(walls, is(mark, "#"));
+        if (is(mark, ".") || is(mark, "*")) { push(goals, square) } else { () };
+        if (is(mark, "$") || is(mark, "*")) { push(crates, square) } else { () };
+        if (is(mark, "@")) { push(keeper, square) } else { () };
+      }
+    );
+  let floor =
+    (
+      , board.Width.mk(size(get(rows, 0)))
+      , board.Walls.mk(walls)
+      , board.Goals.mk(get(goals, 0), get(goals, 1))
+      );
+  let start = (board.Keeper.mk(get(keeper, 0)), board.Cargo.mk(get(crates, 0), get(crates, 1)));
+  (floor, start);
+}
+
+pub fn turntable() -> board.Floor & board.Start {
+  read (
+    , [
+        , ["#", "#", "#", "#", "#", "#", "#"]
+        , ["#", " ", ".", " ", " ", " ", "#"]
+        , ["#", " ", "$", "$", "#", " ", "#"]
+        , ["#", " ", "#", " ", " ", " ", "#"]
+        , ["#", " ", " ", "@", " ", ".", "#"]
+        , ["#", "#", "#", "#", "#", "#", "#"]
+        ]
+    );
+}
+
+pub fn threshold(from_right: Bool) -> board.Floor & board.Start {
+  let .(west: String, east: String) = if (from_right) { (" ", "@") } else { ("@", " ") };
+  read (
+    , [
+        , ["#", "#", "#", "#", "#", "#", "#", "#"]
+        , ["#", " ", " ", " ", "#", " ", " ", "#"]
+        , ["#", " ", " ", " ", "*", " ", ".", "#"]
+        , ["#", west, "$", " ", "#", " ", east, "#"]
+        , ["#", " ", " ", " ", "#", " ", " ", "#"]
+        , ["#", "#", "#", "#", "#", "#", "#", "#"]
+        ]
+    );
+}
+
+pub fn cutoff() -> board.Floor & board.Start {
+  read (
+    , [
+        , ["#", "#", "#", "#", "#", "#", "#"]
+        , ["#", " ", ".", "#", " ", ".", "#"]
+        , ["#", " ", "$", "$", " ", " ", "#"]
+        , ["#", " ", "@", "#", "#", " ", "#"]
+        , ["#", "#", "#", "#", "#", "#", "#"]
+        ]
+    );
+}
+
+pub fn parked() -> board.Floor & board.Start {
+  read (
+    , [
+        , ["#", "#", "#", "#", "#", "#"]
+        , ["#", " ", "*", "@", " ", "#"]
+        , ["#", " ", " ", "*", " ", "#"]
+        , ["#", "#", "#", "#", "#", "#"]
+        ]
+    );
+}

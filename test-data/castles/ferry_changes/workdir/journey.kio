@@ -1,0 +1,70 @@
+mod journey;
+
+import list/core as cells;
+import list/list as lists;
+import macros/control { macro if }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 as add; fn sub_i32 as sub }
+import testapi/text { fn string_eq as same }
+import timetable as t;
+
+pub type Action = { Board: I32 } | { Stay: I32 } | { Change: I32 };
+
+pub type Step = t.Sailing & Action;
+
+pub type Journey = {
+  Changes: I32;
+  Last_leg: t.Sailing;
+  Last_action: Action;
+  History: cells.List[Step];
+};
+
+pub fn changes(j: Journey) -> I32 {
+  j.>select { Changes.get };
+}
+
+pub fn pier(j: Journey) -> String {
+  let leg = j.>select { Last_leg.get };
+  leg.>select { t.Arrive_at.get };
+}
+
+pub fn boat(j: Journey) -> String {
+  let leg = j.>select { Last_leg.get };
+  leg.>select { t.Boat.get };
+}
+
+pub fn arrival(j: Journey) -> I32 {
+  let leg = j.>select { Last_leg.get };
+  leg.>select { t.Docks.get };
+}
+
+fn trail(j: Journey) -> cells.List[Step] {
+  let last = j.>select { Last_leg.get; Last_action.get };
+  cells.cons(last, j.>select { History.get });
+}
+
+pub fn steps(j: Journey) -> cells.List[Step] { lists.reverse(trail(j)) }
+
+pub fn board(ready: I32, leg: t.Sailing) -> Journey {
+  let wait = sub(leg.>select { t.Leaves.get }, ready);
+  (
+    , Changes.mk(0)
+    , Last_leg.mk(leg)
+    , Last_action.mk(widen_sum(Board.mk(wait)))
+    , History.mk(cells.nil[_])
+    );
+}
+
+pub fn extend(j: Journey, leg: t.Sailing) -> Journey {
+  let .(name, departure) = leg.>select { t.Boat.get; t.Leaves.get };
+  let wait = sub(departure, arrival(j));
+  let .(count: I32, action: Action) =
+    if (same(boat(j), name)) {
+      (changes(j), widen_sum(Stay.mk(wait)));
+    } else {
+      (add(changes(j), 1), widen_sum(Change.mk(wait)));
+    };
+  (Changes.mk(count), Last_leg.mk(leg), Last_action.mk(action), History.mk(trail(j)));
+}

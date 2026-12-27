@@ -1,0 +1,94 @@
+mod report;
+
+import critical as paths;
+import cue as c;
+import ledger as crew;
+import list/core { type List }
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import testapi { type I32; type String }
+import testapi/arith { fn lt_i32; fn sub_i32 }
+import testapi/fmt { fn int_to_string as num }
+import testapi/io { fn print }
+import testapi/text { fn string_concat }
+
+op __ ++ _ { impl string_concat }
+
+pub fn line(text: String) { print(text ++ "\n") }
+
+fn each[A](items: List[A], show: A -> String) {
+  lists.foldl(.(_unit, item) { line(show(item)) }, (), items);
+}
+
+pub fn names(labels: c.Names) -> String {
+  lists.to_string(.(name) { name }, labels);
+}
+
+fn range(start: I32, end: I32) -> String { num(start) ++ "-" ++ num(end) }
+
+fn row(slot: c.Slot, late: c.Plan) -> String {
+  let item = c.task(slot);
+  let name = c.label(item);
+  let span = range(c.start(slot), c.finish(slot));
+  match (c.find(late, name)) {
+    .(limit: c.Slot) {
+      let slack = sub_i32(c.start(limit), c.start(slot));
+      "  " ++ span ++ " " ++ name ++ " " ++ names(c.crews(item)) ++ " slack " ++ num(slack);
+    };
+    .() { "  missing window for " ++ name };
+  };
+}
+
+fn call(entry: crew.Call) -> String {
+  let .(team, first, last, busy, idle, order) =
+    entry.>select {
+      crew.Team.get;
+      crew.First.get;
+      crew.Last.get;
+      crew.Work.get;
+      crew.Idle.get;
+      crew.Sequence.get;
+    };
+  "  "
+    ++ team
+    ++ " "
+    ++ range(first, last)
+    ++ " busy "
+    ++ num(busy)
+    ++ " idle "
+    ++ num(idle)
+    ++ " "
+    ++ names(order);
+}
+
+fn verdict(deadline: I32, end: I32) -> String {
+  if (lt_i32(deadline, end)) {
+    "impossible by " ++ num(deadline) ++ ", short " ++ num(sub_i32(end, deadline));
+  } else {
+    "within " ++ num(deadline) ++ ", spare " ++ num(sub_i32(deadline, end));
+  };
+}
+
+pub fn show(deadline: I32, base: c.Plan, early: c.Plan, late: c.Plan) {
+  let end = c.end_time(early);
+  let bound = c.end_time(base);
+  let .(peak, time) = crew.peak(early);
+  line("Dependencies only, finish " ++ num(bound));
+  each(paths.trace(base, .f), .(text) { "  " ++ text });
+  line (
+    , "Best finish "
+        ++ num(end)
+        ++ ", crew delay "
+        ++ num(sub_i32(end, bound))
+        ++ ", "
+        ++ verdict(deadline, end)
+    );
+  each(early, .(slot) { row(slot, late) });
+  line("Critical paths");
+  each(paths.trace(early, .t), .(text) { "  " ++ text });
+  line("Crew calls, peak " ++ num(peak) ++ " at " ++ num(time));
+  each(crew.calls(early), call);
+  line("Verified");
+}

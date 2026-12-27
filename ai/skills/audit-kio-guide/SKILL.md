@@ -70,6 +70,10 @@ Sweep both authoring files and public guides for workaround language such as
 verdict: a backed idiom, a legitimate boundary, or a hidden compiler defect.
 Never turn a defect into an idiom; follow `AGENTS.md`'s bug and scope rules.
 
+Check that the application workflow distinguishes fetching the macro
+library from importing its macros and points to an arithmetic operator
+example that works with the documented operand types.
+
 Check macro-authoring examples and reusable library owners for unnecessary
 public same-module implementation adapters. Enumerate both `impl` and
 `impl(fills)` declarations, then inspect resolved clients before recommending

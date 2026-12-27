@@ -1,0 +1,6 @@
+/// Host types for the macro library.
+mod macros/types;
+
+import build_rec_group_cloned_elaboration_binders as _rehost_gchfgjgmgefphcgfgdfpghhcgphfhafpgdgmgpgogfgefpgfgmgbgcgphcgbhegjgpgofpgcgjgogegfhchd;
+
+pub type Bool = _rehost_gchfgjgmgefphcgfgdfpghhcgphfhafpgdgmgpgogfgefpgfgmgbgcgphcgbhegjgpgofpgcgjgogegfhchd.Bool;

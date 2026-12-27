@@ -1,0 +1,57 @@
+mod grid/puzzle;
+
+import grid/ops { op _ * _; op _ + _; op _ - _; op _ <= _ }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+
+pub type Clue = Array[I32];
+
+pub type Clues = Array[Clue];
+
+pub type Puzzle = Clues & Clues;
+
+pub type Cell = Bool | .;
+
+pub type Board = Array[Cell];
+
+pub type Line = { Row: I32 } | { Column: I32 };
+
+pub fn width((_: Clues, cols: Clues)) -> I32 { a.array_len(cols) }
+
+pub fn height((rows: Clues, _: Clues)) -> I32 { a.array_len(rows) }
+
+pub fn empty(puzzle: Puzzle) -> Board {
+  a.array_make_filled(width(puzzle) * height(puzzle), widen_sum(()));
+}
+
+pub fn line(puzzle: Puzzle, index: I32) -> Line {
+  if (height(puzzle) <= index) {
+    widen_sum(Column.mk(index - height(puzzle)));
+  } else {
+    widen_sum(Row.mk(index));
+  };
+}
+
+pub fn clue((rows: Clues, cols: Clues), which: Line) -> Clue {
+  match (which) {
+    .(r: Row) { a.array_get(rows, Row.get(r)) };
+    .(c: Column) { a.array_get(cols, Column.get(c)) };
+  };
+}
+
+pub fn length(puzzle: Puzzle, which: Line) -> I32 {
+  match (which) {
+    .(_r: Row) { width(puzzle) };
+    .(_c: Column) { height(puzzle) };
+  };
+}
+
+pub fn address(puzzle: Puzzle, which: Line, offset: I32) -> I32 {
+  match (which) {
+    .(r: Row) { (Row.get(r) * width(puzzle)) + offset };
+    .(c: Column) { (offset * width(puzzle)) + Column.get(c) };
+  };
+}

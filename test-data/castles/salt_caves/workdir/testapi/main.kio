@@ -1,0 +1,52 @@
+mod testapi/main;
+
+import cave/flood as flood;
+import cave/grid as g;
+import cave/ledger as ledger;
+import cave/materials as materials;
+import cave/report as report;
+import macros/control { fn not; macro if }
+import testapi { type Bool; type I32 }
+import testapi/arith { op _ - _; op _ <= _; op __ + _ }
+import testapi/iter { fn loop }
+
+rec(loop) fn run (
+  , cave: g.Cave
+  , initial: ledger.Stock
+  , turn: I32
+  , west: Bool
+  , countdown: I32
+  , outlet: I32
+  , dissolved: I32
+  , drained: flood.Loss
+  ) {
+  if (turn <= 16) {
+    let .(inlet: I32, drift: I32) = if (west) { (3, -1) } else { (9, 1) };
+    let motion = materials.shift(cave, drift);
+    let arrival = flood.inject(cave, inlet);
+    let reactions = materials.corrode(cave);
+    let pumping = g.same(countdown, 1);
+    let loss = if (pumping) { flood.drain(cave, outlet) } else { (0, 0) };
+    let total = ledger.combine(drained, loss);
+    let converted = dissolved + reactions;
+    let remaining = ledger.survey(cave);
+    let ok = ledger.balanced(initial, remaining, turn, converted, total);
+    report.pulse(turn, inlet, motion, arrival, reactions);
+    report.result(if (pumping) { outlet } else { 0 }, loss, remaining, ok);
+    if (pumping) {
+      report.checkpoint(cave, total, converted);
+      recur run(cave, initial, turn + 1, not(west), 4, (g.width() - 1) - outlet, converted, total);
+    } else {
+      recur run(cave, initial, turn + 1, not(west), countdown - 1, outlet, converted, total);
+    };
+  } else {
+    ();
+  };
+}
+
+pub fn main() {
+  let cave = g.excavate();
+  let initial = ledger.survey(cave);
+  report.start(cave, initial);
+  run(cave, initial, 1, .t, 4, 10, 0, (0, 0));
+}

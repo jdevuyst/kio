@@ -13,11 +13,13 @@ import shared/option/list/core {
   fn singleton;
   fn uncons;
 }
-import shared/option/list/macros/control { type Bool as Control_bool; macro if }
+import shared/option/list/macros/control { macro if }
 import shared/option/list/macros/match { macro match }
 import shared/option/list/macros/spine_macros { macro widen_sum }
+import shared/option/list/macros/types { type Bool as Library_bool }
 
-pub type Bool = Control_bool;
+/// Boolean values shared with the control library.
+pub type Bool = Library_bool;
 
 host type I32 role(i32);
 

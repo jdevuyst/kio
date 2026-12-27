@@ -3,9 +3,10 @@
 mod queue/core;
 
 import queue/list/core { type List; fn cons; fn head; fn nil; fn uncons }
-import queue/macros/control { type Bool as Control_bool; macro if }
+import queue/macros/control { macro if }
 import queue/macros/match { macro match }
 import queue/macros/spine_macros { macro widen_sum }
+import queue/macros/types { type Bool as Library_bool }
 
 // The representation is Okasaki's two-list queue (Purely Functional Data
 // Structures §5.2): a `Queue[A]` is a `front` cons-list we dequeue from and
@@ -26,7 +27,7 @@ import queue/macros/spine_macros { macro widen_sum }
 // constructors and destructors, the queue type, the pure O(1) operations,
 // the invariant predicate, and the per-element step functions.
 /// Boolean values shared with the control library.
-pub type Bool = Control_bool;
+pub type Bool = Library_bool;
 
 /// Returns true.
 pub fn yes() -> Bool { .t }
@@ -136,11 +137,8 @@ pub fn well_formed[A](q: Queue[A]) -> Bool {
 //
 // The pure per-element work of each bulk walk; the walk itself (the host
 // `loop`) lives in `queue.kio`.
-/// `count_step(carry, _x)` is the per-element step `length` folds. It
-/// takes the running count and the element and asks the caller-injected
-/// successor for `carry + 1`; the successor is threaded in because the
-/// host integer addition is not available in this pure file. Stated
-/// as a higher-order step so the file stays pure.
+/// `count_step(succ, carry, _x)` counts one more element in the fold
+/// for `length`. The caller supplies the successor function `succ`.
 pub fn count_step[A][N](succ: N -> N, carry: N, _x: A) -> N { succ(carry) }
 
 /// `snoc_into_back(x, q)` conses `x` onto the back spine, leaving the

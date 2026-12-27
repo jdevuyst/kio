@@ -1,0 +1,102 @@
+mod placement;
+
+import blocks as b;
+import dominance as d;
+import graph as g;
+import indices as ix;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import sets as s;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_clone as copy;
+  fn array_get as get;
+  fn array_len as size;
+  fn array_pop_back as pop;
+  fn array_push as push;
+}
+import testapi/iter { fn loop }
+
+pub type Plan = { Uses: s.Set; Definitions: s.Set; Live_in: s.Set; Iterated: s.Set; Pruned: s.Set };
+
+fn contains(items: Array[I32], variable: I32) -> Bool {
+  ix.any(size(items), .(i) { ix.same(get(items, i), variable) });
+}
+
+fn collect(code: Array[b.Block], active: s.Set, variable: I32) -> s.Set & s.Set {
+  let uses = s.empty(size(code));
+  let defs = s.empty(size(code));
+  s.members (
+    , active
+    , .(i) {
+        let .(reads, writes) = get(code, i).>select { b.Reads.get; b.Writes.get };
+        if (contains(reads, variable)) { s.insert(uses, i) } else { () };
+        if (contains(writes, variable)) { s.insert(defs, i) } else { () };
+      }
+    );
+  (uses, defs);
+}
+
+rec(loop) fn propagate(pred: s.Table, defs: s.Set, live: s.Set, pending: Array[I32]) {
+  match (pop(pending)) {
+    .(i: I32) {
+      s.members (
+        , get(pred, i)
+        , .(before) {
+            if (get(live, before) || get(defs, before)) {
+              ();
+            } else {
+              s.insert(live, before);
+              push(pending, before);
+            };
+          }
+        );
+      recur propagate(pred, defs, live, pending);
+    };
+    .(_end: .) { () };
+  };
+}
+
+fn live_in(pred: s.Table, uses: s.Set, defs: s.Set) -> s.Set {
+  // Reads precede writes, so even a block that kills its input may need it.
+  let live = copy(uses);
+  propagate(pred, defs, live, s.stack(uses));
+  live;
+}
+
+rec(loop) fn close(front: s.Table, defs: s.Set, allowed: s.Set, sites: s.Set, pending: Array[I32]) {
+  match (pop(pending)) {
+    .(i: I32) {
+      s.members (
+        , get(front, i)
+        , .(join) {
+            if (get(allowed, join) && not(get(sites, join))) {
+              s.insert(sites, join);
+              if (get(defs, join)) { () } else { push(pending, join) };
+            } else {
+              ();
+            };
+          }
+        );
+      recur close(front, defs, allowed, sites, pending);
+    };
+    .(_end: .) { () };
+  };
+}
+
+fn place(front: s.Table, defs: s.Set, allowed: s.Set) -> s.Set {
+  let sites = s.empty(size(defs));
+  close(front, defs, allowed, sites, s.stack(defs));
+  sites;
+}
+
+pub fn plan(code: Array[b.Block], graph: g.Graph, tree: d.Tree, variable: I32) -> Plan {
+  let .(pred, active) = graph.>select { g.Predecessors.get; g.Reachable.get };
+  let front = tree.>select { d.Frontier.get };
+  let .(uses, defs) = collect(code, active, variable);
+  let live = live_in(pred, uses, defs);
+  let full = place(front, defs, active);
+  let pruned = place(front, defs, live);
+  (Uses.mk(uses), Definitions.mk(defs), Live_in.mk(live), Iterated.mk(full), Pruned.mk(pruned));
+}

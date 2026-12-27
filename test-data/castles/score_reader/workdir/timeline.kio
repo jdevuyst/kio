@@ -1,0 +1,145 @@
+mod timeline;
+
+import list/core as cells;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import notation as n;
+import notation { op _ * _; op _ + _; op _ ++ __; op _ < _ }
+import testapi { type I32; type String }
+import testapi/arith { fn div_i32 }
+import testapi/fmt { fn int_to_string as decimal }
+
+pub type Event = { Measure: I32; Offset: I32; Start: I32; Stop: I32; Length: I32; Key: I32 | . };
+
+pub type Roll = cells.List[Event];
+
+pub type State = {
+  Capacity: I32;
+  Bar: I32;
+  Used: I32;
+  Rate: I32;
+  Origin: I32;
+  Elapsed: I32;
+  Events: Roll;
+};
+
+pub type Result = State | n.Problem;
+
+pub fn start(beats: I32) -> State {
+  (
+    , Capacity.mk(beats * 4)
+    , Bar.mk(1)
+    , Used.mk(0)
+    , Rate.mk(120)
+    , Origin.mk(0)
+    , Elapsed.mk(0)
+    , Events.mk(cells.nil[_])
+    );
+}
+
+pub fn now(state: State) -> I32 {
+  let .(origin, elapsed, rate) = state.>select { Origin.get; Elapsed.get; Rate.get };
+  origin + div_i32(elapsed * 15000, rate);
+}
+
+fn problem(line: I32, state: State, message: String) -> Result {
+  let bar = state.>select { Bar.get };
+  widen_sum(n.at(line, "bar " ++ decimal(bar) ++ " - " ++ message));
+}
+
+pub fn tempo(line: I32, state: State, rate: I32) -> Result {
+  let used = state.>select { Used.get };
+  if (0 < used) {
+    problem(line, state, "tempo change inside a bar");
+  } else {
+    let .(reset: State) = state.>with { Rate.mk(rate); Origin.mk(now(state)); Elapsed.mk(0) };
+    widen_sum(reset);
+  };
+}
+
+pub fn bar(line: I32, state: State) -> Result {
+  let .(capacity, number, used) = state.>select { Capacity.get; Bar.get; Used.get };
+  if (used < capacity) {
+    problem(line, state, decimal(used) ++ " of " ++ decimal(capacity) ++ " ticks before bar line");
+  } else {
+    let .(next: State) = state.>with { Bar.mk(number + 1); Used.mk(0) };
+    widen_sum(next);
+  };
+}
+
+fn advance(line: I32, state: State, ticks: I32) -> Result {
+  let .(capacity, used, elapsed) = state.>select { Capacity.get; Used.get; Elapsed.get };
+  let total = used + ticks;
+  if (capacity < total) {
+    problem (
+      , line
+      , state
+      , decimal(total)
+          ++ " ticks exceed "
+          ++ decimal(capacity)
+          ++ ", split the event at the bar line"
+      );
+  } else {
+    let .(next: State) = state.>with { Used.mk(total); Elapsed.mk(elapsed + ticks) };
+    widen_sum(next);
+  };
+}
+
+fn append(state: State, event: Event, past: Roll) -> Result {
+  let .(result: State) = state.>with { Events.mk(cells.cons(event, past)) };
+  widen_sum(result);
+}
+
+pub fn strike(line: I32, state: State, key: I32 | ., ticks: I32) -> Result {
+  match (advance(line, state, ticks)) {
+    .(next: State) {
+      let .(bar, offset, past) = state.>select { Bar.get; Used.get; Events.get };
+      let event =
+        (
+          , Measure.mk(bar)
+          , Offset.mk(offset)
+          , Start.mk(now(state))
+          , Stop.mk(now(next))
+          , Length.mk(ticks)
+          , Key.mk(key)
+          );
+      append(next, event, past);
+    };
+    .(issue: n.Problem) { widen_sum(issue) };
+  };
+}
+
+pub fn hold(line: I32, state: State, ticks: I32) -> Result {
+  let past = state.>select { Events.get };
+  match (cells.uncons(past)) {
+    .(event: Event, tail: Roll) {
+      let .(key, length) = event.>select { Key.get; Length.get };
+      match (key) {
+        .(_pitch: I32) {
+          match (advance(line, state, ticks)) {
+            .(next: State) {
+              let .(longer: Event) = event.>with { Length.mk(length + ticks); Stop.mk(now(next)) };
+              append(next, longer, tail);
+            };
+            .(issue: n.Problem) { widen_sum(issue) };
+          };
+        };
+        .() { problem(line, state, "cannot hold a rest") };
+      };
+    };
+    .() { problem(line, state, "nothing to hold") };
+  };
+}
+
+pub fn finish(state: State) -> Result {
+  let .(bar, used) = state.>select { Bar.get; Used.get };
+  if (0 < used) {
+    widen_sum(n.Problem.mk("missing bar line after bar " ++ decimal(bar)));
+  } else if (bar < 2) {
+    widen_sum(n.Problem.mk("empty score"));
+  } else {
+    widen_sum(state);
+  };
+}

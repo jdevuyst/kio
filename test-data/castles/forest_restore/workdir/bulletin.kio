@@ -1,0 +1,161 @@
+mod bulletin;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import radio as r;
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add; fn sub_i32 as sub }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_filled as filled;
+  fn array_set as set;
+}
+import testapi/fmt { fn bool_to_string; fn int_to_string }
+import testapi/io { fn print }
+import verify as v;
+import walk { fn first; fn indices; fn less; fn same }
+
+pub fn number(n: I32) { print(int_to_string(n)) }
+
+pub fn tag(id: I32) { print("#"); number(add(id, 1)) }
+
+fn sites(grid: r.Grid, mask: r.Mask) {
+  print("[");
+  let start = first(len(mask), .(i) { get(mask, i) });
+  indices (
+    , len(mask)
+    , .(i) {
+        if (get(mask, i)) {
+          if (less(start, i)) { print(" ") } else { () };
+          print(r.name(grid, i));
+        } else {
+          ();
+        };
+      }
+    );
+  print("]");
+}
+
+fn tags(lines: r.Lines) {
+  indices(len(lines), .(i) { print(" "); tag(get(lines, i)) });
+}
+
+pub fn journal(grid: r.Grid, trace: r.Trace) {
+  indices (
+    , len(trace)
+    , .(i) {
+        match (get(trace, i)) {
+          .(event: r.Contract) {
+            let .(mask, lines) = r.Contract.get(event);
+            print("  contract ");
+            sites(grid, mask);
+            tags(lines);
+          };
+          .(event: r.Trunk) { print("  trunk"); tags(r.Trunk.get(event)) };
+          .(event: r.Replace) {
+            let .(feed, displaced) = r.Replace.get(event);
+            print("  expand ");
+            tag(feed);
+            print(" displaces ");
+            tag(displaced);
+          };
+        };
+        print("\n");
+      }
+    );
+}
+
+pub fn bound(grid: r.Grid, ledger: r.Ledger, single: I32, cost: I32) {
+  print("Price certificate\n");
+  indices (
+    , len(ledger)
+    , .(i) {
+        let .(mask, amount) = r.Price.get(get(ledger, i));
+        print("  ");
+        sites(grid, mask);
+        print(" ");
+        number(amount);
+        print("\n");
+      }
+    );
+  print("  single relays ");
+  number(single);
+  print(", groups ");
+  number(sub(cost, single));
+  print(", total ");
+  number(cost);
+  print(" credits, all eligible offers checked\n");
+}
+
+fn line_report(grid: r.Grid, id: I32) {
+  let line = r.quote(grid, id);
+  print("  ");
+  tag(id);
+  print(" ");
+  print(r.name(grid, r.sender(line)));
+  print(" -> ");
+  print(r.name(grid, r.receiver(line)));
+  print(" (");
+  number(r.cost(line));
+  print(")\n");
+}
+
+pub fn schedule(grid: r.Grid, lines: r.Lines, waves: v.Waves) {
+  print("Commission from ");
+  print(r.name(grid, r.root(grid)));
+  print("\n");
+  let n = r.sites(grid);
+  let feeds = filled[I32](n, -1);
+  indices (
+    , len(lines)
+    , .(i) { let id = get(lines, i); set(feeds, r.receiver(r.quote(grid, id)), id) }
+    );
+  indices (
+    , n
+    , .(i) {
+        let round = add(i, 1);
+        let due = .(site: I32) { same(get(waves, site), round) };
+        if (less(first(n, due), n)) {
+          print("wave ");
+          number(round);
+          print("\n");
+          indices (
+            , n
+            , .(site) {
+                if (due(site)) { line_report(grid, get(feeds, site)) } else { () };
+              }
+            );
+        } else {
+          ();
+        };
+      }
+    );
+}
+
+pub fn includes(lines: r.Lines, id: I32) -> Bool {
+  less(first(len(lines), .(i) { same(get(lines, i), id) }), len(lines));
+}
+
+pub fn change(grid: r.Grid, lines: r.Lines, original: I32, current: I32) {
+  print("cost ");
+  number(current);
+  print(" delta ");
+  number(sub(current, original));
+  print(" verified");
+  indices (
+    , r.offers(grid)
+    , .(id) {
+        if (includes(lines, id)) { print(" "); tag(id) } else { () };
+      }
+    );
+}
+
+pub fn closed(grid: r.Grid, mask: r.Mask) {
+  print("sealed ");
+  sites(grid, mask);
+  print(" verified=");
+  print(bool_to_string(v.sealed(grid, mask)));
+}
+
+pub fn warning(reason: String) { print("verification failed - "); print(reason) }

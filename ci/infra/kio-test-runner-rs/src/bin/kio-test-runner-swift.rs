@@ -992,7 +992,7 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
 }
 
 /// One `array_*` host fn's Swift-typed method. The public method uses the
-/// declaration-owned exact `Array(T)` carrier; the carrier's hidden native
+/// declaration-owned exact `Array[T]` carrier; the carrier's hidden native
 /// payload is the runner's reference-semantics `KioArray<T>`.
 fn swift_array_method(leaf: &str, operation: &str, array: HostTypeIdentity) -> TraitMethod {
     let m = |args: &[&str], ret: &str| TraitMethod {

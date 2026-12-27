@@ -1,0 +1,77 @@
+mod pagination;
+
+import dict/dict as d;
+import edition as e;
+import folio { type Ids; type Leaf; type Table; fn compare; op _ ++ __ }
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as l;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32; fn eq_i32; fn sub_i32 }
+import testapi/fmt { fn int_to_string as number }
+import testapi/iter { fn loop }
+
+pub type { Proof: e.Edition & Table[I32] { mk; get } }
+
+rec(loop) fn number_pages(ids: Ids, next: I32, positions: Table[I32]) -> Table[I32] {
+  match (uncons(ids)) {
+    .(id: I32, tail: Ids) {
+      recur number_pages(tail, add_i32(next, 1), d.insert(compare, positions, id, next));
+    };
+    .() { positions };
+  };
+}
+
+pub fn paginate(book: e.Edition) -> Proof {
+  Proof.mk(book, number_pages(e.order(book), 1, d.empty[_][_]));
+}
+
+pub fn edition(proof: Proof) -> e.Edition { let .(book, _) = Proof.get(proof); book }
+
+pub fn locate(proof: Proof, id: I32) -> I32 | . {
+  let .(_, positions) = Proof.get(proof);
+  d.get(compare, positions, id);
+}
+
+pub fn read(proof: Proof, page: I32) -> Leaf | . {
+  let book = edition(proof);
+  match (l.at(sub_i32(page, 1), e.order(book))) {
+    .(id: I32) { d.get(compare, e.pages(book), id) };
+    .() { widen_sum(()) };
+  };
+}
+
+fn record_page(proof: Proof, hits: Table[I32], id: I32) -> Table[I32] {
+  match (locate(proof, id)) {
+    .(page: I32) { d.insert(compare, hits, page, id) };
+    .() { hits };
+  };
+}
+
+type Runs = List[I32 & I32];
+
+fn extend(runs: Runs, page: I32, _id: I32) -> Runs {
+  match (uncons(runs)) {
+    .((first: I32, last: I32), rest: Runs) {
+      if (eq_i32(page, add_i32(last, 1))) {
+        cons((first, page), rest);
+      } else {
+        cons((page, page), runs);
+      };
+    };
+    .() { cons((page, page), runs) };
+  };
+}
+
+fn range_text(first: I32, last: I32) -> String {
+  if (eq_i32(first, last)) { number(first) } else { number(first) ++ "-" ++ number(last) };
+}
+
+pub fn ranges(proof: Proof, topic: I32) -> String {
+  let ids = e.references(edition(proof), topic);
+  let .(hits: Table[I32]) = l.foldl(.(acc, id) { record_page(proof, acc, id) }, d.empty[_][_], ids);
+  let runs = d.fold_asc(hits, nil[_], extend);
+  if (l.null(runs)) { "absent" } else { l.to_string(range_text, l.reverse(runs)) };
+}

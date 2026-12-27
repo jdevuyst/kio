@@ -1,0 +1,82 @@
+mod arena/client;
+
+import arena/blocks as b;
+import arena/ops { op _ * _; op _ + __; op _ ++ __; op _ - _; op _ < _; op _ == _ }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type I32; type String }
+import testapi/array as a;
+import testapi/fmt { fn int_to_string as number }
+import testapi/iter { fn loop }
+
+pub type Slot = (I32 & I32) | .;
+
+pub type Client = b.Arena & Array[Slot];
+
+pub fn open(capacity: I32, handles: I32, penalty: I32 -> I32) -> Client {
+  (b.create(capacity, penalty), a.array_make_filled(handles, widen_sum(())[Slot]));
+}
+
+pub fn pattern(id: I32, index: I32) -> I32 { (id * 100) + index }
+
+rec(loop) fn write_new(words: Array[I32], id: I32, base: I32, from: I32, size: I32) {
+  if (from < size) {
+    a.array_set(words, base + from, pattern(id, from));
+    recur write_new(words, id, base, from + 1, size);
+  } else {
+    ();
+  };
+}
+
+fn commit(client: Client, id: I32, base: I32, old: I32, size: I32) {
+  let .(arena, slots) = client;
+  write_new(arena.>select { b.Words.get }, id, base, old, size);
+  a.array_set(slots, id - 1, widen_sum((base, size)));
+}
+
+pub fn allocate(client: Client, id: I32, size: I32) -> String {
+  let .(arena, slots) = client;
+  match (a.array_get(slots, id - 1)) {
+    .(_: I32, _: I32) { "busy" };
+    .() {
+      match (b.allocate(arena, size)) {
+        .(base: I32) { commit(client, id, base, 0, size); "@" ++ number(base) };
+        .() { "denied" };
+      };
+    };
+  };
+}
+
+pub fn release(client: Client, id: I32) -> String {
+  let .(arena, slots) = client;
+  match (a.array_get(slots, id - 1)) {
+    .(base: I32, _: I32) {
+      b.release(arena, base);
+      a.array_set(slots, id - 1, widen_sum(()));
+      "released @" ++ number(base);
+    };
+    .() { "absent" };
+  };
+}
+
+pub fn resize(client: Client, id: I32, size: I32) -> String {
+  let .(arena, slots) = client;
+  match (a.array_get(slots, id - 1)) {
+    .(base: I32, old: I32) {
+      match (b.resize(arena, base, size)) {
+        .(dest: I32) {
+          commit(client, id, dest, old, size);
+          if (base == dest) {
+            "in place @" ++ number(base);
+          } else {
+            "moved @" ++ number(base) ++ " to @" ++ number(dest);
+          };
+        };
+        .() { "kept @" ++ number(base) };
+      };
+    };
+    .() { "absent" };
+  };
+}

@@ -2278,7 +2278,8 @@ therefore cannot replace the reference library's host `Bool` with `Comptime_bool
 ordinary imported block macro:
 
 ```kio
-import macros/control {type Bool; macro if}
+import macros/types { type Bool }
+import macros/control { macro if }
 
 if(cond) { a } else { b }
 ```
@@ -2289,7 +2290,7 @@ Its public type is `[Result] (Bool & (. -> Result) &
 `__if_then_else__` glue from the checked condition and the two projected
 thunks. The library declares its own concrete `Bool` host type with
 `role(bool)` and checks the condition against that type. Consumers can import
-that same type or rehost the library's control module to their own Boolean
+that same type or rehost the library's `types` module to their own Boolean
 capabilities. The generated intrinsic is explicitly specialized at this
 concrete Boolean type; the library's name grants no compiler privilege. See
 [`prime.md`](prime.md#branching-intrinsic).
@@ -2549,7 +2550,7 @@ body returns unit. Import it explicitly to put a scoped computation in an
 expression position, such as an `equiv` arm:
 
 ```kio
-import macros/control {macro scope}
+import macros/sequence {macro scope}
 
 equiv id_unfolds[A](x: A) {
   scope {

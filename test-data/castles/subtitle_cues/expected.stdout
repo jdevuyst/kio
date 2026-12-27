@@ -1,0 +1,22 @@
+offset -500 ms
+skip before playback Leader
+skip bad timestamp for shift
+#1 00:00:00.000 --> 00:00:01.200 (trim 550 ms) | A distant horn.
+skip out of order Duplicate start
+skip out of order Earlier arrival
+offset 250 ms
+#2 00:00:01.200 --> 00:00:03.178 | Doors open.
+skip invalid interval for Backwards
+skip empty caption
+skip bad timestamp for Overflow
+skip shift exceeds one day
+skip bad shift later
+skip unknown command pause
+#3 00:00:03.178 --> 00:00:04.350 | All aboard!
+#4 00:00:59.904 --> 00:01:00.100 (trim 250 ms) | The whistle blows.
+offset -100 ms
+#5 00:01:00.100 --> 00:01:01.450 | Wheels turn.
+#6 00:59:59.899 --> 01:00:00.003 | A bell rings.
+skip EOF inside cue
+#7 01:00:00.023 --> 01:00:01.910 | Last stop.
+shown 7, skipped 11, on screen 00:00:07.887

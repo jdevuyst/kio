@@ -1,0 +1,66 @@
+mod journal/evaluate;
+
+import journal/machine as m;
+import journal/parser as p;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool }
+import testapi/iter { fn loop }
+
+rec(loop) {
+  pub fn run(program: p.Program, state: m.State) -> m.Outcome {
+    match (program.>p.Program.get) {
+      .(command: p.Command, rest: p.Program) {
+        match (recur(cont) execute(command, state)) {
+          .(updated: m.State) { recur run(rest, updated) };
+          .(fault: m.Fault) { widen_sum(fault) };
+        };
+      };
+      .() { widen_sum(state) };
+    };
+  };
+  fn execute(command: p.Command, state: m.State) -> m.Outcome {
+    match (command) {
+      .(word: p.Word) { let action = word.>p.Word.get; action(state) };
+      .(branch: p.Test) {
+        let .(line, yes, no) = branch.>p.Test.get;
+        match (m.condition(line, state)) {
+          .(take: Bool, rest: m.State) {
+            let selected = if (take) { yes } else { no };
+            recur run(selected, rest);
+          };
+          .(fault: m.Fault) { widen_sum(fault) };
+        };
+      };
+      .(transaction: p.Attempt) {
+        let .(body, handler) = transaction.>p.Attempt.get;
+        match (recur(cont) run(body, state)) {
+          .(commit: m.State) { widen_sum(commit) };
+          .(fault: m.Fault) { recur run(handler, m.recover(state, fault)) };
+        };
+      };
+      .(cycle: p.While) {
+        let .(line, guard, body) = cycle.>p.While.get;
+        match (recur(cont) run(guard, state)) {
+          .(tested: m.State) {
+            match (m.condition(line, tested)) {
+              .(again: Bool, rest: m.State) {
+                if (again) {
+                  match (recur(cont) run(body, rest)) {
+                    .(updated: m.State) { recur execute(command, updated) };
+                    .(fault: m.Fault) { widen_sum(fault) };
+                  };
+                } else {
+                  widen_sum(rest);
+                };
+              };
+              .(fault: m.Fault) { widen_sum(fault) };
+            };
+          };
+          .(fault: m.Fault) { widen_sum(fault) };
+        };
+      };
+    };
+  };
+}

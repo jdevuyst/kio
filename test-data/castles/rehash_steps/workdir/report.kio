@@ -1,0 +1,159 @@
+mod report;
+
+import index/live as m;
+import index/math { fn count; fn max; op _ * _; op _ + __ }
+import index/request as q;
+import macros/control { op_macro _ && .__ }
+import macros/match { macro match }
+import testapi { type Bool; type I32; type String }
+import testapi/array { fn array_len as len }
+import testapi/fmt { fn bool_to_string as flag; fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/text as text;
+
+op _ ++ __ { impl text.string_concat }
+
+fn command(request: q.Request) -> String {
+  let .(key, action) = request;
+  let k = number(key);
+  match (action) {
+    .(_read: q.Read) { "read " ++ k };
+    .(p: q.Put) { "put " ++ k ++ " " ++ number(q.Put.get(p)) };
+    .(_drop: q.Remove) { "remove " ++ k };
+    .(r: q.Replace) {
+      let .(expected, value) = q.Replace.get(r);
+      "replace " ++ k ++ " " ++ number(expected) ++ " " ++ number(value);
+    };
+  };
+}
+
+fn action(motion: m.Motion) -> String {
+  match (motion) {
+    .(_idle: m.Idle) { "idle" };
+    .(_skip: m.Skipped) { "skip" };
+    .(move: m.Moved) { let .(key, _used) = m.Moved.get(move); "move " ++ number(key) };
+    .(failure: m.Conflict) { "conflict " ++ number(m.Conflict.get(failure)) };
+  };
+}
+
+pub fn trace(slot: I32, motion: m.Motion, request: q.Request, reply: q.Answer) {
+  let .(prior, applied) = reply;
+  let value =
+    match (prior) {
+      .(n: I32) { number(n) };
+      .() { "absent" };
+    };
+  print (
+    , "  slot "
+        ++ number(slot)
+        ++ " "
+        ++ action(motion)
+        ++ " | "
+        ++ command(request)
+        ++ " | prior="
+        ++ value
+        ++ " applied="
+        ++ flag(applied)
+        ++ "\n"
+    );
+}
+
+pub type Traffic = I32 & I32 & I32;
+
+pub type Work = I32 & I32 & I32;
+
+pub type Health = I32 & I32 & Bool & Bool & Bool;
+
+pub type Totals = Traffic & Work & Health;
+
+pub fn reset() -> Totals { ((0, 0, 0), (0, 0, 0), (0, 0, .t, .t, .t)) }
+
+fn account(before: Traffic, reply: q.Answer, ordinal: I32) -> Traffic {
+  let .(writes, hits, weighted) = before;
+  let .(prior, applied) = reply;
+  let next = writes + count(applied);
+  match (prior) {
+    .(v: I32) { (next, hits + 1, weighted + (ordinal * v)) };
+    .() { (next, hits, weighted) };
+  };
+}
+
+fn migration(before: Work, motion: m.Motion, reused: Bool) -> Work {
+  let .(scans, moves, reuses) = before;
+  let recycled = reuses + count(reused);
+  match (motion) {
+    .(_idle: m.Idle) { (scans, moves, recycled) };
+    .(move: m.Moved) {
+      let .(_key, used) = m.Moved.get(move);
+      (scans + 1, moves + 1, recycled + count(used));
+    };
+    .() { (scans + 1, moves, recycled) };
+  };
+}
+
+pub fn tally(before: Totals, ordinal: I32, event: m.Step, health: Health) -> Totals {
+  let .(traffic, work, checks) = before;
+  let .(longest, wrapped, replies, layout, progress) = checks;
+  let .(d, w, reply_ok, layout_ok, progress_ok) = health;
+  let .(_map, reply, motion, reused) = event;
+  (
+    , account(traffic, reply, ordinal)
+    , migration(work, motion, reused)
+    , (
+        , max(d, longest)
+        , max(w, wrapped)
+        , replies && reply_ok
+        , layout && layout_ok
+        , progress && progress_ok
+        )
+    );
+}
+
+pub fn summary(name: String, n: I32, map: m.Map, totals: Totals) {
+  let .(active, source, size) = map;
+  let .(
+    , (writes, hits, weighted)
+    , (scans, moves, reused)
+    , (longest, wrapped, replies, layout, progress)
+    ) = totals;
+  print (
+    , name
+        ++ " | requests="
+        ++ number(n)
+        ++ " applied="
+        ++ number(writes)
+        ++ " hits="
+        ++ number(hits)
+        ++ " weighted="
+        ++ number(weighted)
+        ++ "\n"
+    );
+  print (
+    , "  live="
+        ++ number(size)
+        ++ " capacity="
+        ++ number(len(active))
+        ++ " pending="
+        ++ number(m.pending(source))
+        ++ " scans="
+        ++ number(scans)
+        ++ " moves="
+        ++ number(moves)
+        ++ " reused="
+        ++ number(reused)
+        ++ "\n"
+    );
+  print (
+    , "  longest="
+        ++ number(longest)
+        ++ " wrapped="
+        ++ number(wrapped)
+        ++ " replies="
+        ++ flag(replies)
+        ++ " layout="
+        ++ flag(layout)
+        ++ " progress="
+        ++ flag(progress)
+        ++ "\n"
+    );
+}

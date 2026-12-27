@@ -17,6 +17,8 @@ import testapi/io { fn print }
 import testapi/iter { fn loop }
 import testapi/text { fn string_concat; fn string_eq }
 
+op _ ++ __ { impl string_concat }
+
 fn initial_yard() -> Array[String] {
   let yard = array_make_empty[String](());
   array_push(yard, "A1");
@@ -42,25 +44,15 @@ rec(loop) fn occupied_count(yard: Array[String], index: I32, last: I32, count: I
 }
 
 fn render(yard: Array[String]) -> String {
-  string_concat (
-    , array_get(yard, 0)
-    , string_concat (
-        , "|"
-        , string_concat (
-            , array_get(yard, 1)
-            , string_concat (
-                , "|"
-                , string_concat (
-                    , array_get(yard, 2)
-                    , string_concat (
-                        , "|"
-                        , string_concat(array_get(yard, 3), string_concat("|", array_get(yard, 4)))
-                        )
-                    )
-                )
-            )
-        )
-    );
+  array_get(yard, 0)
+    ++ "|"
+    ++ array_get(yard, 1)
+    ++ "|"
+    ++ array_get(yard, 2)
+    ++ "|"
+    ++ array_get(yard, 3)
+    ++ "|"
+    ++ array_get(yard, 4);
 }
 
 fn safe(yard: Array[String]) -> Bool { is_empty(array_get(yard, 0)) }

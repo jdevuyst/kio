@@ -1,0 +1,109 @@
+mod routing;
+
+import blocks { type Block; type Lines }
+import forest { type Trail }
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/row_macros { macro select }
+import network as net;
+import numbers { fn range; op _ + _; op _ - _; op _ < _; op _ == _ }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+fn extend (
+  , graph: net.Graph
+  , lines: Array[I32]
+  , via: Array[I32]
+  , queue: Array[I32]
+  , here: I32
+  , failed: I32
+  ) {
+  range (
+    , 0
+    , len(lines)
+    , .(i) {
+        let id = get(lines, i);
+        let .(a, b) = net.endpoints(graph, id);
+        if ((a == here) || (b == here)) {
+          let next = net.other(graph, id, here);
+          if (not(next == failed) && (get(via, next) == -1)) {
+            set(via, next, id);
+            push(queue, next);
+          } else {
+            ();
+          };
+        } else {
+          ();
+        };
+      }
+    );
+}
+
+rec(loop) fn search (
+  , graph: net.Graph
+  , lines: Array[I32]
+  , failed: I32
+  , goal: I32
+  , via: Array[I32]
+  , queue: Array[I32]
+  , head: I32
+  ) -> Bool {
+  if (not(get(via, goal) == -1)) {
+    .t;
+  } else if (head < len(queue)) {
+    extend(graph, lines, via, queue, get(queue, head), failed);
+    recur search(graph, lines, failed, goal, via, queue, head + 1);
+  } else {
+    .f;
+  };
+}
+
+rec(loop) fn append(graph: net.Graph, via: Array[I32], here: I32, goal: I32, route: Trail) {
+  if (here == goal) {
+    ();
+  } else {
+    let id = get(via, here);
+    push(route, id);
+    recur append(graph, via, net.other(graph, id, here), goal, route);
+  };
+}
+
+rec(loop) fn expand (
+  , graph: net.Graph
+  , blocks: Array[Block]
+  , path: Trail
+  , failed: I32
+  , cursor: I32
+  , route: Trail
+  ) -> Bool {
+  if (cursor < len(path)) {
+    let from = get(path, cursor - 1);
+    let block = get(blocks, get(path, cursor) - net.size(graph));
+    let lines = block.>select { Lines.get };
+    let target = get(path, cursor + 1);
+    // Search backwards so following the predecessor pipes gives delivery order.
+    let via = filled[I32](net.size(graph), -1);
+    set(via, target, -2);
+    if (search(graph, lines, failed, from, via, filled(1, target), 0)) {
+      append(graph, via, from, target, route);
+      recur expand(graph, blocks, path, failed, cursor + 2, route);
+    } else {
+      .f;
+    };
+  } else {
+    .t;
+  };
+}
+
+pub fn pipes(graph: net.Graph, blocks: Array[Block], path: Trail, failed: I32) -> Bool & Trail {
+  let route = empty[I32]();
+  let found = expand(graph, blocks, path, failed, 1, route);
+  (found, route);
+}

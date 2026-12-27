@@ -1,0 +1,122 @@
+mod testapi/line;
+
+import list/core as cells;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith {
+  fn add_i32 as add;
+  fn leq_i32 as leq;
+  fn mod_i32 as modulo;
+  fn sub_i32 as sub;
+}
+import testapi/fmt { fn int_to_string as number }
+import testapi/ink as ink;
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as join; fn string_eq; op_var [+ +] }
+
+type Strip = cells.List[ink.Cell];
+
+type Carriage = { Before: Strip; Ahead: Strip; Column: I32; Clipped: I32 };
+
+pub(testapi) type { Line: Carriage { mk; get } }
+
+rec(loop) fn blanks(count: I32, strip: Strip) -> Strip {
+  if (leq(count, 0)) { strip } else { recur blanks(sub(count, 1), cells.cons(ink.blank(), strip)) };
+}
+
+pub(testapi) fn start(width: I32) -> Line {
+  Line.mk (
+    , Before.mk(cells.nil[_])
+    , Ahead.mk(blanks(width, cells.nil[_]))
+    , Column.mk(0)
+    , Clipped.mk(0)
+    );
+}
+
+// The nearest cell sits at the head of each half. Only the left half runs backwards.
+fn back(row: Carriage) -> Carriage {
+  let .(left, right, column) = row.>select { Before.get; Ahead.get; Column.get };
+  match (cells.uncons(left)) {
+    .(cell: ink.Cell, rest: Strip) {
+      row.>with { Before.mk(rest); Ahead.mk(cells.cons(cell, right)); Column.mk(sub(column, 1)) };
+    };
+    .() { row };
+  };
+}
+
+rec(loop) fn home(row: Carriage) -> Carriage {
+  if (leq(row.>select { Column.get }, 0)) { row } else { recur home(back(row)) };
+}
+
+fn advance(row: Carriage, strike: String | .) -> Carriage {
+  let .(left, right, column) = row.>select { Before.get; Ahead.get; Column.get };
+  match (cells.uncons(right)) {
+    .(cell: ink.Cell, rest: Strip) {
+      let result =
+        match (strike) {
+          .(glyph: String) { ink.strike(cell, glyph) };
+          .() { cell };
+        };
+      row.>with { Before.mk(cells.cons(result, left)); Ahead.mk(rest); Column.mk(add(column, 1)) };
+    };
+    .() {
+      match (strike) {
+        .(_glyph: String) {
+          row.>with {
+            Clipped.mk(add(row.>select { Clipped.get }, 1));
+          };
+        };
+        .() { row };
+      };
+    };
+  };
+}
+
+rec(loop) fn skip(row: Carriage, count: I32) -> Carriage {
+  if (leq(count, 0)) { row } else { recur skip(advance(row, widen_sum(())), sub(count, 1)) };
+}
+
+lit tab_width = 4;
+
+pub(testapi) fn apply(line: Line, token: String) -> Line {
+  let row = Line.get(line);
+  Line.mk (
+    , if (string_eq(token, "BS")) {
+        back(row);
+      } else if (string_eq(token, "CR")) {
+        home(row);
+      } else if (string_eq(token, "SP")) {
+        skip(row, 1);
+      } else if (string_eq(token, "TAB")) {
+        skip(row, sub(tab_width, modulo(row.>select { Column.get }, tab_width)));
+      } else {
+        advance(row, widen_sum(token));
+      }
+    );
+}
+
+rec(loop) fn draw(rest: Strip, column: I32, text: String, styles: String, notes: String) -> String {
+  match (cells.uncons(rest)) {
+    .(cell: ink.Cell, tail: Strip) {
+      let .(glyph, flag, conflict) = ink.proof(cell);
+      let next_notes =
+        match (conflict) {
+          .(pair: String) { [+ notes, " @", number(column), "=", pair +] };
+          .() { notes };
+        };
+      recur draw(tail, add(column, 1), join(text, glyph), join(styles, flag), next_notes);
+    };
+    .() { [+ text, "|\n|", styles, "|", notes, "\n" +] };
+  };
+}
+
+pub(testapi) fn render(line: Line) -> String {
+  let row = Line.get(line);
+  let .(column, clipped) = row.>select { Column.get; Clipped.get };
+  let status = [+ "head=", number(column), " clipped=", number(clipped) +];
+  let full = home(row).>select { Ahead.get };
+  [+ status, "\n", draw(full, 0, "|", "", "") +];
+}

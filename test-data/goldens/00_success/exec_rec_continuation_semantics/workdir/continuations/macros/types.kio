@@ -1,0 +1,6 @@
+/// Host types for the macro library.
+mod continuations/macros/types;
+
+import continuations/testapi as _rehost_hegfhdhegbhagj;
+
+pub type Bool = _rehost_hegfhdhegbhagj.Bool;

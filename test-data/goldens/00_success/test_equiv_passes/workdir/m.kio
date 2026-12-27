@@ -1,6 +1,6 @@
 mod m;
 
-import macros/control { macro scope }
+import macros/sequence { macro scope }
 
 equiv simple() {
   ();

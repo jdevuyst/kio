@@ -1,0 +1,86 @@
+mod parser;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/sequence { macro do }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/text as text;
+
+type { Fault: String & String }
+
+pub type { Parser[A]: String -> ((A & String) | Fault) { mk; get } }
+
+pub fn bind[A][B](first: Parser[A], next: A -> Parser[B]) -> Parser[B] {
+  Parser.mk (
+    , .(input) {
+        match (Parser.get(first)(input)) {
+          .(value: A, rest: String) { Parser.get(next(value))(rest) };
+          .(fault: Fault) { fault.>widen_sum };
+        };
+      }
+    );
+}
+
+pub fn yield_value[A](value: A) -> Parser[A] {
+  Parser.mk(.(rest) { (value, rest).>widen_sum });
+}
+
+fn column[A](expected: String, decode: String -> (A | .)) -> Parser[A] {
+  Parser.mk (
+    , .(input) {
+        match (text.string_code_at(input, 0)) {
+          .(_byte: I32) {
+            let glyph = text.string_slice(input, 0, 1);
+            match (decode(glyph)) {
+              .(value: A) {
+                let rest = text.string_slice(input, 1, text.string_len(input));
+                (value, rest).>widen_sum;
+              };
+              .() { Fault.mk(expected, glyph).>widen_sum };
+            };
+          };
+          .() { Fault.mk(expected, "").>widen_sum };
+        };
+      }
+    );
+}
+
+pub fn choice[A](expected: String, (left: String, a: A), (right: String, b: A)) -> Parser[A] {
+  column (
+    , expected
+    , .(glyph) {
+        if (text.string_eq(glyph, left)) {
+          a.>widen_sum;
+        } else if (text.string_eq(glyph, right)) {
+          b.>widen_sum;
+        } else {
+          ().>widen_sum;
+        };
+      }
+    );
+}
+
+pub fn literal(mark: String) -> Parser[String] {
+  column (
+    , mark
+    , .(glyph) {
+        if (text.string_eq(glyph, mark)) { glyph.>widen_sum } else { ().>widen_sum };
+      }
+    );
+}
+
+pub fn both_orders[A][B](first: Parser[A], second: Parser[B]) -> Parser[A & B] & Parser[A & B] {
+  let forward = do (bind) { let a <- first; let b <- second; yield_value((a, b)) };
+  let reverse = do (bind) { let b <- second; let a <- first; yield_value((a, b)) };
+  (forward, reverse);
+}
+
+pub fn read_all[A](reader: Parser[A], input: String, accept: A -> ., reject: (String & String) -> .) {
+  match (Parser.get(reader)(input)) {
+    .(value: A, rest: String) {
+      if (text.string_eq(rest, "")) { accept(value) } else { reject("end of plate", rest) };
+    };
+    .(fault: Fault) { reject(fault.>Fault.get) };
+  };
+}

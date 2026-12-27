@@ -1,0 +1,62 @@
+mod drawknobs;
+
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import optics/optics as o;
+import testapi { type Bool; type String }
+
+pub type Manual = { Great: . } | { Swell: . };
+
+pub type Stop = { Unison: . } | { Octave: . };
+
+pub fn great() -> Manual { widen_sum(Great.mk(())) }
+
+pub fn swell() -> Manual { widen_sum(Swell.mk(())) }
+
+pub fn unison() -> Stop { widen_sum(Unison.mk(())) }
+
+pub fn octave() -> Stop { widen_sum(Octave.mk(())) }
+
+pub fn name(manual: Manual) -> String {
+  match (manual) {
+    .(_g: Great) { "Great" };
+    .(_s: Swell) { "Swell" };
+  };
+}
+
+pub fn feet(stop: Stop) -> String {
+  match (stop) {
+    .(_u: Unison) { "8'" };
+    .(_o: Octave) { "4'" };
+  };
+}
+
+pub type Manuals[A] = A & A;
+
+pub fn by_manual[A](manual: Manual) -> o.Lens[Manuals[A]][A] {
+  match (manual) {
+    .(_g: Great) { o.fst_lens[A][A] };
+    .(_s: Swell) { o.snd_lens[A][A] };
+  };
+}
+
+pub type Stops = Bool & Bool;
+
+pub type Registration = Manuals[Stops] & Bool;
+
+pub fn silent() -> Registration { (((.f, .f), (.f, .f)), .f) }
+
+pub fn division(manual: Manual) -> o.Lens[Registration][Stops] {
+  o.compose_lens(o.fst_lens[Manuals[Stops]][Bool], by_manual[Stops](manual));
+}
+
+pub fn coupler() -> o.Lens[Registration][Bool] { o.snd_lens[Manuals[Stops]][Bool] }
+
+pub fn knob(manual: Manual, stop: Stop) -> o.Lens[Registration][Bool] {
+  let draw =
+    match (stop) {
+      .(_u: Unison) { o.fst_lens[Bool][Bool] };
+      .(_o: Octave) { o.snd_lens[Bool][Bool] };
+    };
+  o.compose_lens(division(manual), draw);
+}

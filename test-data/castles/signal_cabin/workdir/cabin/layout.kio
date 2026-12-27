@@ -1,0 +1,72 @@
+mod cabin/layout;
+
+import cabin/frame as f;
+import cabin/motion as m;
+import cabin/route as r;
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+
+fn unconstrained() -> f.Guards { widen_sum(()) }
+
+fn require((key: f.Key, up: Bool), rest: f.Guards) -> f.Guards {
+  widen_sum(f.Need.mk(key, up, rest));
+}
+
+op_var [+ +] { foldr require unconstrained }
+
+fn empty() -> f.Rack { widen_sum(()) }
+
+fn mount(lever: f.Lever, rack: f.Rack) -> f.Rack { widen_sum(f.Slot.mk(lever, rack)) }
+
+op_var [* *] { foldr mount empty }
+
+type Tile = String & f.Guards;
+
+fn last((name: String, guards: f.Guards)) -> r.Section { r.Section.mk(name, guards, widen_sum(())) }
+
+fn connect((name: String, guards: f.Guards), rest: r.Section) -> r.Section {
+  r.Section.mk(name, guards, widen_sum(rest));
+}
+
+op_var [# #] { foldr1 connect last }
+
+fn plain(name: String) -> Tile { (name, unconstrained()) }
+
+fn card(title: String, wind: I32, path: r.Section, dry: I32) -> r.Card {
+  (r.Title.mk(title), r.Approach.mk(wind), r.Path.mk(path), r.Drying.mk(dry));
+}
+
+pub fn assemble() -> f.Rack & m.Train & m.Train {
+  let oak = f.Key.mk("oak", 1);
+  let fir = f.Key.mk("fir", 2);
+  let pin = f.Key.mk("pin", 4);
+  let bolt = f.Key.mk("bolt", 8);
+  let lamp = f.Key.mk("lamp", 16);
+  let lift = f.Key.mk("lift", 32);
+  let pin_free = [+ (pin, .f) +];
+  let bolt_free = [+ (bolt, .f) +];
+  let rack =
+    [*
+      , f.Lever.mk(oak, pin_free, pin_free)
+      , f.Lever.mk(fir, bolt_free, bolt_free)
+      , f.Lever.mk(pin, [+ +], [+ (lamp, .f), (lift, .f) +])
+      , f.Lever.mk(bolt, [+ +], [+ (lamp, .f) +])
+      , f.Lever.mk(lamp, [+ (pin, .t), (bolt, .t) +], [+ +])
+      , f.Lever.mk(lift, [+ (oak, .t), (pin, .t) +], [+ +])
+      *];
+  let .(gate_out: Tile) = ("gate", [+ (pin, .t), (oak, .f) +]);
+  let .(gate_back: Tile) = ("gate", [+ (pin, .t), (oak, .t) +]);
+  let .(pine_out: Tile) = ("pine", [+ (bolt, .t), (fir, .t) +]);
+  let .(pine_back: Tile) = ("pine", [+ (bolt, .t), (fir, .f) +]);
+  let .(star: Tile) = ("star", [+ (lamp, .t) +]);
+  let .(hill: Tile) = ("hill", [+ (lift, .t) +]);
+  let pier = plain("pier");
+  let inlet = plain("inlet");
+  let barn = plain("barn");
+  let mill = plain("mill");
+  let sun = card("sun", 2, [# gate_out, star, inlet, plain("sky"), pier #], 2);
+  let snow = card("snow", 2, [# pier, inlet, hill, gate_back #], 1);
+  let moon = card("moon", 1, [# pine_out, star, barn, mill #], 1);
+  let moss = card("moss", 1, [# mill, barn, star, pine_back #], 2);
+  (rack, m.roster("Amber", sun, snow), m.roster("Blue", moon, moss));
+}

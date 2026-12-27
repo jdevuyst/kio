@@ -1,0 +1,53 @@
+mod layout;
+
+import list/core { type List; fn cons; fn nil }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import stock as s;
+import testapi { type I32 }
+import testapi/arith { fn add_i32 as add; fn sub_i32 as sub }
+import testapi/iter { fn loop }
+
+pub type { Rect: I32 & I32 & I32 & I32 }
+
+pub type Action = s.Scrap | s.Make | s.Cut;
+
+pub type { Step: Rect & Action }
+
+pub type Plan = List[Step];
+
+fn divide(parent: Rect, cut: s.Cut, kerf: I32) -> Rect & Rect {
+  let .(x, y, w, h) = Rect.get(parent);
+  match (cut) {
+    .(rip: s.Rip) {
+      let offset = s.Rip.get(rip);
+      let start = add(offset, kerf);
+      (Rect.mk(x, y, offset, h), Rect.mk(add(x, start), y, sub(w, start), h));
+    };
+    .(cross: s.Cross) {
+      let offset = s.Cross.get(cross);
+      let start = add(offset, kerf);
+      (Rect.mk(x, y, w, offset), Rect.mk(x, add(y, start), w, sub(h, start)));
+    };
+  };
+}
+
+rec(loop) fn expand(sheet: Rect, pattern: s.Pattern, kerf: I32, tail: Plan) -> Plan {
+  match (pattern) {
+    .(scrap: s.Scrap) { cons(Step.mk(sheet, widen_sum(scrap)), tail) };
+    .(make: s.Make) { cons(Step.mk(sheet, widen_sum(make)), tail) };
+    .(split: s.Split) {
+      let .(cut, first, second) = s.Split.get(split);
+      let .(near, far) = divide(sheet, cut, kerf);
+      let back = recur(cont) expand(far, second, kerf, tail);
+      let front = recur(cont) expand(near, first, kerf, back);
+      cons(Step.mk(sheet, widen_sum(cut)), front);
+    };
+  };
+}
+
+pub fn build(order: s.Order, pattern: s.Pattern) -> Plan {
+  let .(_, size, kerf) = s.Order.get(order);
+  let .(w, h) = s.Size.get(size);
+  expand(Rect.mk(0, 0, w, h), pattern, kerf, nil[_]);
+}

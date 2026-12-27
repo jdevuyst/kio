@@ -1,0 +1,377 @@
+The Moon in the Fly Loft
+scene
+House lights
+say
+Pip
+The tide clock is ten minutes fast.
+call
+Fly rail
+say
+Pip
+Shall we show them the moon?
+vote
+Which rope?
+option
+silver
+Raise
+option
+blue
+Lower
+option
+red
+Bell
+end
+scene
+Fly rail
+change
+height
+1
+call
+Bell
+change
+height
+1
+return
+scene
+Bell
+say
+Orchestra
+Ding!
+return
+scene
+Raise
+change
+height
+2
+goto
+Horizon
+scene
+Lower
+change
+height
+-1
+goto
+Horizon
+scene
+Horizon
+when
+height
+4
+Full moon
+Eclipse
+scene
+Full moon
+say
+Pip
+Our moon is a clock with both hands missing.
+curtain
+scene
+Eclipse
+say
+Pip
+The sea has swallowed it.
+vote
+Spin the winch?
+option
+twice
+Raise
+option
+leave it
+Low tide
+end
+scene
+Low tide
+say
+Chorus
+Then let the crabs tell time.
+curtain
+house
+take
+Matinee
+15
+pick
+silver
+go
+take
+Understudy
+25
+pick
+blue
+pick
+twice
+pick
+twice
+go
+take
+Low tide
+18
+pick
+blue
+pick
+leave it
+go
+take
+Loose bell
+20
+pick
+red
+go
+finale
+
+Uncalled understudy
+scene
+Lobby
+say
+Usher
+Doors open.
+curtain
+scene
+Wings
+when
+visitors
+1
+Lobby
+Roof
+house
+take
+First night
+10
+go
+finale
+
+Double booking
+scene
+Balcony
+curtain
+scene
+Balcony
+return
+house
+take
+Dress
+3
+go
+finale
+
+Split vote
+scene
+Door
+vote
+Inside or out?
+option
+stay
+Door
+option
+stay
+Exit
+end
+scene
+Exit
+curtain
+house
+take
+Dress
+5
+pick
+stay
+go
+finale
+
+Missing scene on the ballot
+scene
+Cellar
+vote
+Where next?
+option
+up
+Street
+option
+down
+Trap
+end
+scene
+Street
+curtain
+house
+take
+Try the stairs
+5
+pick
+up
+go
+finale
+
+The borrowed set
+scene
+Prologue
+say
+Director
+That castle belongs in another play!
+goto
+Battlements
+house
+take
+First
+4
+go
+finale
+
+One candidate
+scene
+Porch
+vote
+Who should open?
+option
+Usher
+Porch
+end
+house
+take
+Tryout
+4
+go
+finale
+
+Bad weather
+scene
+Jetty
+change
+wind
+gale
+curtain
+house
+take
+Morning
+4
+go
+finale
+
+Torn page
+scene
+Green room
+say
+Actor
+
+Vanishing door
+scene
+Door
+call
+Painted frame
+curtain
+house
+take
+First
+3
+go
+finale
+
+Mirrors
+scene
+Gallery
+vote
+Which glass?
+option
+north
+Endless
+option
+south
+Echo
+option
+east
+Short
+option
+west
+Safe
+end
+scene
+Endless
+change
+reflections
+1
+goto
+Endless
+scene
+Echo
+call
+Echo
+return
+scene
+Short
+call
+Safe
+return
+scene
+Safe
+curtain
+house
+take
+Winding
+6
+pick
+north
+go
+take
+Deep
+12
+pick
+south
+go
+take
+Open ballot
+3
+go
+take
+Mystery mirror
+3
+pick
+cedar
+go
+take
+Early curtain
+6
+pick
+east
+go
+take
+Second thoughts
+3
+pick
+west
+pick
+north
+go
+take
+Clean break
+2
+pick
+west
+go
+finale
+
+One last bow
+scene
+Steps
+when
+bows
+2
+Exit
+Bow
+scene
+Bow
+say
+Pip
+Thank you.
+change
+bows
+1
+goto
+Steps
+scene
+Exit
+curtain
+house
+take
+Last night
+10
+go
+finale

@@ -1,0 +1,112 @@
+mod solver/bounds;
+
+import macros/control { macro if; op_macro _ && .__ }
+import testapi { type Bool; type I32; type String }
+import testapi/arith as a;
+import testapi/fmt { fn int_to_string as decimal }
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+pub op _ ++ __ { impl text.string_concat }
+
+pub type { Band: I32 & I32 }
+
+pub type Box = Band & Band;
+
+pub fn point(value: I32) -> Band { Band.mk(value, value) }
+
+pub fn show(band: Band) -> String {
+  let .(lo, hi) = band.>Band.get;
+  if (a.eq_i32(lo, hi)) { decimal(lo) } else { "[" ++ decimal(lo) ++ ".." ++ decimal(hi) ++ "]" };
+}
+
+pub fn describe((x: Band, y: Band)) -> String { "x=" ++ show(x) ++ " y=" ++ show(y) }
+
+pub fn contains(band: Band, value: I32) -> Bool {
+  let .(lo, hi) = band.>Band.get;
+  a.leq_i32(lo, value) && a.leq_i32(value, hi);
+}
+
+pub fn width(band: Band) -> I32 { let .(lo, hi) = band.>Band.get; a.sub_i32(hi, lo) }
+
+pub fn empty(band: Band) -> Bool { a.lt_i32(width(band), 0) }
+
+pub fn size((x: Band, y: Band)) -> I32 { a.mul_i32(a.add_i32(width(x), 1), a.add_i32(width(y), 1)) }
+
+fn min(x: I32, y: I32) -> I32 {
+  if (a.lt_i32(x, y)) { x } else { y };
+}
+
+fn max(x: I32, y: I32) -> I32 {
+  if (a.lt_i32(x, y)) { y } else { x };
+}
+
+pub fn intersect(left: Band, right: Band) -> Band {
+  let .(l, h) = left.>Band.get;
+  let .(u, v) = right.>Band.get;
+  Band.mk(max(l, u), min(h, v));
+}
+
+pub fn plus(left: Band, right: Band) -> Band {
+  let .(l, h) = left.>Band.get;
+  let .(u, v) = right.>Band.get;
+  Band.mk(a.add_i32(l, u), a.add_i32(h, v));
+}
+
+pub fn minus(left: Band, right: Band) -> Band {
+  let .(l, h) = left.>Band.get;
+  let .(u, v) = right.>Band.get;
+  Band.mk(a.sub_i32(l, v), a.sub_i32(h, u));
+}
+
+pub fn times(left: Band, right: Band) -> Band {
+  let .(l, h) = left.>Band.get;
+  let .(u, v) = right.>Band.get;
+  let lu = a.mul_i32(l, u);
+  let lv = a.mul_i32(l, v);
+  let hu = a.mul_i32(h, u);
+  let hv = a.mul_i32(h, v);
+  Band.mk(min(min(lu, lv), min(hu, hv)), max(max(lu, lv), max(hu, hv)));
+}
+
+// Skipping unsupported endpoints avoids division even when the other factor crosses zero.
+rec(loop) fn trim(lo: I32, hi: I32, other: Band, target: Band) -> Band {
+  if (a.lt_i32(hi, lo)) {
+    Band.mk(lo, hi);
+  } else if (empty(intersect(times(point(lo), other), target))) {
+    recur trim(a.add_i32(lo, 1), hi, other, target);
+  } else if (empty(intersect(times(point(hi), other), target))) {
+    recur trim(lo, a.sub_i32(hi, 1), other, target);
+  } else {
+    Band.mk(lo, hi);
+  };
+}
+
+pub fn factor(original: Band, other: Band, target: Band) -> Band {
+  let .(lo, hi) = original.>Band.get;
+  trim(lo, hi, other, target);
+}
+
+rec(loop) fn midpoint(lo: I32, hi: I32) -> I32 {
+  if (a.leq_i32(a.sub_i32(hi, lo), 1)) {
+    lo;
+  } else {
+    recur midpoint(a.add_i32(lo, 1), a.sub_i32(hi, 1));
+  };
+}
+
+fn halves(band: Band) -> Band & Band {
+  let .(lo, hi) = band.>Band.get;
+  let middle = midpoint(lo, hi);
+  (Band.mk(lo, middle), Band.mk(a.add_i32(middle, 1), hi));
+}
+
+pub fn bisect((x: Band, y: Band)) -> Box & Box {
+  if (a.lt_i32(width(x), width(y))) {
+    let .(first, second) = halves(y);
+    ((x, first), (x, second));
+  } else {
+    let .(first, second) = halves(x);
+    ((first, y), (second, y));
+  };
+}

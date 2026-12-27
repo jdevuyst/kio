@@ -1,0 +1,23 @@
+mod numbers;
+
+import macros/control { macro if; op_macro _ && .__ }
+import testapi { type Bool; type I32 }
+import testapi/arith as math;
+
+pub op _ + _ { impl math.add_i32 }
+
+pub op _ - _ { impl math.sub_i32 }
+
+pub op _ * _ { impl math.mul_i32 }
+
+pub op _ <= _ { impl math.leq_i32 }
+
+pub fn smaller(left: I32, right: I32) -> Bool {
+  if (right <= left) { .f } else { .t };
+}
+
+pub fn same(left: I32, right: I32) -> Bool { (left <= right) && (right <= left) }
+
+pub op _ < _ { impl smaller }
+
+pub op _ == _ { impl same }

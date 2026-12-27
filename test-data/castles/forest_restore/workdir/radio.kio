@@ -1,0 +1,63 @@
+mod radio;
+
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/array {
+  fn array_clone as clone;
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_filled as filled;
+  fn array_set as set;
+}
+
+pub type Mask = Array[Bool];
+
+pub type Lines = Array[I32];
+
+pub type { Line: I32 & I32 & I32 }
+
+pub fn sender(line: Line) -> I32 { let .(a, _, _) = Line.get(line); a }
+
+pub fn receiver(line: Line) -> I32 { let .(_, b, _) = Line.get(line); b }
+
+pub fn cost(line: Line) -> I32 { let .(_, _, fee) = Line.get(line); fee }
+
+pub type { Grid: Array[String] & I32 & Array[Line] & Mask }
+
+pub fn survey(names: Array[String], studio: I32, lines: Array[Line]) -> Grid {
+  Grid.mk(names, studio, lines, filled[Bool](len(lines), .t));
+}
+
+pub fn outage(grid: Grid, id: I32) -> Grid {
+  let .(names, studio, lines, available) = Grid.get(grid);
+  let revised = clone(available);
+  set(revised, id, .f);
+  Grid.mk(names, studio, lines, revised);
+}
+
+pub fn root(grid: Grid) -> I32 { let .(_, studio, _, _) = Grid.get(grid); studio }
+
+pub fn sites(grid: Grid) -> I32 { let .(names, _, _, _) = Grid.get(grid); len(names) }
+
+pub fn name(grid: Grid, site: I32) -> String {
+  let .(names, _, _, _) = Grid.get(grid);
+  get(names, site);
+}
+
+pub fn offers(grid: Grid) -> I32 { let .(_, _, lines, _) = Grid.get(grid); len(lines) }
+
+pub fn quote(grid: Grid, id: I32) -> Line { let .(_, _, lines, _) = Grid.get(grid); get(lines, id) }
+
+pub fn online(grid: Grid, id: I32) -> Bool {
+  let .(_, _, _, available) = Grid.get(grid);
+  get(available, id);
+}
+
+pub type { Price: Mask & I32 }
+
+pub type Ledger = Array[Price];
+
+pub type Decision = { Branch: Lines & Ledger } | { Island: Mask };
+
+pub type Event = { Contract: Mask & Lines } | { Trunk: Lines } | { Replace: I32 & I32 };
+
+pub type Trace = Array[Event];

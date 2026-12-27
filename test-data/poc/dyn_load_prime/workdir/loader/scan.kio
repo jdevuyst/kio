@@ -101,6 +101,8 @@ import token { fn toks_cons; fn toks_nil; fn un_token; fn un_toks }
 import token { type Tk_num; type Tk_punct; type Tk_str; type Tk_word }
 import token { type Token; type Toks }
 
+op _ ++ __ { impl string_concat }
+
 // `scan.kio` — the bridge from an image's raw emitted Kio' **text** to the
 // loader's module records.
 //
@@ -3762,22 +3764,13 @@ fn localize_file(label: String, source: String, base: I32, d: Diag) -> Diag {
   match (line_col(source, off)) {
     .(line: I32, col: I32) {
       mk_diag (
-        , string_concat (
-            , label
-            , string_concat (
-                , ":"[String]
-                , string_concat (
-                    , int_to_string(line)
-                    , string_concat (
-                        , ":"[String]
-                        , string_concat (
-                            , int_to_string(col)
-                            , string_concat(": "[String], diag_bare_message(d))
-                            )
-                        )
-                    )
-                )
-            )
+        , label
+            ++ ":"[String]
+            ++ int_to_string(line)
+            ++ ":"[String]
+            ++ int_to_string(col)
+            ++ ": "[String]
+            ++ diag_bare_message(d)
         );
     };
   };

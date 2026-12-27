@@ -1,0 +1,118 @@
+mod fenwick;
+
+import macros/control { macro if; op_macro _ || .__ }
+import macros/row_macros { macro record; macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type Bool; type I32 }
+import testapi/arith as math;
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+op _ + _ { impl math.add_i32 }
+
+op _ - _ { impl math.sub_i32 }
+
+op _ <= _ { impl math.leq_i32 }
+
+type Table = { Totals: Array[I32]; Strides: Array[I32]; Powers: Array[I32] };
+
+pub type { Index: Table { mk; get } }
+
+pub type { Location: I32 & I32 { mk; pub get } }
+
+// The odd multiples of width are exactly the nodes whose block has that width.
+rec(loop) fn mark(strides: Array[I32], width: I32, i: I32) {
+  if (len(strides) <= i) {
+    ();
+  } else {
+    set(strides, i, width);
+    recur mark(strides, width, i + (width + width));
+  };
+}
+
+rec(loop) fn levels(strides: Array[I32], powers: Array[I32], width: I32) {
+  if (len(strides) <= width) {
+    ();
+  } else {
+    mark(strides, width, width);
+    push(powers, width);
+    recur levels(strides, powers, width + width);
+  };
+}
+
+pub fn create(bins: I32) -> Index {
+  let strides = filled(bins + 1, 0[I32]);
+  let powers = empty[I32]();
+  levels(strides, powers, 1);
+  Index.mk(record { Strides.mk(strides); Powers.mk(powers); Totals.mk(filled(bins + 1, 0)) });
+}
+
+rec(loop) fn prefix(totals: Array[I32], strides: Array[I32], i: I32, sum: I32) -> I32 {
+  if (i <= 0) {
+    sum;
+  } else {
+    recur prefix(totals, strides, i - get(strides, i), sum + get(totals, i));
+  };
+}
+
+pub fn rank(index: Index, through: I32) -> I32 {
+  let .(totals, strides) = Index.get(index).>select { Totals.get; Strides.get };
+  prefix(totals, strides, through, 0);
+}
+
+rec(loop) fn propagate(totals: Array[I32], strides: Array[I32], i: I32, delta: I32) {
+  if (len(totals) <= i) {
+    ();
+  } else {
+    set(totals, i, get(totals, i) + delta);
+    recur propagate(totals, strides, i + get(strides, i), delta);
+  };
+}
+
+pub fn change(index: Index, bin: I32, delta: I32) -> Bool {
+  let .(totals, strides) = Index.get(index).>select { Totals.get; Strides.get };
+  if ((bin <= 0) || (len(totals) <= bin)) {
+    .f;
+  } else {
+    let stock = rank(index, bin) - rank(index, bin - 1);
+    if ((stock + delta) <= -1) { .f } else { propagate(totals, strides, bin, delta); .t };
+  };
+}
+
+// Skip a block only when the desired letter lies strictly beyond it.
+rec(loop) fn descend (
+  , totals: Array[I32]
+  , powers: Array[I32]
+  , level: I32
+  , skipped: I32
+  , remaining: I32
+  ) -> Location | . {
+  if (level <= 0) {
+    let bin = skipped + 1;
+    if (len(totals) <= bin) { widen_sum(()) } else { widen_sum(Location.mk(bin, remaining)) };
+  } else {
+    let next = level - 1;
+    let end = skipped + get(powers, next);
+    if ((len(totals) <= end) || (remaining <= get(totals, end))) {
+      recur descend(totals, powers, next, skipped, remaining);
+    } else {
+      recur descend(totals, powers, next, end, remaining - get(totals, end));
+    };
+  };
+}
+
+pub fn locate(index: Index, ordinal: I32) -> Location | . {
+  if (ordinal <= 0) {
+    widen_sum(());
+  } else {
+    let .(totals, powers) = Index.get(index).>select { Totals.get; Powers.get };
+    descend(totals, powers, len(powers), 0, ordinal);
+  };
+}

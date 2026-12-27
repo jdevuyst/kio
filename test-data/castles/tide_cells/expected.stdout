@@ -1,0 +1,21 @@
+Tide cells 6x4   coral A-I   indigo a-k
+Source marks   > convoy   o orbit   ! clash   x jam   - still   . empty
+Tide and source marks | counters after tide | reversed outlets
+Start | AaBbc./dCeD.E/fFgGhH/.ij.Ik | -
+1 flood oo>>>./oox!.!/xxx-oo/.x!.!x | dA.Bbc/CaeD.E/fFgGHh/.ij.Ik | 0,2,7,17
+2 ebb oo.>>>/oo!x.!/>ox>xx/.o!.x! | AdB.c./aCeDbE/.ig.Hh/fFjGIk | 0,1,2,3,6,7,13,15,17
+3 flood xxx.>./xxx!>!/.!>.xx/!!!!!x | AdB.bc/aCeD.E/.i.gHh/fFjGIk | 0,1,2,3,6,7,13,15,17
+4 ebb oo>.>>/oo!x.!/.!.-!x/>x!!x! | aA.Bc./CdeDbE/fi.gHh/.FjGIk | 1,3,6,13,15,17
+5 flood oo.>>./oox!>!/xx.!xx/.!!!!x | AaB.bc/dCeD.E/fi.gHh/.FjGIk | 13,15,17
+6 ebb xx!.>>/x!!!.!/>!.-!x/.!!!x! | AaB.c./dCeDbE/.i.gHh/fFjGIk | 13,15,17
+7 flood oo>.>./oox!>!/.!.!xx/!!!!!x | dA.Bbc/CaeD.E/.i.gHh/fFjGIk | 0,2,7,13,15,17
+8 ebb oo.>>>/oo!x.!/.!.-!x/>x!!x! | AdB.c./aCeDbE/fi.gHh/.FjGIk | 0,1,2,3,6,7,13,15,17
+9 flood xxx.>./x!x!>!/!x.!xx/.!!!!x | AdB.bc/aCeD.E/fi.gHh/.FjGIk | 0,1,2,3,6,7,13,15,17
+10 ebb oo>.>>/oo!x.!/>!.-!x/.x!!x! | aA.Bc./CdeDbE/.i.gHh/fFjGIk | 1,3,6,13,15,17
+11 flood oo.>>./oox!>!/.!.!xx/!!!!!x | AaB.bc/dCeD.E/.i.gHh/fFjGIk | 13,15,17
+12 ebb xx!.>>/x!!!.!/.!.-!x/>!!!x! | AaB.c./dCeDbE/fi.gHh/.FjGIk | 13,15,17
+13 flood oo>.>./oox!>!/xx.!xx/.!!!!x | dA.Bbc/CaeD.E/fi.gHh/.FjGIk | 0,2,7,13,15,17
+14 ebb oo.>>>/oo!x.!/>!.-!x/.x!!x! | AdB.c./aCeDbE/.i.gHh/fFjGIk | 0,1,2,3,6,7,13,15,17
+15 flood xxx.>./xxx!>!/.!.!xx/!!!!!x | AdB.bc/aCeD.E/.i.gHh/fFjGIk | 0,1,2,3,6,7,13,15,17
+Repeat after 15 tides   first seen at 3   period 12
+Counters conserved true   reverse scan agrees true

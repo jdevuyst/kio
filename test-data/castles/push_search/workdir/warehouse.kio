@@ -1,0 +1,51 @@
+mod warehouse;
+
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/row_macros { macro select }
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/arith as math;
+import testapi/array { fn array_get as get }
+
+pub op _ + _ { impl math.add_i32 }
+
+pub op _ * _ { impl math.mul_i32 }
+
+pub op _ <= _ { impl math.leq_i32 }
+
+pub fn equal(a: I32, b: I32) -> Bool { (a <= b) && (b <= a) }
+
+pub op _ == _ { impl equal }
+
+pub type Crates = I32 & I32;
+
+pub type Floor = { Width: I32; Walls: Array[Bool]; Goals: Crates };
+
+pub type Start = { Keeper: I32; Cargo: Crates };
+
+pub type Direction = I32 & String & String;
+
+pub fn compass(floor: Floor, visit: Direction -> .) {
+  let width = floor.>select { Width.get };
+  visit(math.sub_i32(0, width), "u", "U");
+  visit(1, "r", "R");
+  visit(width, "d", "D");
+  visit(-1, "l", "L");
+}
+
+pub fn occupied((first: I32, second: I32), square: I32) -> Bool {
+  (square == first) || (square == second);
+}
+
+pub fn wall(floor: Floor, square: I32) -> Bool {
+  get(floor.>select { Walls.get }, square);
+}
+
+pub fn moved((first: I32, second: I32), from: I32, to: I32) -> Crates {
+  let still = if (from == first) { second } else { first };
+  if (still <= to) { (still, to) } else { (to, still) };
+}
+
+pub fn parked(floor: Floor, crates: Crates) -> Bool {
+  let .(left, right) = floor.>select { Goals.get };
+  occupied(crates, left) && occupied(crates, right);
+}

@@ -1,0 +1,40 @@
+mod testapi/main;
+
+import layouts as levels;
+import macros/match { macro match }
+import replay as replay;
+import search as solver;
+import testapi { type String }
+import testapi/fmt as fmt;
+import testapi/io { fn print }
+import warehouse as board;
+
+fn run(name: String, load: . -> (board.Floor & board.Start)) {
+  print("\n");
+  print(name);
+  print("\n");
+  let .(floor, start) = load();
+  match (solver.solve(floor, start)) {
+    .(count: solver.Pushes, route: solver.Route) {
+      let pushes = solver.Pushes.get(count);
+      let .(trace, valid) = replay.verify(floor, start, solver.Route.get(route), pushes);
+      print("minimum pushes ");
+      print(fmt.int_to_string(pushes));
+      print("  path [");
+      print(trace);
+      print("]  replay ");
+      print(fmt.bool_to_string(valid));
+      print("\n");
+    };
+    .() { print("unsolvable\n") };
+  };
+}
+
+pub fn main() {
+  print("Crates to goals | urdl walk | URDL push\n");
+  run("Turntable", levels.turntable);
+  run("Threshold from the west", .{ levels.threshold(.f) });
+  run("Threshold from the east", .{ levels.threshold(.t) });
+  run("Cutoff", levels.cutoff);
+  run("Parked", levels.parked);
+}

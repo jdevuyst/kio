@@ -1,0 +1,91 @@
+mod testapi/main;
+
+import arena/blocks as b;
+import arena/check as check;
+import arena/client as c;
+import arena/ops { op _ ++ __ }
+import macros/row_macros { macro select; macro with }
+import testapi { type I32; type String }
+import testapi/array as a;
+import testapi/fmt { fn int_to_string as number }
+import testapi/io { fn print }
+
+fn report(client: c.Client, request: String, result: String) {
+  print(request ++ " -> " ++ result ++ " | " ++ check.inspect(client) ++ "\n");
+}
+
+fn allocate(client: c.Client, id: I32, size: I32) {
+  let result = c.allocate(client, id, size);
+  report(client, "new " ++ number(id) ++ " " ++ number(size), result);
+}
+
+fn resize(client: c.Client, id: I32, size: I32) {
+  let result = c.resize(client, id, size);
+  report(client, "size " ++ number(id) ++ " " ++ number(size), result);
+}
+
+fn release(client: c.Client, id: I32) {
+  let result = c.release(client, id);
+  report(client, "free " ++ number(id), result);
+}
+
+fn replay(label: String, penalty: I32 -> I32) {
+  let heap = c.open(30, 7, penalty);
+  print(label ++ " fit / 30 words\n");
+  allocate(heap, 1, 4);
+  allocate(heap, 2, 9);
+  allocate(heap, 3, 4);
+  allocate(heap, 4, 5);
+  allocate(heap, 5, 8);
+  release(heap, 2);
+  release(heap, 4);
+  allocate(heap, 6, 4);
+  allocate(heap, 7, 8);
+  release(heap, 7);
+  resize(heap, 1, 7);
+  resize(heap, 3, 5);
+  release(heap, 5);
+  resize(heap, 6, 10);
+  resize(heap, 1, 2);
+  allocate(heap, 1, 6);
+  resize(heap, 1, 0);
+  allocate(heap, 7, 0);
+  allocate(heap, 7, 5);
+  release(heap, 7);
+  release(heap, 3);
+  release(heap, 6);
+  resize(heap, 1, 30);
+  resize(heap, 1, 31);
+  release(heap, 1);
+  print("\n");
+}
+
+fn probe(label: String, client: c.Client) {
+  print(label ++ " -> " ++ check.inspect(client) ++ "\n");
+}
+
+fn probes() {
+  print("audit probes / 8 words\n");
+  let initial = c.open(8, 2, b.first_fit);
+  allocate(initial, 1, 3);
+  let .(arena, slots) = initial;
+  let .(tags, words) = arena.>select { b.Tags.get; b.Words.get };
+  let header = a.array_clone(tags);
+  a.array_set(header, 0, 2);
+  probe("broken header", arena.>with { b.Tags.mk(header) }, slots);
+  let data = a.array_clone(words);
+  a.array_set(data, 1, 0);
+  probe("lost word", arena.>with { b.Words.mk(data) }, slots);
+  let duplicate = a.array_clone(slots);
+  a.array_set(duplicate, 1, a.array_get(slots, 0));
+  probe("duplicate handle", arena, duplicate);
+  let split = a.array_clone(tags);
+  a.array_set(split, 3, -2);
+  a.array_set(split, 4, -2);
+  a.array_set(split, 5, -3);
+  a.array_set(split, 7, -3);
+  probe("split hole", arena.>with { b.Tags.mk(split) }, slots);
+  probe("original", initial);
+}
+
+pub fn main() { replay("first", b.first_fit); replay("best", b.best_fit); probes() }

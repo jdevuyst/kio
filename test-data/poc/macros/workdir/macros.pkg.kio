@@ -60,6 +60,7 @@ bridge {
   algebraic_macros;
   derive;
   match;
+  types;
   control;
   sequence;
   lookup;

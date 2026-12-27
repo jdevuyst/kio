@@ -1,0 +1,147 @@
+mod forest;
+
+import blocks { type Block; type Sites }
+import macros/control { fn not; macro if; op_macro _ || .__ }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import network as net;
+import numbers { fn range; op _ + _; op _ - _; op _ < _; op _ == _ }
+import testapi { type Array; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+pub type Forest = {
+  Branches: Array[Array[I32]];
+  Root: Array[I32];
+  Parent: Array[I32];
+  Depth: Array[I32];
+};
+
+fn connect(n: I32, blocks: Array[Block]) -> Array[Array[I32]] {
+  let adjacent = net.buckets(n + len(blocks));
+  range (
+    , 0
+    , len(blocks)
+    , .(id) {
+        let members = get(blocks, id).>select { Sites.get };
+        range (
+          , 0
+          , len(members)
+          , .(index) {
+              let site = get(members, index);
+              push(get(adjacent, site), n + id);
+              push(get(adjacent, n + id), site);
+            }
+          );
+      }
+    );
+  adjacent;
+}
+
+rec(loop) fn orient(forest: Forest, queue: Array[I32], head: I32) {
+  if (head < len(queue)) {
+    let .(adjacent, root, parent, depth) = forest.>select {
+      Branches.get;
+      Root.get;
+      Parent.get;
+      Depth.get;
+    };
+    let node = get(queue, head);
+    let row = get(adjacent, node);
+    range (
+      , 0
+      , len(row)
+      , .(i) {
+          let next = get(row, i);
+          if (get(root, next) < 0) {
+            set(root, next, get(root, node));
+            set(parent, next, node);
+            set(depth, next, get(depth, node) + 1);
+            push(queue, next);
+          } else {
+            ();
+          };
+        }
+      );
+    recur orient(forest, queue, head + 1);
+  } else {
+    ();
+  };
+}
+
+pub fn build(n: I32, blocks: Array[Block]) -> Forest {
+  let adjacent = connect(n, blocks);
+  let count = len(adjacent);
+  let root = filled[I32](count, -1);
+  let forest =
+    (adjacent.>Branches.mk, root.>Root.mk, Parent.mk(filled(count, -1)), Depth.mk(filled(count, 0)));
+  range (
+    , 0
+    , n
+    , .(site) {
+        if (get(root, site) < 0) {
+          set(root, site, site);
+          orient(forest, filled(1, site), 0);
+        } else {
+          ();
+        };
+      }
+    );
+  forest;
+}
+
+pub type Trail = Array[I32];
+
+rec(loop) fn climb(parent: Array[I32], depth: Array[I32], a: I32, b: I32, up: Trail, down: Trail) {
+  if (a == b) {
+    push(up, a);
+  } else if (get(depth, a) < get(depth, b)) {
+    push(down, b);
+    recur climb(parent, depth, a, get(parent, b), up, down);
+  } else {
+    push(up, a);
+    recur climb(parent, depth, get(parent, a), b, up, down);
+  };
+}
+
+fn between(forest: Forest, a: I32, b: I32) -> Trail {
+  let .(parent, depth) = forest.>select { Parent.get; Depth.get };
+  let up = empty[I32]();
+  let down = empty[I32]();
+  climb(parent, depth, a, b, up, down);
+  let last = len(down) - 1;
+  range(0, len(down), .(i) { push(up, get(down, last - i)) });
+  up;
+}
+
+pub type Plan = { Offline: . } | { Separate: I32 & I32 } | { Cut: I32 & I32 } | { Supply: Trail };
+
+rec(loop) fn crossing(path: Trail, index: I32, failed: I32) -> Plan {
+  if (index < len(path)) {
+    if (get(path, index) == failed) {
+      Cut.mk(get(path, index - 1), get(path, index + 1)).>widen_sum;
+    } else {
+      recur crossing(path, index + 2, failed);
+    };
+  } else {
+    path.>Supply.mk.>widen_sum;
+  };
+}
+
+pub fn plan(forest: Forest, a: I32, b: I32, failed: I32) -> Plan {
+  let root = forest.>select { Root.get };
+  if ((a == failed) || (b == failed)) {
+    Offline.mk(()).>widen_sum;
+  } else if (not(get(root, a) == get(root, b))) {
+    Separate.mk(get(root, a), get(root, b)).>widen_sum;
+  } else {
+    crossing(between(forest, a, b), 2, failed);
+  };
+}

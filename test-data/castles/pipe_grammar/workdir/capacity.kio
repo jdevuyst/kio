@@ -1,0 +1,118 @@
+mod capacity;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import syntax as s;
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32; fn leq_i32; fn lt_i32 }
+import testapi/fmt { fn i32_to_string }
+import testapi/text { fn string_concat as cat; fn string_eq }
+
+type Peaks = { Range: I32 & I32 } | { Never: . };
+
+fn possible(low: I32, high: I32) -> Peaks { Range.mk(low, high).>widen_sum }
+
+fn impossible() -> Peaks { Never.mk(()).>widen_sum }
+
+fn min(a: I32, b: I32) -> I32 {
+  if (lt_i32(a, b)) { a } else { b };
+}
+
+fn max(a: I32, b: I32) -> I32 {
+  if (lt_i32(a, b)) { b } else { a };
+}
+
+fn either(a: Peaks, b: Peaks) -> Peaks {
+  match (a) {
+    .(_n: Never) { b };
+    .(x: Range) {
+      match (b) {
+        .(_n: Never) { a };
+        .(y: Range) {
+          let .(low_a, high_a) = Range.get(x);
+          let .(low_b, high_b) = Range.get(y);
+          possible(min(low_a, low_b), max(high_a, high_b));
+        };
+      };
+    };
+  };
+}
+
+fn both(a: Peaks, b: Peaks, demand: (I32 & I32) -> I32) -> Peaks {
+  match (a) {
+    .(_n: Never) { impossible() };
+    .(x: Range) {
+      match (b) {
+        .(_n: Never) { impossible() };
+        .(y: Range) {
+          let .(low_a, high_a) = Range.get(x);
+          let .(low_b, high_b) = Range.get(y);
+          possible(demand(low_a, low_b), demand(high_a, high_b));
+        };
+      };
+    };
+  };
+}
+
+pub type Profile = { Success: Peaks { mk; get }; Failure: Peaks { mk; get } };
+
+fn profile(ok: Peaks, error: Peaks) -> Profile { (Success.mk(ok), Failure.mk(error)) }
+
+pub fn stage(name: String, workers: I32) -> Profile {
+  let running = possible(workers, workers);
+  if (string_eq(name, "pass")) {
+    profile(running, impossible());
+  } else if (string_eq(name, "fail")) {
+    profile(impossible(), running);
+  } else {
+    profile(running, running);
+  };
+}
+
+pub fn invert(p: Profile) -> Profile {
+  let .(ok, error) = p.>select { Success.get; Failure.get };
+  profile(error, ok);
+}
+
+pub fn combine(left: Profile, link: s.Link, right: Profile) -> Profile {
+  let .(left_ok, left_fail) = left.>select { Success.get; Failure.get };
+  let .(right_ok, right_fail) = right.>select { Success.get; Failure.get };
+  match (link) {
+    .(_pipe: s.Pipe) {
+      let failed_left = both(left_fail, either(right_ok, right_fail), add_i32);
+      let failed_right = both(left_ok, right_fail, add_i32);
+      profile(both(left_ok, right_ok, add_i32), either(failed_left, failed_right));
+    };
+    .(_then: s.Then) {
+      profile(both(left_ok, right_ok, max), either(left_fail, both(left_ok, right_fail, max)));
+    };
+    .(_fallback: s.Fallback) {
+      profile(either(left_ok, both(left_fail, right_ok, max)), both(left_fail, right_fail, max));
+    };
+  };
+}
+
+fn band(peaks: Peaks, limit: I32) -> String {
+  match (peaks) {
+    .(_n: Never) { "unreachable" };
+    .(r: Range) {
+      let .(low, high) = Range.get(r);
+      let .(fit: String) =
+        if (leq_i32(high, limit)) {
+          "all fit";
+        } else if (lt_i32(limit, low)) {
+          "none fit";
+        } else {
+          "some fit";
+        };
+      i32_to_string(low).>cat("..").>cat(i32_to_string(high)).>cat(" ").>cat(fit);
+    };
+  };
+}
+
+pub fn describe(p: Profile, limit: I32) -> String {
+  let .(ok, error) = p.>select { Success.get; Failure.get };
+  cat("ok ", band(ok, limit)).>cat(" / fail ").>cat(band(error, limit));
+}

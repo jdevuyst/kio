@@ -1,0 +1,11 @@
+mod math;
+
+import testapi/arith as arith;
+
+pub op _ + _ { impl arith.add_i32 }
+
+pub op _ - _ { impl arith.sub_i32 }
+
+pub op _ * _ { impl arith.mul_i32 }
+
+pub op _ <= _ { impl arith.leq_i32 }

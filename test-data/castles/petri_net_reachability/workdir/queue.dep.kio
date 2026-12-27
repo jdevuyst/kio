@@ -5,6 +5,6 @@ source {
 }
 
 rehost queue/list/list to queue_host;
-rehost queue/list/macros/control to queue_host;
-rehost queue/macros/control to queue_host;
+rehost queue/list/macros/types to queue_host;
+rehost queue/macros/types to queue_host;
 rehost queue/queue to queue_host;

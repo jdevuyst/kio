@@ -1,0 +1,155 @@
+mod cover/matrix;
+
+import cover/ring as ring;
+import index { fn each; op _ + _; op _ < _; op _ == _ }
+import macros/control { macro if; op_macro _ && .__ }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_get as at;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+type Address = I32 & I32;
+
+pub type { Matrix: ring.Links & ring.Links & Array[Address] & Array[I32] { mk; get } }
+
+// Node zero anchors the active header list. Each header anchors its own column.
+pub fn create(columns: I32) -> Matrix {
+  let across = ring.create();
+  let down = ring.create();
+  let addresses = empty[Address]();
+  each (
+    , columns + 1
+    , .(column) { ring.insert(across, 0); ring.insert(down, column); push(addresses, (column, -1)) }
+    );
+  Matrix.mk(across, down, addresses, filled(columns + 1, 0));
+}
+
+fn adjust(counts: Array[I32], column: I32, delta: I32) {
+  set(counts, column, at(counts, column) + delta);
+}
+
+pub fn add_row(matrix: Matrix, row: I32, columns: Array[I32]) {
+  let .(across, down, addresses, counts) = Matrix.get(matrix);
+  let first = len(addresses);
+  each (
+    , len(columns)
+    , .(i) {
+        let column = at(columns, i);
+        ring.insert(across, first);
+        ring.insert(down, column);
+        push(addresses, (column, row));
+        adjust(counts, column, 1);
+      }
+    );
+}
+
+pub(cover) fn column_of(matrix: Matrix, node: I32) -> I32 {
+  let .(_, _, addresses, _) = Matrix.get(matrix);
+  let .(column, _) = at(addresses, node);
+  column;
+}
+
+pub(cover) fn row_of(matrix: Matrix, node: I32) -> I32 {
+  let .(_, _, addresses, _) = Matrix.get(matrix);
+  let .(_, row) = at(addresses, node);
+  row;
+}
+
+pub(cover) fn below(matrix: Matrix, node: I32) -> I32 {
+  let .(_, down, _, _) = Matrix.get(matrix);
+  ring.next(down, node);
+}
+
+rec(loop) fn minimum(across: ring.Links, counts: Array[I32], col: I32, best: I32) -> I32 {
+  if (col == 0) {
+    best;
+  } else if (at(counts, col) == 0) {
+    col;
+  } else {
+    let winner = if (at(counts, col) < at(counts, best)) { col } else { best };
+    recur minimum(across, counts, ring.next(across, col), winner);
+  };
+}
+
+pub(cover) fn shortest(matrix: Matrix) -> I32 {
+  let .(across, _, _, counts) = Matrix.get(matrix);
+  let first = ring.next(across, 0);
+  minimum(across, counts, first, first);
+}
+
+type Step = (ring.Links & I32) -> I32;
+
+rec(loop) fn walk(axis: ring.Links, advance: Step, anchor: I32, node: I32, action: I32 -> .) {
+  if (node == anchor) {
+    ();
+  } else {
+    action(node);
+    recur walk(axis, advance, anchor, advance(axis, node), action);
+  };
+}
+
+fn others(axis: ring.Links, advance: Step, anchor: I32, action: I32 -> .) {
+  walk(axis, advance, anchor, advance(axis, anchor), action);
+}
+
+// A covered column keeps its candidates linked vertically. Only the other
+// columns lose entries, so the pivot doubles as the iterator for this depth.
+pub(cover) fn cover(matrix: Matrix, column: I32) {
+  let .(across, down, _, counts) = Matrix.get(matrix);
+  ring.unlink(across, column);
+  others (
+    , down
+    , ring.next
+    , column
+    , .(pivot) {
+        others (
+          , across
+          , ring.next
+          , pivot
+          , .(node) { ring.unlink(down, node); adjust(counts, column_of(matrix, node), -1) }
+          );
+      }
+    );
+}
+
+pub(cover) fn uncover(matrix: Matrix, column: I32) {
+  let .(across, down, _, counts) = Matrix.get(matrix);
+  others (
+    , down
+    , ring.prev
+    , column
+    , .(pivot) {
+        others (
+          , across
+          , ring.prev
+          , pivot
+          , .(node) { ring.restore(down, node); adjust(counts, column_of(matrix, node), 1) }
+          );
+      }
+    );
+  ring.restore(across, column);
+}
+
+pub(cover) fn take(matrix: Matrix, pivot: I32) {
+  let .(across, _, _, _) = Matrix.get(matrix);
+  others(across, ring.next, pivot, .(node) { cover(matrix, column_of(matrix, node)) });
+}
+
+pub(cover) fn release(matrix: Matrix, pivot: I32) {
+  let .(across, _, _, _) = Matrix.get(matrix);
+  others(across, ring.prev, pivot, .(node) { uncover(matrix, column_of(matrix, node)) });
+}
+
+pub fn checkpoint(matrix: Matrix) -> . -> Bool {
+  let .(across, down, _, counts) = Matrix.get(matrix);
+  let rows = ring.verify(across);
+  let columns = ring.verify(down);
+  let sizes = ring.checkpoint(counts);
+  .() { rows() && columns() && sizes() };
+}

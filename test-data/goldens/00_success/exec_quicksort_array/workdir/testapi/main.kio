@@ -153,7 +153,7 @@ fn quicksort_step(arr: Array[I32], worklist: List[I32 & I32]) -> List[I32 & I32]
 // handle for `main` to render.
 fn quicksort(arr: Array[I32]) -> Array[I32] {
   let initial = push((0, sub_i32(array_len(arr), 1)), nil[I32 & I32](()));
-  let _ = loop(.(wl: List[I32 & I32]) -> List[I32 & I32] | . { quicksort_step(arr, wl) }, initial);
+  loop(.(wl: List[I32 & I32]) -> List[I32 & I32] | . { quicksort_step(arr, wl) }, initial);
   arr;
 }
 

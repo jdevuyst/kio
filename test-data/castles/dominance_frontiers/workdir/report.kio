@@ -1,0 +1,124 @@
+mod report;
+
+import blocks as b;
+import dominance as d;
+import graph as g;
+import indices as ix;
+import loops as l;
+import macros/control { fn not; macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import placement as p;
+import rename as r;
+import sets as s;
+import testapi { type Array; type I32; type String }
+import testapi/array { fn array_get as get; fn array_len as size }
+import testapi/fmt { fn bool_to_string as truth; fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/text as text;
+import verify as v;
+
+op __ ++ _ { impl text.string_concat }
+
+fn group(items: s.Set, render: I32 -> String) -> String {
+  let body =
+    ix.fold (
+      , size(items)
+      , ""[String]
+      , .(acc, i) {
+          if (not(get(items, i))) {
+            acc;
+          } else if (text.string_eq(acc, "")) {
+            render(i);
+          } else {
+            acc ++ "," ++ render(i);
+          };
+        }
+      );
+  "{" ++ body ++ "}";
+}
+
+fn listing(items: s.Set) -> String { group(items, number) }
+
+fn idom(value: I32 | .) -> String {
+  match (value) {
+    .(i: I32) { number(i) };
+    .(_missing: .) { "-" };
+  };
+}
+
+fn blocks(graph: g.Graph, tree: d.Tree) {
+  let .(succ, active) = graph.>select { g.Successors.get; g.Reachable.get };
+  let .(dom, parent, front) = tree.>select { d.Dominators.get; d.Immediate.get; d.Frontier.get };
+  ix.each (
+    , size(active)
+    , .(i) {
+        print(number(i));
+        if (get(active, i)) {
+          print(" -> " ++ listing(get(succ, i)));
+          print(" dom " ++ listing(get(dom, i)));
+          print(" idom " ++ idom(get(parent, i)));
+          print(" df " ++ listing(get(front, i)) ++ "\n");
+        } else {
+          print(" unreachable\n");
+        };
+      }
+    );
+  print("paths=" ++ truth(v.paths(graph, tree)));
+  print(" parents=" ++ truth(v.parents(tree)));
+  print(" frontiers=" ++ truth(v.frontiers(graph, tree)) ++ "\n");
+}
+
+fn region(graph: g.Graph, tree: d.Tree, loop: l.Loop) {
+  let .(head, latches, body, exits) =
+    loop.>select { l.Header.get; l.Latches.get; l.Body.get; l.Exits.get };
+  print("loop " ++ number(head) ++ " latches " ++ listing(latches));
+  print(" body " ++ listing(body) ++ " exits " ++ listing(exits));
+  print(" paths=" ++ truth(l.valid(graph, tree, loop)) ++ "\n");
+}
+
+fn version(name: r.Version) -> String {
+  match (name) {
+    .(_arg: r.Input) { "arg" };
+    .(w: r.Write) { "w" ++ number(r.Write.get(w)) };
+    .(f: r.Phi) { "p" ++ number(r.Phi.get(f)) };
+  };
+}
+
+fn bindings(indices: s.Set, names: Array[r.Version]) -> String {
+  group(indices, .(i) { number(i) ++ "=" ++ version(get(names, i)) });
+}
+
+fn variable(name: String, graph: g.Graph, plan: p.Plan, names: r.Names) {
+  let .(defs, live, full, sites, uses) =
+    plan.>select { p.Definitions.get; p.Live_in.get; p.Iterated.get; p.Pruned.get; p.Uses.get };
+  let .(incoming, outgoing) = names.>select { r.Incoming.get; r.Outgoing.get };
+  let pred = graph.>select { g.Predecessors.get };
+  print(name ++ " defs " ++ listing(defs) ++ " live " ++ listing(live));
+  print(" idf " ++ listing(full) ++ " phi " ++ listing(sites) ++ "\n");
+  print("  reads " ++ bindings(uses, incoming));
+  print(" transfers=" ++ truth(v.transfers(graph, plan, names)) ++ "\n");
+  s.members (
+    , sites
+    , .(join) {
+        print("  " ++ version(get(incoming, join)) ++ " <- ");
+        print(bindings(get(pred, join), outgoing) ++ "\n");
+      }
+    );
+}
+
+pub fn run(program: b.Program) {
+  let .(name, variables, code) = program.>select { b.Name.get; b.Variables.get; b.Code.get };
+  let graph = g.build(code);
+  let tree = d.analyze(graph);
+  print("== " ++ name ++ " ==\n");
+  blocks(graph, tree);
+  l.each(graph, tree, .(loop) { region(graph, tree, loop) });
+  ix.each (
+    , size(variables)
+    , .(i) {
+        let plan = p.plan(code, graph, tree, i);
+        variable(get(variables, i), graph, plan, r.run(tree, plan));
+      }
+    );
+}

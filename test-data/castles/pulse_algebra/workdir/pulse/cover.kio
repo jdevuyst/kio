@@ -1,0 +1,54 @@
+mod pulse/cover;
+
+import list/core as list;
+import macros/control { macro if }
+import macros/match { macro match }
+import pulse/clock { type Clock; type Hits }
+import pulse/math as math;
+import testapi { type I32 }
+import testapi/arith { fn add_i32 as add; fn div_i32 as div; fn mod_i32 as rem }
+import testapi/iter { fn loop }
+
+pub type { Class: I32 & I32 }
+
+pub type Cover = list.List[Class];
+
+rec(loop) fn strip(hits: Hits, phase: I32, stride: I32, n: I32) -> I32 & Hits {
+  match (list.uncons(hits)) {
+    .(x: I32, xs: Hits) {
+      if (math.equal(rem(x, stride), phase)) {
+        recur strip(xs, phase, stride, add(n, 1));
+      } else {
+        let .(count, rest) = recur(cont) strip(xs, phase, stride, n);
+        (count, list.cons(x, rest));
+      };
+    };
+    .() { (n, list.nil[I32]) };
+  };
+}
+
+// The first uncovered tick fixes the phase. Its own period is always a valid fallback.
+rec(loop) fn extract(hits: Hits, period: I32, phase: I32, stride: I32) -> Class & Hits {
+  if (math.divides(stride, period)) {
+    let .(count, rest) = strip(hits, phase, stride, 0);
+    if (math.equal(count, div(period, stride))) {
+      (Class.mk(phase, stride), rest);
+    } else {
+      recur extract(hits, period, phase, add(stride, 1));
+    };
+  } else {
+    recur extract(hits, period, phase, add(stride, 1));
+  };
+}
+
+rec(loop) fn decompose(hits: Hits, period: I32) -> Cover {
+  match (list.head(hits)) {
+    .(t: I32) {
+      let .(part, rest) = extract(hits, period, t, add(t, 1));
+      list.cons(part, recur(cont) decompose(rest, period));
+    };
+    .() { list.nil[Class] };
+  };
+}
+
+pub fn disjoint(c: Clock) -> Cover { let .(period, hits) = Clock.get(c); decompose(hits, period) }

@@ -1,0 +1,19 @@
+mod testapi/arith;
+
+import testapi { type Bool; type I32 }
+
+host fn add_i32(a: I32, b: I32) -> I32;
+
+host fn sub_i32(a: I32, b: I32) -> I32;
+
+host fn mul_i32(a: I32, b: I32) -> I32;
+
+host fn leq_i32(a: I32, b: I32) -> Bool;
+
+pub op __ + _ { impl add_i32 }
+
+pub op _ - _ { impl sub_i32 }
+
+pub op _ * _ { impl mul_i32 }
+
+pub op _ <= _ { impl leq_i32 }

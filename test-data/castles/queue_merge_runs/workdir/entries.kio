@@ -1,0 +1,15 @@
+mod entries;
+
+import queue/core as fifo;
+import queue/list/core as list;
+import testapi { type I32 }
+
+pub type { Entry: I32 & I32 }
+
+pub type Entries = list.List[Entry];
+
+pub type Runs = fifo.Queue[Entries];
+
+pub fn key(item: Entry) -> I32 { let .(value, _) = item.>Entry.get; value }
+
+pub fn tag(item: Entry) -> I32 { let .(_, position) = item.>Entry.get; position }

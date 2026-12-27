@@ -70,8 +70,9 @@ pub fn generalize(ty: types.Ty, environment: Environment, substitutions: types.S
 }
 
 rec(loop) fn replacements(ids: lists.List[I32], next: I32, mapping: types.Substitution) ->
-  types.Substitution & I32
-   {
+  & types.Substitution
+  & I32
+  {
   match (lists.uncons(ids)) {
     .(id: I32, rest: lists.List[I32]) {
       recur replacements (

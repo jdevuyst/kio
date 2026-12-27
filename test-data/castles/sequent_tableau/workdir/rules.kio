@@ -1,0 +1,35 @@
+mod rules;
+
+import formula as f;
+import macros/control { fn not; macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import sequent { type Signed }
+import testapi { type Bool; type I32 }
+
+pub type Rule =
+  | { Literal: I32 & Bool }
+  | { Flip: Signed }
+  | { Together: Signed & Signed }
+  | { Split: Signed & Signed }
+  ;
+
+fn pair(split: Bool, first: Signed, second: Signed) -> Rule {
+  if (split) { widen_sum(Split.mk(first, second)) } else { widen_sum(Together.mk(first, second)) };
+}
+
+pub fn expand((sign: Bool, formula: f.Formula)) -> Rule {
+  match (formula) {
+    .(a: f.Atom) { widen_sum(Literal.mk(f.Atom.get(a), sign)) };
+    .(n: f.Negation) { widen_sum(Flip.mk(not(sign), f.Negation.get(n))) };
+    .(c: f.Conjunction) {
+      let .(p, q) = f.Conjunction.get(c);
+      pair(not(sign), (sign, p), (sign, q));
+    };
+    .(d: f.Disjunction) { let .(p, q) = f.Disjunction.get(d); pair(sign, (sign, p), (sign, q)) };
+    .(i: f.Implication) {
+      let .(p, q) = f.Implication.get(i);
+      pair(sign, (not(sign), p), (sign, q));
+    };
+  };
+}

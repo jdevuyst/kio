@@ -1,0 +1,116 @@
+mod report;
+
+import blocks as b;
+import forest as f;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import network as net;
+import numbers { fn range; op _ + _; op _ - _; op _ < _; op _ == _ }
+import routing as routes;
+import testapi { type Array; type I32 }
+import testapi/array { fn array_get as get; fn array_len as len }
+import testapi/fmt { fn int_to_string as num }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+import verify as v;
+
+op __ ++ _ { impl string_concat }
+
+fn list(ids: Array[I32]) {
+  print("[");
+  range (
+    , 0
+    , len(ids)
+    , .(i) {
+        if (i == 0) { () } else { print(",") };
+        print(num(get(ids, i)));
+      }
+    );
+  print("]");
+}
+
+fn inventory(graph: net.Graph, blocks: Array[b.Block]) {
+  let pipes = graph.>select { net.Pipes.get };
+  print (
+    , num(net.size(graph))
+        ++ " sites, "
+        ++ num(len(pipes))
+        ++ " pipes, "
+        ++ num(len(blocks))
+        ++ " blocks\n"
+    );
+  range (
+    , 0
+    , len(blocks)
+    , .(id) {
+        let .(lines, sites) = get(blocks, id).>select { b.Lines.get; b.Sites.get };
+        print("B" ++ num(id) ++ " sites ");
+        list(sites);
+        print(" pipes ");
+        list(lines);
+        print("\n");
+      }
+    );
+}
+
+rec(loop) fn outages(system: v.System, failed: I32, checked: I32, errors: I32) {
+  let .(graph, index) = system.>select { v.Network.get; v.Index.get };
+  if (failed < net.size(graph)) {
+    let adjacent = index.>select { f.Branches.get };
+    let branches = len(get(adjacent, failed));
+    let .(count, lost, invalid) = v.audit(system, failed).>select {
+      v.Checked.get;
+      v.Lost.get;
+      v.Errors.get;
+    };
+    if (1 < branches) {
+      print (
+        , "site "
+            ++ num(failed)
+            ++ " separates "
+            ++ num(branches)
+            ++ " branches, "
+            ++ num(lost)
+            ++ " pairs lost\n"
+        );
+    } else {
+      ();
+    };
+    recur outages(system, failed + 1, checked + count, errors + invalid);
+  } else {
+    print(num(checked) ++ " outage queries checked, " ++ num(errors) ++ " errors\n");
+  };
+}
+
+pub fn survey(graph: net.Graph) -> v.System {
+  let blocks = b.partition(graph);
+  let index = f.build(net.size(graph), blocks);
+  let system = v.prepare(graph, blocks, index);
+  inventory(graph, blocks);
+  outages(system, 0, 0, 0);
+  system;
+}
+
+pub fn request(system: v.System, a: I32, b: I32, failed: I32) {
+  let .(graph, blocks, index) = system.>select { v.Network.get; v.Blocks.get; v.Index.get };
+  let n = net.size(graph);
+  print(num(a) ++ " -> " ++ num(b) ++ " without " ++ num(failed) ++ "  ");
+  match (f.plan(index, a, b, failed)) {
+    .(_offline: f.Offline) { print("endpoint offline") };
+    .(separate: f.Separate) {
+      let .(x, y) = separate.>f.Separate.get;
+      print("different networks rooted at " ++ num(x) ++ " and " ++ num(y));
+    };
+    .(cut: f.Cut) {
+      let .(x, y) = cut.>f.Cut.get;
+      print("cut between B" ++ num(x - n) ++ " and B" ++ num(y - n));
+    };
+    .(supply: f.Supply) {
+      let .(found, route) = routes.pipes(graph, blocks, supply.>f.Supply.get, failed);
+      if (found) { print("via pipes "); list(route) } else { print("invalid supply path") };
+    };
+  };
+  print("\n");
+}

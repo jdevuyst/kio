@@ -1,0 +1,109 @@
+mod dominance;
+
+import graph as g;
+import indices as ix;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import sets as s;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_clone as copy;
+  fn array_get as get;
+  fn array_len as size;
+  fn array_make_filled;
+  fn array_set as put;
+}
+import testapi/iter { fn loop }
+
+pub type Parents = Array[I32 | .];
+
+pub type Tree = { Dominators: s.Table; Immediate: Parents; Frontier: s.Table };
+
+fn initialize(active: s.Set) -> s.Table {
+  let n = size(active);
+  let rows = s.table(n);
+  s.members(active, .(i) { put(rows, i, copy(active)) });
+  put(rows, 0, s.singleton(n, 0));
+  rows;
+}
+
+fn refine(rows: s.Table, incoming: s.Set, block: I32) -> Bool {
+  let current = get(rows, block);
+  let next = copy(current);
+  s.members(incoming, .(p) { s.intersect(next, get(rows, p)) });
+  s.insert(next, block);
+  if (s.equal(current, next)) { .f } else { put(rows, block, next); .t };
+}
+
+rec(loop) fn converge(rows: s.Table, pred: s.Table, active: s.Set) {
+  let changed =
+    ix.fold (
+      , size(rows)
+      , .f[Bool]
+      , .(dirty, i) {
+          if (get(active, i) && not(ix.same(i, 0))) {
+            refine(rows, get(pred, i), i) || dirty;
+          } else {
+            dirty;
+          };
+        }
+      );
+  if (changed) { recur converge(rows, pred, active) } else { () };
+}
+
+fn parents(rows: s.Table, active: s.Set) -> Parents {
+  let result = array_make_filled[I32 | .](size(rows), widen_sum(()));
+  s.members (
+    , active
+    , .(i) {
+        let strict = copy(get(rows, i));
+        put(strict, i, .f);
+        // The immediate dominator has exactly the child's strict dominators.
+        s.members (
+          , strict
+          , .(candidate) {
+              if (s.equal(strict, get(rows, candidate))) {
+                put(result, i, widen_sum(candidate));
+              } else {
+                ();
+              };
+            }
+          );
+      }
+    );
+  result;
+}
+
+rec(loop) fn climb(parent: Parents, front: s.Table, join: I32, runner: I32) {
+  if (g.is_block(get(parent, join), runner)) {
+    ();
+  } else {
+    s.insert(get(front, runner), join);
+    match (get(parent, runner)) {
+      .(up: I32) { recur climb(parent, front, join, up) };
+      .(_root: .) { () };
+    };
+  };
+}
+
+fn frontiers(parent: Parents, pred: s.Table) -> s.Table {
+  let front = s.table(size(parent));
+  ix.each (
+    , size(parent)
+    , .(join) {
+        s.members(get(pred, join), .(from) { climb(parent, front, join, from) });
+      }
+    );
+  front;
+}
+
+pub fn analyze(graph: g.Graph) -> Tree {
+  let .(pred, active) = graph.>select { g.Predecessors.get; g.Reachable.get };
+  let rows = initialize(active);
+  converge(rows, pred, active);
+  let parent = parents(rows, active);
+  let front = frontiers(parent, pred);
+  (Dominators.mk(rows), Immediate.mk(parent), Frontier.mk(front));
+}

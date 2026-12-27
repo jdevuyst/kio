@@ -1,0 +1,5 @@
+mod main;
+
+import macros/algebraic_macros { macro onto }
+
+pub fn example[A][B][C](x: (A & B) | C | C) -> A | B | C { onto(x)[A | B | C] }

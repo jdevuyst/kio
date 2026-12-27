@@ -1,0 +1,28 @@
+mod notation;
+
+import arithmetic { op _ ++ __; op _ < _ }
+import expression as e;
+import macros/control { macro if }
+import testapi { type I32; type String }
+import testapi/fmt { fn int_to_string as decimal }
+
+type Form = I32 & String;
+
+fn inside(minimum: I32, (precedence: I32, text: String)) -> String {
+  if (precedence < minimum) { "(" ++ text ++ ")" } else { text };
+}
+
+fn constant(n: I32) -> Form { (4, decimal(n)) }
+
+fn plus(u: Form, v: Form) -> Form { (1, inside(1, u) ++ " + " ++ inside(1, v)) }
+
+fn minus(u: Form, v: Form) -> Form { (1, inside(1, u) ++ " - " ++ inside(2, v)) }
+
+fn times(u: Form, v: Form) -> Form { (2, inside(2, u) ++ " * " ++ inside(2, v)) }
+
+fn power(u: Form, n: I32) -> Form { (3, inside(4, u) ++ "^" ++ decimal(n)) }
+
+pub fn show(tree: e.Expr) -> String {
+  let .(_, text) = e.fold[Form](tree, ((4, "x"), (4, "y"), constant, plus, minus, times, power));
+  text;
+}

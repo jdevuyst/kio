@@ -1,0 +1,101 @@
+mod grid/search;
+
+import grid/deduce as d;
+import grid/ops { fn same; op _ + _; op _ <= _ }
+import grid/puzzle as p;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Solutions = Array[p.Board];
+
+pub type Survey = Solutions & I32 & I32;
+
+rec(loop) fn first_open(board: p.Board, index: I32) -> I32 | . {
+  if (a.array_len(board) <= index) {
+    widen_sum(());
+  } else match (a.array_get(board, index)) {
+    .(_: Bool) { recur first_open(board, index + 1) };
+    .(_: .) { widen_sum(index) };
+  };
+}
+
+fn branch(state: d.State, index: I32, bit: Bool) -> d.State {
+  let .(board, book) = state;
+  let copy = a.array_clone(board);
+  a.array_set(copy, index, widen_sum(bit));
+  // Each sweep replaces whole domains. Patterns and old domains are immutable.
+  (copy, a.array_clone(book));
+}
+
+fn silent(_: d.Notice) { () }
+
+rec(loop) fn explore(puzzle: p.Puzzle, state: d.State, solutions: Solutions, emit: d.Observer) ->
+  & I32
+  & I32
+  {
+  match (d.settle(puzzle, state, emit)) {
+    .(_: d.Conflict) { (0, 1) };
+    .(_: d.Stable) {
+      let .(board, _) = state;
+      match (first_open(board, 0)) {
+        .(index: I32) {
+          let .(left, dead_left) =
+            recur(cont) explore(puzzle, branch(state, index, .t), solutions, silent);
+          let .(right, dead_right) =
+            recur(cont) explore(puzzle, branch(state, index, .f), solutions, silent);
+          ((left + right) + 1, dead_left + dead_right);
+        };
+        .(_: .) { a.array_push(solutions, board); (0, 0) };
+      };
+    };
+  };
+}
+
+pub fn solve(puzzle: p.Puzzle, initial: d.State, emit: d.Observer) -> Survey {
+  let solutions = a.array_make_empty[p.Board]();
+  let .(splits, dead) = explore(puzzle, initial, solutions, emit);
+  (solutions, splits, dead);
+}
+
+pub fn matches(cell: p.Cell, bit: Bool) -> Bool {
+  match (cell) {
+    .(painted: Bool) { same(painted, bit) };
+    .(_: .) { .f };
+  };
+}
+
+fn agree(left: p.Cell, right: p.Cell) -> p.Cell {
+  match (left) {
+    .(bit: Bool) {
+      if (matches(right, bit)) { left } else { widen_sum(()) };
+    };
+    .(_: .) { left };
+  };
+}
+
+rec(loop) fn merge(shared: p.Board, next: p.Board, i: I32) {
+  if (a.array_len(shared) <= i) {
+    ();
+  } else {
+    let value = agree(a.array_get(shared, i), a.array_get(next, i));
+    a.array_set(shared, i, value);
+    recur merge(shared, next, i + 1);
+  };
+}
+
+rec(loop) fn intersect(solutions: Solutions, shared: p.Board, i: I32) -> p.Board {
+  if (a.array_len(solutions) <= i) {
+    shared;
+  } else {
+    merge(shared, a.array_get(solutions, i), 0);
+    recur intersect(solutions, shared, i + 1);
+  };
+}
+
+pub fn forced(solutions: Solutions) -> p.Board {
+  intersect(solutions, a.array_clone(a.array_get(solutions, 0)), 1);
+}

@@ -1,0 +1,110 @@
+mod journal/parser;
+
+import journal/machine as m;
+import journal/words as words;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith as a;
+import testapi/fmt as fmt;
+import testapi/io as io;
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as join; fn string_eq as eq }
+
+pub type { Word: m.Effect }
+
+rec {
+  pub type { Program: . | (Command & Program) };
+  pub type Command =
+    | Word
+    | { Test: I32 & Program & Program }
+    | { Attempt: Program & Program }
+    | { While: I32 & Program & Program };
+}
+
+type { Segment: Program & I32 & String }
+
+type Parsed = Segment | String;
+
+fn stop(line: I32, token: String) -> Parsed {
+  let empty = Program.mk(widen_sum(()));
+  widen_sum(Segment.mk(empty, line, token));
+}
+
+fn prepend(command: Command, tail: Parsed) -> Parsed {
+  match (tail) {
+    .(segment: Segment) {
+      let .(rest, line, token) = segment.>Segment.get;
+      let code = Program.mk(widen_sum((command, rest)));
+      widen_sum(Segment.mk(code, line, token));
+    };
+    .(error: String) { widen_sum(error) };
+  };
+}
+
+fn expect(part: Parsed, delimiter: String) -> (Program & I32) | String {
+  match (part) {
+    .(segment: Segment) {
+      let .(code, line, token) = segment.>Segment.get;
+      if (eq(token, delimiter)) {
+        widen_sum((code, a.add_i32(line, 1)));
+      } else {
+        let where = join("line ", fmt.int_to_string(line));
+        widen_sum(where.>join(" expected ").>join(delimiter).>join(", found ").>join(token));
+      };
+    };
+    .(error: String) { widen_sum(error) };
+  };
+}
+
+fn separator(opener: String) -> String {
+  if (eq(opener, "if")) { "else" } else if (eq(opener, "while")) { "do" } else { "recover" };
+}
+
+fn block(line: I32, opener: String, first: Program, second: Program) -> Command {
+  if (eq(opener, "if")) {
+    widen_sum(Test.mk(line, first, second));
+  } else if (eq(opener, "while")) {
+    widen_sum(While.mk(line, first, second));
+  } else {
+    widen_sum(Attempt.mk(first, second));
+  };
+}
+
+rec(loop) fn sequence(line: I32) -> Parsed {
+  match (io.read_ascii_line()) {
+    .(token: String) {
+      let next = a.add_i32(line, 1);
+      if (eq(token, "else") || eq(token, "do") || eq(token, "recover") || eq(token, "end")) {
+        stop(line, token);
+      } else if (eq(token, "if") || eq(token, "while") || eq(token, "try")) {
+        let left = recur(cont) sequence(next);
+        match (expect(left, separator(token))) {
+          .(first: Program, after: I32) {
+            let right = recur(cont) sequence(after);
+            match (expect(right, "end")) {
+              .(second: Program, rest: I32) {
+                let command = block(line, token, first, second);
+                prepend(command, recur(cont) sequence(rest));
+              };
+              .(error: String) { widen_sum(error) };
+            };
+          };
+          .(error: String) { widen_sum(error) };
+        };
+      } else {
+        let action = words.compile(line, token);
+        prepend(widen_sum(Word.mk(action)), recur(cont) sequence(next));
+      };
+    };
+    .() { stop(line, "EOF") };
+  };
+}
+
+pub fn read() -> Program | String {
+  match (expect(sequence(1), "EOF")) {
+    .(code: Program, _next: I32) { widen_sum(code) };
+    .(error: String) { widen_sum(error) };
+  };
+}

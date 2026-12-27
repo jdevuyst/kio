@@ -27,6 +27,8 @@ import docs_loader/result { type Eval_result }
 import docs_loader/testapi { type I32; type String }
 import docs_loader/value { type Value }
 
+op _ +: __ { impl host_fn_bindings_cons }
+
 // `defaults.kio` — the convenience entry points that run the loader /
 // evaluator against the **standard host capabilities** (`hostrec.kio`'s
 // `serve_default` / `make_lit_default` / `test_bool_default`, over the
@@ -114,211 +116,58 @@ fn i32_to_unit_signature() -> String { "(h{hostapi.I32}) -> ."[String] }
 fn loop_signature() -> String { "[#0] [#1] ((#0 -> (#0 | #1)) & #0) -> #1"[String] }
 
 fn arithmetic_host_functions(module_name: String, tail: Host_fn_bindings) -> Host_fn_bindings {
-  host_fn_bindings_cons (
-    , standard_host_fn(module_name, "add_i32"[String], i32_binary_i32_signature(), 2[I32])
-    , host_fn_bindings_cons (
-        , standard_host_fn(module_name, "sub_i32"[String], i32_binary_i32_signature(), 2[I32])
-        , host_fn_bindings_cons (
-            , standard_host_fn(module_name, "mul_i32"[String], i32_binary_i32_signature(), 2[I32])
-            , host_fn_bindings_cons (
-                , standard_host_fn (
-                    , module_name
-                    , "div_i32"[String]
-                    , i32_binary_i32_signature()
-                    , 2[I32]
-                    )
-                , host_fn_bindings_cons (
-                    , standard_host_fn (
-                        , module_name
-                        , "mod_i32"[String]
-                        , i32_binary_i32_signature()
-                        , 2[I32]
-                        )
-                    , host_fn_bindings_cons (
-                        , standard_host_fn (
-                            , module_name
-                            , "eq_i32"[String]
-                            , i32_binary_bool_signature()
-                            , 2[I32]
-                            )
-                        , host_fn_bindings_cons (
-                            , standard_host_fn (
-                                , module_name
-                                , "leq_i32"[String]
-                                , i32_binary_bool_signature()
-                                , 2[I32]
-                                )
-                            , host_fn_bindings_cons (
-                                , standard_host_fn (
-                                    , module_name
-                                    , "lt_i32"[String]
-                                    , i32_binary_bool_signature()
-                                    , 2[I32]
-                                    )
-                                , host_fn_bindings_cons (
-                                    , standard_host_fn (
-                                        , module_name
-                                        , "add_f64"[String]
-                                        , f64_binary_f64_signature()
-                                        , 2[I32]
-                                        )
-                                    , host_fn_bindings_cons (
-                                        , standard_host_fn (
-                                            , module_name
-                                            , "sub_f64"[String]
-                                            , f64_binary_f64_signature()
-                                            , 2[I32]
-                                            )
-                                        , host_fn_bindings_cons (
-                                            , standard_host_fn (
-                                                , module_name
-                                                , "mul_f64"[String]
-                                                , f64_binary_f64_signature()
-                                                , 2[I32]
-                                                )
-                                            , host_fn_bindings_cons (
-                                                , standard_host_fn (
-                                                    , module_name
-                                                    , "add"[String]
-                                                    , i32_binary_i32_signature()
-                                                    , 2[I32]
-                                                    )
-                                                , host_fn_bindings_cons (
-                                                    , standard_host_fn (
-                                                        , module_name
-                                                        , "sub"[String]
-                                                        , i32_binary_i32_signature()
-                                                        , 2[I32]
-                                                        )
-                                                    , host_fn_bindings_cons (
-                                                        , standard_host_fn (
-                                                            , module_name
-                                                            , "mul"[String]
-                                                            , i32_binary_i32_signature()
-                                                            , 2[I32]
-                                                            )
-                                                        , host_fn_bindings_cons (
-                                                            , standard_host_fn (
-                                                                , module_name
-                                                                , "div"[String]
-                                                                , i32_binary_i32_signature()
-                                                                , 2[I32]
-                                                                )
-                                                            , host_fn_bindings_cons (
-                                                                , standard_host_fn (
-                                                                    , module_name
-                                                                    , "mod"[String]
-                                                                    , i32_binary_i32_signature()
-                                                                    , 2[I32]
-                                                                    )
-                                                                , tail
-                                                                )
-                                                            )
-                                                        )
-                                                    )
-                                                )
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
-    );
+  standard_host_fn(module_name, "add_i32"[String], i32_binary_i32_signature(), 2[I32])
+    +: standard_host_fn(module_name, "sub_i32"[String], i32_binary_i32_signature(), 2[I32])
+    +: standard_host_fn(module_name, "mul_i32"[String], i32_binary_i32_signature(), 2[I32])
+    +: standard_host_fn(module_name, "div_i32"[String], i32_binary_i32_signature(), 2[I32])
+    +: standard_host_fn(module_name, "mod_i32"[String], i32_binary_i32_signature(), 2[I32])
+    +: standard_host_fn(module_name, "eq_i32"[String], i32_binary_bool_signature(), 2[I32])
+    +: standard_host_fn(module_name, "leq_i32"[String], i32_binary_bool_signature(), 2[I32])
+    +: standard_host_fn(module_name, "lt_i32"[String], i32_binary_bool_signature(), 2[I32])
+    +: standard_host_fn(module_name, "add_f64"[String], f64_binary_f64_signature(), 2[I32])
+    +: standard_host_fn(module_name, "sub_f64"[String], f64_binary_f64_signature(), 2[I32])
+    +: standard_host_fn(module_name, "mul_f64"[String], f64_binary_f64_signature(), 2[I32])
+    +: standard_host_fn(module_name, "add"[String], i32_binary_i32_signature(), 2[I32])
+    +: standard_host_fn(module_name, "sub"[String], i32_binary_i32_signature(), 2[I32])
+    +: standard_host_fn(module_name, "mul"[String], i32_binary_i32_signature(), 2[I32])
+    +: standard_host_fn(module_name, "div"[String], i32_binary_i32_signature(), 2[I32])
+    +: standard_host_fn(module_name, "mod"[String], i32_binary_i32_signature(), 2[I32])
+    +: tail;
 }
 
 fn text_host_functions(module_name: String, tail: Host_fn_bindings) -> Host_fn_bindings {
-  host_fn_bindings_cons (
-    , standard_host_fn (
-        , module_name
-        , "string_concat"[String]
-        , string_binary_string_signature()
-        , 2[I32]
-        )
-    , host_fn_bindings_cons (
-        , standard_host_fn(module_name, "string_eq"[String], string_binary_bool_signature(), 2[I32])
-        , host_fn_bindings_cons (
-            , standard_host_fn(module_name, "string_len"[String], string_to_i32_signature(), 1[I32])
-            , host_fn_bindings_cons (
-                , standard_host_fn (
-                    , module_name
-                    , "string_slice"[String]
-                    , string_slice_signature()
-                    , 3[I32]
-                    )
-                , host_fn_bindings_cons (
-                    , standard_host_fn (
-                        , module_name
-                        , "string_code_at"[String]
-                        , string_i32_to_optional_i32_signature()
-                        , 2[I32]
-                        )
-                    , tail
-                    )
-                )
-            )
-        )
-    );
+  standard_host_fn(module_name, "string_concat"[String], string_binary_string_signature(), 2[I32])
+    +: standard_host_fn(module_name, "string_eq"[String], string_binary_bool_signature(), 2[I32])
+    +: standard_host_fn(module_name, "string_len"[String], string_to_i32_signature(), 1[I32])
+    +: standard_host_fn(module_name, "string_slice"[String], string_slice_signature(), 3[I32])
+    +: standard_host_fn (
+         , module_name
+         , "string_code_at"[String]
+         , string_i32_to_optional_i32_signature()
+         , 2[I32]
+         )
+    +: tail;
 }
 
 fn format_host_functions(module_name: String, tail: Host_fn_bindings) -> Host_fn_bindings {
-  host_fn_bindings_cons (
-    , standard_host_fn(module_name, "int_to_string"[String], i32_to_string_signature(), 1[I32])
-    , host_fn_bindings_cons (
-        , standard_host_fn(module_name, "i32_to_string"[String], i32_to_string_signature(), 1[I32])
-        , host_fn_bindings_cons (
-            , standard_host_fn (
-                , module_name
-                , "f64_to_string"[String]
-                , f64_to_string_signature()
-                , 1[I32]
-                )
-            , host_fn_bindings_cons (
-                , standard_host_fn (
-                    , module_name
-                    , "string_to_int"[String]
-                    , string_to_optional_i32_signature()
-                    , 1[I32]
-                    )
-                , host_fn_bindings_cons (
-                    , standard_host_fn (
-                        , module_name
-                        , "bool_to_string"[String]
-                        , bool_to_string_signature()
-                        , 1[I32]
-                        )
-                    , host_fn_bindings_cons (
-                        , standard_host_fn (
-                            , module_name
-                            , "print_i32"[String]
-                            , i32_to_unit_signature()
-                            , 1[I32]
-                            )
-                        , tail
-                        )
-                    )
-                )
-            )
-        )
-    );
+  standard_host_fn(module_name, "int_to_string"[String], i32_to_string_signature(), 1[I32])
+    +: standard_host_fn(module_name, "i32_to_string"[String], i32_to_string_signature(), 1[I32])
+    +: standard_host_fn(module_name, "f64_to_string"[String], f64_to_string_signature(), 1[I32])
+    +: standard_host_fn (
+         , module_name
+         , "string_to_int"[String]
+         , string_to_optional_i32_signature()
+         , 1[I32]
+         )
+    +: standard_host_fn(module_name, "bool_to_string"[String], bool_to_string_signature(), 1[I32])
+    +: standard_host_fn(module_name, "print_i32"[String], i32_to_unit_signature(), 1[I32])
+    +: tail;
 }
 
 fn io_host_functions(module_name: String, tail: Host_fn_bindings) -> Host_fn_bindings {
-  host_fn_bindings_cons (
-    , standard_host_fn(module_name, "print"[String], string_to_unit_signature(), 1[I32])
-    , host_fn_bindings_cons (
-        , standard_host_fn (
-            , module_name
-            , "read_ascii_line"[String]
-            , read_ascii_line_signature()
-            , 0[I32]
-            )
-        , tail
-        )
-    );
+  standard_host_fn(module_name, "print"[String], string_to_unit_signature(), 1[I32])
+    +: standard_host_fn(module_name, "read_ascii_line"[String], read_ascii_line_signature(), 0[I32])
+    +: tail;
 }
 
 fn iter_host_functions(module_name: String, tail: Host_fn_bindings) -> Host_fn_bindings {
@@ -329,35 +178,21 @@ fn iter_host_functions(module_name: String, tail: Host_fn_bindings) -> Host_fn_b
 }
 
 fn guest_family_host_functions() -> Host_fn_bindings {
-  arithmetic_host_functions (
-    , "hostapi/arith"[String]
-    , text_host_functions (
-        , "hostapi/text"[String]
-        , format_host_functions (
-            , "hostapi/fmt"[String]
-            , io_host_functions (
-                , "hostapi/io"[String]
-                , iter_host_functions("hostapi/iter"[String], host_fn_bindings_nil())
-                )
-            )
-        )
-    );
+  host_fn_bindings_nil()
+    .>> iter_host_functions("hostapi/iter"[String])
+    .>> io_host_functions("hostapi/io"[String])
+    .>> format_host_functions("hostapi/fmt"[String])
+    .>> text_host_functions("hostapi/text"[String])
+    .>> arithmetic_host_functions("hostapi/arith"[String]);
 }
 
 fn standard_host_functions() -> Host_fn_bindings {
-  arithmetic_host_functions (
-    , "hostapi"[String]
-    , text_host_functions (
-        , "hostapi"[String]
-        , format_host_functions (
-            , "hostapi"[String]
-            , io_host_functions (
-                , "hostapi"[String]
-                , iter_host_functions("hostapi"[String], guest_family_host_functions())
-                )
-            )
-        )
-    );
+  guest_family_host_functions()
+    .>> iter_host_functions("hostapi"[String])
+    .>> io_host_functions("hostapi"[String])
+    .>> format_host_functions("hostapi"[String])
+    .>> text_host_functions("hostapi"[String])
+    .>> arithmetic_host_functions("hostapi"[String]);
 }
 
 /// The exact standard runtime adapter inventory used by the convenience

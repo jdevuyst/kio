@@ -1,0 +1,111 @@
+mod search;
+
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as size;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_push as enqueue;
+  fn array_set as put;
+}
+import testapi/iter { fn loop }
+import trail as path;
+import trail { type Path }
+import warehouse as board;
+import warehouse { type Crates; type Floor; type Start; op _ * _; op _ + _; op _ <= _ }
+
+pub type Solution = { Pushes: I32; Route: Path };
+
+type Visit_table = Array[Array[Bool] | .];
+
+fn visited(table: Visit_table, cells: I32, (first: I32, second: I32)) -> Array[Bool] {
+  let key = (first * cells) + second;
+  match (get(table, key)) {
+    .(marks: Array[Bool]) { marks };
+    .() { let marks = filled(cells, .f[Bool]); put(table, key, widen_sum(marks)); marks };
+  };
+}
+
+type Arrival = I32 & Path;
+
+type Pending = Crates & I32 & Arrival;
+
+rec(loop) fn flood (
+  , floor: Floor
+  , crates: Crates
+  , depth: I32
+  , region: Array[Bool]
+  , feet: Array[Arrival]
+  , index: I32
+  , queue: Array[Pending]
+  ) {
+  if (size(feet) <= index) {
+    ();
+  } else {
+    let .(here, history) = get(feet, index);
+    board.compass (
+      , floor
+      , .(direction) {
+          let .(delta, _, _) = direction;
+          let next = here + delta;
+          if (board.wall(floor, next) || get(region, next)) {
+            ();
+          } else if (board.occupied(crates, next)) {
+            let target = next + delta;
+            if (board.wall(floor, target) || board.occupied(crates, target)) {
+              ();
+            } else {
+              let moved = board.moved(crates, next, target);
+              enqueue(queue, (moved, depth + 1, next, path.shove(history, direction)));
+            };
+          } else {
+            put(region, next, .t);
+            enqueue(feet, (next, path.walk(history, direction)));
+          };
+        }
+      );
+    recur flood(floor, crates, depth, region, feet, index + 1, queue);
+  };
+}
+
+rec(loop) fn explore (
+  , floor: Floor
+  , cells: I32
+  , table: Visit_table
+  , queue: Array[Pending]
+  , index: I32
+  ) -> Solution | . {
+  if (size(queue) <= index) {
+    widen_sum(());
+  } else {
+    let .(crates, depth, here, history) = get(queue, index);
+    if (board.parked(floor, crates)) {
+      widen_sum((Pushes.mk(depth), Route.mk(history)));
+    } else {
+      let region = visited(table, cells, crates);
+      if (get(region, here)) {
+        ();
+      } else {
+        let feet = empty[Arrival]();
+        put(region, here, .t);
+        enqueue(feet, (here, history));
+        flood(floor, crates, depth, region, feet, 0, queue);
+      };
+      recur explore(floor, cells, table, queue, index + 1);
+    };
+  };
+}
+
+pub fn solve(floor: Floor, start: Start) -> Solution | . {
+  let .(here, crates) = start.>select { board.Keeper.get; board.Cargo.get };
+  let cells = size(floor.>select { board.Walls.get });
+  let .(table: Visit_table) = filled(cells * cells, widen_sum(()));
+  let queue = empty[Pending]();
+  enqueue(queue, (crates, 0, here, path.start()));
+  explore(floor, cells, table, queue, 0);
+}

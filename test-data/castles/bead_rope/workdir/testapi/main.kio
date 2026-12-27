@@ -1,0 +1,107 @@
+mod testapi/main;
+
+import display as out;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import strand/measure as m;
+import strand/tree as t;
+import testapi { type I32; type String }
+import testapi/arith { fn lt_i32 as lt; fn sub_i32 as sub }
+import testapi/fmt { fn string_to_int }
+import testapi/io { fn print; fn read_ascii_line as line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as same }
+import workshop as bench;
+
+fn number() -> I32 | . {
+  match (line()) {
+    .(text: String) { string_to_int(text) };
+    .() { widen_sum(()) };
+  };
+}
+
+fn malformed() -> bench.Bench | . { print("incomplete or unknown instruction\n"); widen_sum(()) }
+
+fn read_edit(state: bench.Bench, command: String, value: I32) -> bench.Bench | . {
+  let .(strand, _tray) = state;
+  if (same(command, "cut") || same(command, "turn")) {
+    match (number()) {
+      .(size: I32) { widen_sum(bench.section(state, same(command, "cut"), value, size)) };
+      .() { malformed() };
+    };
+  } else if (same(command, "insert")) {
+    widen_sum(bench.insert(state, value));
+  } else if (same(command, "clasp")) {
+    widen_sum(bench.clasp(state, value));
+  } else if (same(command, "bead")) {
+    out.lookup(strand, "bead #", t.count, value);
+    widen_sum(state);
+  } else if (same(command, "mm")) {
+    out.lookup(strand, "mm ", t.width, value);
+    widen_sum(state);
+  } else {
+    malformed();
+  };
+}
+
+fn execute(state: bench.Bench, command: String) -> bench.Bench | . {
+  if (same(command, "flip")) {
+    widen_sum(bench.flip(state));
+  } else if (same(command, "show")) {
+    out.show(state);
+    widen_sum(state);
+  } else match (number()) {
+    .(value: I32) { read_edit(state, command, value) };
+    .() { malformed() };
+  };
+}
+
+rec(loop) fn replay(state: bench.Bench) {
+  match (line()) {
+    .(command: String) {
+      match (execute(state, command)) {
+        .(state: bench.Bench) { recur replay(state) };
+        .() { () };
+      };
+    };
+    .() { print("Final layout\n"); out.show(state) };
+  };
+}
+
+fn invalid_bead() { print("invalid bead data\n") }
+
+rec(loop) fn string_beads(tree: t.Rope, remaining: I32) {
+  if (lt(remaining, 0)) {
+    invalid_bead();
+  } else if (lt(0, remaining)) {
+    match (line()) {
+      .(color: String) {
+        match (number()) {
+          .(size: I32) {
+            if (lt(0, size)) {
+              let bead = t.bead(m.Bead.mk(color, size));
+              recur string_beads(t.join(tree, bead), sub(remaining, 1));
+            } else {
+              invalid_bead();
+            };
+          };
+          .() { invalid_bead() };
+        };
+      };
+      .() { invalid_bead() };
+    };
+  } else {
+    print("Initial layout");
+    let state = bench.checked(tree, t.empty());
+    out.show(state);
+    replay(state);
+  };
+}
+
+pub fn main() {
+  match (number()) {
+    .(n: I32) { string_beads(t.empty(), n) };
+    .() { invalid_bead() };
+  };
+}

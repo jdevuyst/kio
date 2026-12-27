@@ -1,0 +1,46 @@
+mod strand/find;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import strand/measure as m;
+import strand/tree as t;
+import testapi { type I32 }
+import testapi/arith { fn add_i32 as add; fn lt_i32 as lt; fn sub_i32 as sub }
+import testapi/iter { fn loop }
+
+pub type { Hit: m.Bead & I32 & I32 }
+
+rec(loop) fn seek(tree: t.Rope, extent: t.Rope -> I32, distance: I32, rank: I32, start: I32) ->
+  | Hit
+  | .
+  {
+  match (t.view(tree)) {
+    .(b: m.Bead) { widen_sum(Hit.mk(b, rank, start)) };
+    .(left: t.Rope, right: t.Rope) {
+      let edge = extent(left);
+      if (lt(distance, edge)) {
+        recur seek(left, extent, distance, rank, start);
+      } else {
+        recur seek (
+          , right
+          , extent
+          , sub(distance, edge)
+          , add(rank, t.count(left))
+          , add(start, t.width(left))
+          );
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub fn locate(tree: t.Rope, extent: t.Rope -> I32, distance: I32) -> Hit | . {
+  if (lt(distance, 0)) {
+    widen_sum(());
+  } else if (lt(distance, extent(tree))) {
+    seek(tree, extent, distance, 0, 0);
+  } else {
+    widen_sum(());
+  };
+}

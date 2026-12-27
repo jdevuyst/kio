@@ -2217,6 +2217,10 @@ mod tests {
                 "control.kio",
                 include_str!("../../../test-data/poc/macros/workdir/control.kio"),
             ),
+            (
+                "types.kio",
+                include_str!("../../../test-data/poc/macros/workdir/types.kio"),
+            ),
         ]
         .into_iter()
         .map(|(path, source)| {
@@ -3165,7 +3169,7 @@ mod tests {
     fn if_else_recovers_to_enriched_conditional() {
         let m = recover_one(
             "main",
-            "mod main; import control {type Bool; macro if} fn choose(c: Bool) -> . { if (c) { () } else { () } }",
+            "mod main; import types {type Bool} import control {macro if} fn choose(c: Bool) -> . { if (c) { () } else { () } }",
             None,
         );
         let body = fn_body(&m, "choose");

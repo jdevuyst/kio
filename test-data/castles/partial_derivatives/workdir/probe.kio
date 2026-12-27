@@ -1,0 +1,49 @@
+mod probe;
+
+import arithmetic { fn power; op _ * _; op _ + _; op _ ++ __; op _ - _; op _ == _ }
+import expression as e;
+import macros/control { op_macro _ && .__ }
+import polynomial as poly;
+import testapi { type I32 }
+import testapi/arith as a;
+import testapi/fmt { fn bool_to_string; fn int_to_string as decimal }
+import testapi/io { fn print }
+
+fn identity(n: I32) -> I32 { n }
+
+fn evaluate(tree: e.Expr, x: I32, y: I32) -> I32 {
+  e.fold[I32](tree, (x, y, identity, a.add_i32, a.sub_i32, a.mul_i32, power));
+}
+
+// For degree at most four, these weights cancel the cubic error and leave exactly 12 times the derivative.
+fn stencil(f: I32 -> I32, t: I32) -> I32 { (f(t - 2) - f(t + 2)) + (8 * (f(t + 1) - f(t - 1))) }
+
+fn along_x(tree: e.Expr, x: I32, y: I32) -> I32 {
+  stencil(.(t) { evaluate(tree, t, y) }, x);
+}
+
+pub fn check (
+  , tree: e.Expr
+  , f: poly.Poly
+  , dx: poly.Poly
+  , dy: poly.Poly
+  , mixed: poly.Poly
+  , x: I32
+  , y: I32
+  ) {
+  let value = poly.value(f, x, y);
+  let u = poly.value(dx, x, y);
+  let v = poly.value(dy, x, y);
+  let w = poly.value(mixed, x, y);
+  let from_x = along_x(tree, x, y);
+  let from_y = stencil(.(t) { evaluate(tree, x, t) }, y);
+  let both = stencil(.(t) { along_x(tree, x, t) }, y);
+  let agrees =
+    (value == evaluate(tree, x, y))
+      && ((12 * u) == from_x)
+      && ((12 * v) == from_y)
+      && ((144 * w) == both);
+  print("  (" ++ decimal(x) ++ ", " ++ decimal(y) ++ ")  f=" ++ decimal(value));
+  print("  grad=(" ++ decimal(u) ++ ", " ++ decimal(v) ++ ")  mixed=" ++ decimal(w));
+  print("  samples agree=" ++ bool_to_string(agrees) ++ "\n");
+}

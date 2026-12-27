@@ -1,0 +1,122 @@
+mod cycles;
+
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import radio as r;
+import testapi { type Array; type Bool; type I32 }
+import testapi/arith { fn add_i32 as add }
+import testapi/array { fn array_get as get; fn array_make_filled as filled; fn array_set as set }
+import testapi/iter { fn loop }
+import walk { fn first; fn indices; fn less; fn same; fn tabulate }
+
+pub type Partition = Array[I32];
+
+pub type Costs = Array[I32];
+
+fn beats(prices: Costs, id: I32, current: I32, missing: I32) -> Bool {
+  same(current, missing) || less(get(prices, id), get(prices, current));
+}
+
+pub fn cheapest(grid: r.Grid, group: Partition, prices: Costs) -> r.Lines {
+  let missing = r.offers(grid);
+  let incoming = filled(r.sites(grid), missing);
+  indices (
+    , missing
+    , .(id) {
+        let line = r.quote(grid, id);
+        let src = get(group, r.sender(line));
+        let dst = get(group, r.receiver(line));
+        if (
+          , r.online(grid, id)
+              && not(same(src, dst))
+              && not(same(dst, r.root(grid)))
+              && beats(prices, id, get(incoming, dst), missing)
+          ) {
+          set(incoming, dst, id);
+        } else {
+          ();
+        };
+      }
+    );
+  incoming;
+}
+
+pub fn isolated(grid: r.Grid, group: Partition, incoming: r.Lines) -> I32 {
+  first (
+    , r.sites(grid)
+    , .(site) {
+        same(site, get(group, site))
+          && not(same(site, r.root(grid)))
+          && same(get(incoming, site), r.offers(grid));
+      }
+    );
+}
+
+pub fn members(grid: r.Grid, group: Partition, label: I32) -> r.Mask {
+  tabulate(r.sites(grid), .(site) { same(get(group, site), label) });
+}
+
+fn predecessor(grid: r.Grid, group: Partition, incoming: r.Lines, site: I32) -> I32 {
+  let line = r.quote(grid, get(incoming, site));
+  get(group, r.sender(line));
+}
+
+// A mark from this walk closes a ring. An earlier mark leads to the studio.
+rec(loop) fn climb(site: I32, start: I32, marks: Array[I32], parent: I32 -> I32, root: I32) -> I32 {
+  if (same(site, root)) {
+    root;
+  } else {
+    let mark = get(marks, site);
+    if (same(mark, start)) {
+      site;
+    } else if (less(mark, 0)) {
+      set(marks, site, start);
+      recur climb(parent(site), start, marks, parent, root);
+    } else {
+      root;
+    };
+  };
+}
+
+rec(loop) fn collect(site: I32, ring: r.Mask, parent: I32 -> I32) {
+  if (get(ring, site)) {
+    ();
+  } else {
+    set(ring, site, .t);
+    recur collect(parent(site), ring, parent);
+  };
+}
+
+rec(loop) fn search (
+  , start: I32
+  , n: I32
+  , root: I32
+  , group: Partition
+  , marks: Array[I32]
+  , parent: I32 -> I32
+  ) -> I32 {
+  if (same(start, n)) {
+    root;
+  } else {
+    let repeated = if (same(start, get(group, start))) {
+      climb(start, start, marks, parent, root);
+    } else {
+      root;
+    };
+    if (same(repeated, root)) {
+      recur search(add(start, 1), n, root, group, marks, parent);
+    } else {
+      repeated;
+    };
+  };
+}
+
+pub fn detect(grid: r.Grid, group: Partition, incoming: r.Lines) -> I32 & r.Mask {
+  let root = r.root(grid);
+  let n = r.sites(grid);
+  let marks = filled[I32](n, -1);
+  let ring = filled[Bool](n, .f);
+  let parent = .(site: I32) { predecessor(grid, group, incoming, site) };
+  let seed = search(0, n, root, group, marks, parent);
+  if (same(seed, root)) { () } else { collect(seed, ring, parent) };
+  (seed, ring);
+}

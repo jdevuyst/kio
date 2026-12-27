@@ -1,0 +1,87 @@
+== straight line ==
+0 -> {1} dom {0} idom - df {}
+1 -> {2} dom {0,1} idom 0 df {}
+2 -> {} dom {0,1,2} idom 1 df {}
+paths=true parents=true frontiers=true
+source defs {} live {0} idf {} phi {}
+  reads {0=arg} transfers=true
+tmp defs {0,1} live {1,2} idf {} phi {}
+  reads {1=w0,2=w1} transfers=true
+== bypass ==
+0 -> {4,5} dom {0} idom - df {}
+1 -> {6} dom {0,1,4} idom 4 df {6}
+2 -> {1} dom {0,2,4} idom 4 df {1}
+3 -> {1} dom {0,3,4} idom 4 df {1}
+4 -> {2,3} dom {0,4} idom 0 df {6}
+5 -> {6} dom {0,5} idom 0 df {6}
+6 -> {} dom {0,6} idom 0 df {}
+paths=true parents=true frontiers=true
+amount defs {0,2,3} live {1,2,4,5,6} idf {1,6} phi {1,6}
+  reads {1=p1,2=w0,4=w0,6=p6} transfers=true
+  p1 <- {2=w2,3=w3}
+  p6 <- {1=p1,5=w0}
+note defs {2,3} live {} idf {1,6} phi {}
+  reads {} transfers=true
+tax defs {0,1,5} live {6} idf {6} phi {6}
+  reads {6=p6} transfers=true
+  p6 <- {1=w1,5=w5}
+== nested loops ==
+0 -> {1} dom {0} idom - df {}
+1 -> {2,8} dom {0,1} idom 0 df {1}
+2 -> {3} dom {0,1,2} idom 1 df {1}
+3 -> {4,7} dom {0,1,2,3} idom 2 df {1,3}
+4 -> {5,6} dom {0,1,2,3,4} idom 3 df {3}
+5 -> {6} dom {0,1,2,3,4,5} idom 4 df {6}
+6 -> {3} dom {0,1,2,3,4,6} idom 4 df {3}
+7 -> {1} dom {0,1,2,3,7} idom 3 df {1}
+8 -> {} dom {0,1,8} idom 1 df {}
+paths=true parents=true frontiers=true
+loop 1 latches {7} body {1,2,3,4,5,6,7} exits {8} paths=true
+loop 3 latches {6} body {3,4,5,6} exits {7} paths=true
+row defs {0,7} live {1,2,3,4,5,6,7} idf {1} phi {1}
+  reads {1=p1,4=p1,7=p1} transfers=true
+  p1 <- {0=w0,7=w7}
+col defs {2,6} live {3,4,5,6} idf {1,3} phi {3}
+  reads {3=p3,4=p3,6=p3} transfers=true
+  p3 <- {2=w2,6=w6}
+total defs {0,5} live {1,2,3,4,5,6,7,8} idf {1,3,6} phi {1,3,6}
+  reads {5=p3,8=p1} transfers=true
+  p1 <- {0=w0,7=p3}
+  p3 <- {2=p1,6=p6}
+  p6 <- {4=p3,5=w5}
+== two latches ==
+0 -> {1} dom {0} idom - df {}
+1 -> {2,5} dom {0,1} idom 0 df {1}
+2 -> {3,4} dom {0,1,2} idom 1 df {1}
+3 -> {1} dom {0,1,2,3} idom 2 df {1}
+4 -> {1} dom {0,1,2,4} idom 2 df {1}
+5 -> {} dom {0,1,5} idom 1 df {}
+paths=true parents=true frontiers=true
+loop 1 latches {3,4} body {1,2,3,4} exits {5} paths=true
+cursor defs {0,3,4} live {1,2,3,4,5} idf {1} phi {1}
+  reads {1=p1,3=p1,4=p1,5=p1} transfers=true
+  p1 <- {0=w0,3=w3,4=w4}
+saved defs {3} live {0,1,2,4,5} idf {1} phi {1}
+  reads {5=p1} transfers=true
+  p1 <- {0=arg,3=w3,4=p1}
+== two-entry cycle ==
+0 -> {1,2} dom {0} idom - df {}
+1 -> {2,3} dom {0,1} idom 0 df {2,3}
+2 -> {1,3} dom {0,2} idom 0 df {1,3}
+3 -> {3,4} dom {0,3} idom 0 df {3}
+4 -> {} dom {0,3,4} idom 3 df {}
+5 unreachable
+6 unreachable
+paths=true parents=true frontiers=true
+loop 3 latches {3} body {3} exits {4} paths=true
+slot defs {1} live {0,1,2,3,4} idf {1,2,3} phi {1,2,3}
+  reads {1=p1,2=p2,4=p3} transfers=true
+  p1 <- {0=arg,2=p2}
+  p2 <- {0=arg,1=w1}
+  p3 <- {1=w1,2=p2,3=p3}
+flag defs {2,3} live {0,1,3,4} idf {1,2,3} phi {1,3}
+  reads {3=p3,4=w3} transfers=true
+  p1 <- {0=arg,2=w2}
+  p3 <- {1=p1,2=w2,3=w3}
+unused defs {} live {} idf {} phi {}
+  reads {} transfers=true

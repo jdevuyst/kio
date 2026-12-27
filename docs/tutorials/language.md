@@ -24,8 +24,10 @@ bridge {
 mod kiodoc;
 
 import macros/match {macro match}
-import macros/control {type Bool; macro if; macro scope}
+import macros/control { macro if }
+import macros/sequence { macro scope }
 import macros/spine_macros {macro one_prod; macro widen_sum}
+import macros/types { type Bool }
 
 host type Int role(i32);
 host type String role(str);
@@ -48,8 +50,10 @@ bridge {
 mod kiodoc;
 
 import macros/match {macro match}
-import macros/control {type Bool; macro if; macro scope}
+import macros/control { macro if }
+import macros/sequence { macro scope }
 import macros/spine_macros {macro one_prod; macro widen_sum}
+import macros/types { type Bool }
 
 host type Int role(i32);
 host type String role(str);
@@ -338,6 +342,10 @@ A transparent alias inherits its normalized host type's literal admission;
 it introduces no automatic selection. Ordinary untyped `let` initializers
 finish before later statements, so a later call cannot choose their type.
 
+Write `.t` for true and `.f` for false. Both need a host type with
+`role(bool)`. The words `true` and `false` are ordinary names, so using
+either without a declaration gives an unbound name error.
+
 Floating-point syntax requires a decimal point: `42.0`, `42.0e3` and
 `42.0e-3` are floats. Integers have no exponent notation, so `42e0`, `42E+3`,
 `42e-3` and `42e-0` all reject. Neither an expected float type nor
@@ -473,19 +481,21 @@ explains what to commit and how to use a local checkout instead.
 
 ### Conditionals
 
-The library's `control` module declares a Boolean type supplied by the host.
-Add `macros/control` to the `bridge` block in your package file. Keep the
+The library's `types` module declares the Boolean type the host supplies.
+Add `macros/types` to the `bridge` block in your package file. Keep the
 entries you already have. In `arith.pkg.kio`, the block becomes
 
 ```text
 bridge {
   arith;
   arith/**;
-  macros/control;
+  macros/types;
 }
 ```
 
-In `arith.kio`, put this import right after `mod arith;`. It brings in the Boolean type and two macros, `if` and `scope`.
+In `arith.kio`, put these imports right after `mod arith;`. They bring in
+the Boolean type and two macros. Kio expands the macros at compile time.
+Only the module that declares the host type needs a bridge entry here.
 
 <!--kio {harness=tutorial_imports placeholder="__INSERT_CODE_HERE__"}
 mod kiodoc;
@@ -493,7 +503,9 @@ __INSERT_CODE_HERE__
 -->
 
 ```kio {@tutorial_imports}
-import macros/control { type Bool; macro if; macro scope }
+import macros/control { macro if }
+import macros/sequence { macro scope }
+import macros/types { type Bool }
 ```
 
 The condition goes in parentheses. Both branches must produce the same
@@ -504,6 +516,10 @@ fn choose(condition: Bool, when_true: Int, when_false: Int) -> Int {
   if (condition) { when_true } else { when_false };
 }
 ```
+
+For a chain of conditions, write `else if`. The final `else` can also lead
+straight into a `match`. See [Calling a block macro](../guides/macros.md#calling-a-block-macro)
+for when you can leave out the surrounding braces.
 
 Use the imported `Bool` for the condition. If your package already has its
 own Boolean type, you can [use it with the library](../guides/using-libraries.md#the-macro-library).

@@ -1,0 +1,82 @@
+mod search;
+
+import cue as c;
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import paths as path;
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32; fn leq_i32; fn lt_i32 }
+import testapi/iter { fn loop }
+
+type Clash = String & String;
+
+rec(loop) fn conflict(plan: c.Plan) -> Clash | . {
+  match (uncons(plan)) {
+    .(slot: c.Slot, rest: c.Plan) {
+      let item = c.task(slot);
+      let blocked =
+        lists.find(.(other) { path.overlap(slot, other) && path.shared(item, c.task(other)) }, rest);
+      match (blocked) {
+        .(other: c.Slot) { widen_sum((c.label(item), c.label(c.task(other)))) };
+        .() { recur conflict(rest) };
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+fn branches(book: c.Book, (a: String, b: String), pending: List[c.Book]) -> List[c.Book] {
+  cons(path.precede(book, a, b), cons(path.precede(book, b, a), pending));
+}
+
+pub type Best = c.Plan | .;
+
+fn total_start(plan: c.Plan) -> I32 {
+  lists.foldl(.(total, slot) { add_i32(total, c.start(slot)) }, 0, plan);
+}
+
+fn dominated(plan: c.Plan, best: Best) -> Bool {
+  match (best) {
+    .(prior: c.Plan) {
+      let limit = c.end_time(prior);
+      let bound = c.end_time(plan);
+      if (lt_i32(bound, limit)) {
+        .f;
+      } else if (lt_i32(limit, bound)) {
+        .t;
+      } else {
+        leq_i32(total_start(prior), total_start(plan));
+      };
+    };
+    .() { .f };
+  };
+}
+
+rec(loop) fn explore(pending: List[c.Book], best: Best) -> Best {
+  match (uncons(pending)) {
+    .(book: c.Book, rest: List[c.Book]) {
+      match (path.earliest(book)) {
+        .(_blocked: path.Blocked) { recur explore(rest, best) };
+        .(plan: c.Plan) {
+          if (dominated(plan, best)) {
+            recur explore(rest, best);
+          } else match (conflict(plan)) {
+            .(pair: Clash) { recur explore(branches(book, pair, rest), best) };
+            .() { recur explore(rest, widen_sum(plan)) };
+          };
+        };
+      };
+    };
+    .() { best };
+  };
+}
+
+pub fn optimize(book: c.Book, relaxed: c.Plan) -> Best {
+  match (conflict(relaxed)) {
+    .(pair: Clash) { explore(branches(book, pair, nil[_]), widen_sum(())) };
+    .() { widen_sum(relaxed) };
+  };
+}

@@ -1,0 +1,147 @@
+mod coast;
+
+import lattice as g;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import numbers { op _ * _; op _ + _; op _ - _; op _ <= _; op _ == _ }
+import regions as r;
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/array as a;
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+
+type Direction = { East: . } | { North: . } | { West: . } | { South: . };
+
+fn east() -> Direction { widen_sum(East.mk(())) }
+
+fn north() -> Direction { widen_sum(North.mk(())) }
+
+fn west() -> Direction { widen_sum(West.mk(())) }
+
+fn south() -> Direction { widen_sum(South.mk(())) }
+
+type Geometry = g.Point & g.Point & g.Point & I32 & String & Direction & Direction;
+
+fn geometry((x: I32, y: I32), direction: Direction) -> Geometry {
+  let ne = (x, y);
+  let nw = (x - 1, y);
+  let se = (x, y - 1);
+  let sw = (x - 1, y - 1);
+  match (direction) {
+    .(_east: East) { ((x + 1, y), ne, se, 0, "E", north(), south()) };
+    .(_north: North) { ((x, y + 1), nw, ne, 1, "N", west(), east()) };
+    .(_west: West) { (nw, sw, nw, 2, "W", south(), north()) };
+    .(_south: South) { (se, se, sw, 3, "S", east(), west()) };
+  };
+}
+
+type Edge = {
+  Key: I32;
+  Tip: g.Point;
+  Sides: I32 & I32;
+  Letter: String;
+  Bearings: Direction & Direction & Direction;
+};
+
+fn edge(labels: r.Labels, origin: g.Point, direction: Direction) -> Edge {
+  let .(tip, land, water, offset, letter, left, right) = geometry(origin, direction);
+  let key = (4 * g.index(g.extent(labels), origin)) + offset;
+  (
+    , Key.mk(key)
+    , Tip.mk(tip)
+    , Sides.mk(g.read(labels, land), g.read(labels, water))
+    , Letter.mk(letter)
+    , Bearings.mk(left, direction, right)
+    );
+}
+
+fn boundary(candidate: Edge) -> Bool {
+  let .(land, water) = candidate.>select { Sides.get };
+  (1 <= land) && (water <= -1);
+}
+
+fn successor(labels: r.Labels, current: Edge) -> Edge & I32 {
+  let .(point, (left, forward, right)) = current.>select { Tip.get; Bearings.get };
+  let convex = edge(labels, point, left);
+  if (boundary(convex)) {
+    (convex, 1);
+  } else {
+    let straight = edge(labels, point, forward);
+    if (boundary(straight)) { (straight, 0) } else { (edge(labels, point, right), -1) };
+  };
+}
+
+pub type Trace = { Route: String; Length: I32; Area: I32; Turn: I32; Valid: Bool };
+
+pub type Ring = g.Point & (I32 & I32) & Trace;
+
+rec(loop) fn follow (
+  , labels: r.Labels
+  , seen: Array[Bool]
+  , first: I32
+  , neighbors: I32 & I32
+  , point: g.Point
+  , current: Edge
+  , trace: Trace
+  ) -> Trace {
+  let .(key, tip, (land, water), letter) =
+    current.>select { Key.get; Tip.get; Sides.get; Letter.get };
+  let .(path, steps, area, turn, consistent) =
+    trace.>select { Route.get; Length.get; Area.get; Turn.get; Valid.get };
+  if (a.array_get(seen, key)) {
+    trace.>with { Valid.mk(consistent && (key == first)) };
+  } else {
+    a.array_set(seen, key, .t);
+    let .(x, y) = point;
+    let .(_, next_y) = tip;
+    let .(island, basin) = neighbors;
+    let same = (land == island) && (water == basin);
+    let .(next, delta) = successor(labels, current);
+    let updated = (
+      , Route.mk(string_concat(path, letter))
+      , Length.mk(steps + 1)
+      , Area.mk(area + (x * (next_y - y)))
+      , Turn.mk(turn + delta)
+      , Valid.mk(consistent && same)
+      );
+    recur follow(labels, seen, first, neighbors, tip, next, updated);
+  };
+}
+
+fn try_ring (
+  , labels: r.Labels
+  , seen: Array[Bool]
+  , rings: Array[Ring]
+  , point: g.Point
+  , direction: Direction
+  ) {
+  let initial = edge(labels, point, direction);
+  let .(first, neighbors) = initial.>select { Key.get; Sides.get };
+  if (boundary(initial) && not(a.array_get(seen, first))) {
+    let empty = (Route.mk(""), Length.mk(0), Area.mk(0), Turn.mk(0), Valid.mk(.t));
+    let trace = follow(labels, seen, first, neighbors, point, initial, empty);
+    a.array_push(rings, (point, neighbors, trace));
+  } else {
+    ();
+  };
+}
+
+pub fn trace(labels: r.Labels) -> Array[Ring] {
+  let .(width, height) = g.extent(labels);
+  let seen = a.array_make_filled((width * height) * 4, .f[Bool]);
+  g.fold (
+    , (width - 1, height - 1)
+    , a.array_make_empty[Ring]()
+    , .(rings, vertex) {
+        let .(x, y) = vertex;
+        let point = (x + 1, y + 1);
+        try_ring(labels, seen, rings, point, east());
+        try_ring(labels, seen, rings, point, north());
+        try_ring(labels, seen, rings, point, west());
+        try_ring(labels, seen, rings, point, south());
+        rings;
+      }
+    );
+}

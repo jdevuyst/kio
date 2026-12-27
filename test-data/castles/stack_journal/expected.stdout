@@ -1,0 +1,20 @@
+emit 21
+emit 7
+emit 147
+rollback line 47 fault 3 zero divisor
+emit 3
+emit 140
+rollback line 68 fault 2 expected two integers
+emit 2
+rollback line 76 fault 1 stack underflow
+emit 1
+emit 71
+rollback line 93 fault 4 assertion failed
+emit 4
+rollback line 105 fault 5 unknown word bogus
+emit 5
+rollback line 129 fault 4 assertion failed
+emit 4
+emit 988
+emit true
+stack (top first) true 988

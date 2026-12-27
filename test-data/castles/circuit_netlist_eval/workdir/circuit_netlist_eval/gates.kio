@@ -47,38 +47,20 @@ fn alarm_probe(s: State) -> Bool {
 
 fn checksum_part(left: I32, right: I32) -> I32 { arith.add_i32(left, right) }
 
+op _ + __ { impl checksum_part }
+
 fn signal_checksum(s: State, carry: Bool, alarm: Bool) -> I32 {
-  checksum_part (
-    , logic.bit_weight(s.>select { Pin_a.get }, 1)
-    , checksum_part (
-        , logic.bit_weight(s.>select { Pin_b.get }, 2)
-        , checksum_part (
-            , logic.bit_weight(s.>select { Pin_c.get }, 4)
-            , checksum_part (
-                , logic.bit_weight(s.>select { Enable.get }, 8)
-                , checksum_part (
-                    , logic.bit_weight(s.>select { Gate_ab_and.get }, 16)
-                    , checksum_part (
-                        , logic.bit_weight(s.>select { Gate_bc_or.get }, 32)
-                        , checksum_part (
-                            , logic.bit_weight(s.>select { Gate_enable_a.get }, 64)
-                            , checksum_part (
-                                , logic.bit_weight(s.>select { Gate_xor.get }, 128)
-                                , checksum_part (
-                                    , logic.bit_weight(s.>select { Gate_mask.get }, 256)
-                                    , checksum_part (
-                                        , logic.bit_weight(carry, 512)
-                                        , logic.bit_weight(alarm, 1024)
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
-    );
+  logic.bit_weight(s.>select { Pin_a.get }, 1)
+    + logic.bit_weight(s.>select { Pin_b.get }, 2)
+    + logic.bit_weight(s.>select { Pin_c.get }, 4)
+    + logic.bit_weight(s.>select { Enable.get }, 8)
+    + logic.bit_weight(s.>select { Gate_ab_and.get }, 16)
+    + logic.bit_weight(s.>select { Gate_bc_or.get }, 32)
+    + logic.bit_weight(s.>select { Gate_enable_a.get }, 64)
+    + logic.bit_weight(s.>select { Gate_xor.get }, 128)
+    + logic.bit_weight(s.>select { Gate_mask.get }, 256)
+    + logic.bit_weight(carry, 512)
+    + logic.bit_weight(alarm, 1024);
 }
 
 pub fn eval_gate_layer(s: State) -> State {

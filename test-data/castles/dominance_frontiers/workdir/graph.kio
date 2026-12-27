@@ -1,0 +1,71 @@
+mod graph;
+
+import blocks as b;
+import indices as ix;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import sets as s;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as size;
+  fn array_pop_back as pop;
+  fn array_push as push;
+  fn array_set as put;
+}
+import testapi/iter { fn loop }
+
+pub type Graph = { Successors: s.Table; Predecessors: s.Table; Reachable: s.Set };
+
+pub fn is_block(candidate: I32 | ., i: I32) -> Bool {
+  match (candidate) {
+    .(n: I32) { ix.same(n, i) };
+    .(_missing: .) { .f };
+  };
+}
+
+rec(loop) fn visit(edges: s.Table, blocked: I32 | ., pending: Array[I32], seen: s.Set) {
+  match (pop(pending)) {
+    .(from: I32) {
+      if (get(seen, from) || is_block(blocked, from)) {
+        ();
+      } else {
+        s.insert(seen, from);
+        s.members(get(edges, from), .(to) { push(pending, to) });
+      };
+      recur visit(edges, blocked, pending, seen);
+    };
+    .(_empty: .) { () };
+  };
+}
+
+pub fn reachable(edges: s.Table, start: s.Set, blocked: I32 | .) -> s.Set {
+  let seen = s.empty(size(edges));
+  visit(edges, blocked, s.stack(start), seen);
+  seen;
+}
+
+pub fn build(code: Array[b.Block]) -> Graph {
+  let n = size(code);
+  let succ = s.table(n);
+  let pred = s.table(n);
+  ix.each (
+    , n
+    , .(from) {
+        b.targets(get(code, from), .(to) { s.insert(get(succ, from), to) });
+      }
+    );
+  let active = reachable(succ, s.singleton(n, 0), widen_sum(()));
+  ix.each (
+    , n
+    , .(from) {
+        if (get(active, from)) {
+          s.members(get(succ, from), .(to) { s.insert(get(pred, to), from) });
+        } else {
+          put(succ, from, s.empty(n));
+        };
+      }
+    );
+  (Successors.mk(succ), Predecessors.mk(pred), Reachable.mk(active));
+}

@@ -1,0 +1,73 @@
+mod inspection;
+
+import dict/dict as d;
+import edition as e;
+import folio { type Ids; type Leaf; fn code; fn compare; fn subjects }
+import list/list as l;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import pagination as p;
+import testapi { type Bool; type I32 }
+import testapi/arith { fn add_i32; fn eq_i32 }
+
+fn reachable(proof: p.Proof, id: I32) -> Bool {
+  match (p.locate(proof, id)) {
+    .(page: I32) {
+      match (p.read(proof, page)) {
+        .(item: Leaf) { eq_i32(code(item), id) };
+        .() { .f };
+      };
+    };
+    .() { .f };
+  };
+}
+
+fn covered(book: e.Edition, id: I32, topics: Ids) -> Bool {
+  l.foldl(.(ok, topic) { ok && l.elem(eq_i32, id, e.references(book, topic)) }, .t, topics);
+}
+
+fn indexed(book: e.Edition, topic: I32, id: I32) -> Bool {
+  match (d.get(compare, e.pages(book), id)) {
+    .(item: Leaf) { l.elem(eq_i32, topic, subjects(item)) };
+    .() { .f };
+  };
+}
+
+fn valid_hits(book: e.Edition, topic: I32, hits: Ids) -> Bool {
+  if (l.null(hits)) {
+    .f;
+  } else {
+    l.foldl(.(ok, id) { ok && indexed(book, topic, id) }, .t, hits);
+  };
+}
+
+pub fn consistent(proof: p.Proof) -> Bool {
+  let book = p.edition(proof);
+  let leaves = e.pages(book);
+  let complete = eq_i32(l.length(e.order(book)), d.size(leaves));
+  let forward =
+    d.fold_asc (
+      , leaves
+      , complete
+      , .(ok, id, item) { ok && reachable(proof, id) && covered(book, id, subjects(item)) }
+      );
+  d.fold_asc(e.postings(book), forward, .(ok, topic, hits) { ok && valid_hits(book, topic, hits) });
+}
+
+fn missing(proof: p.Proof, count: I32, id: I32) -> I32 {
+  match (p.locate(proof, id)) {
+    .(_page: I32) { count };
+    .() { add_i32(count, 1) };
+  };
+}
+
+pub fn broken_links(proof: p.Proof) -> I32 {
+  d.fold_asc (
+    , e.pages(p.edition(proof))
+    , 0
+    , .(count, _id, item) {
+        let .(_, _, _, refs) = Leaf.get(item);
+        l.foldl(.(total, target) { missing(proof, total, target) }, count, refs);
+      }
+    );
+}

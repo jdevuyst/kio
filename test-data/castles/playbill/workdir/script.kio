@@ -1,0 +1,26 @@
+mod script;
+
+import list/core { type List }
+import testapi { type I32; type String }
+
+pub type Beat[T] = { Speech: String & String } | { Change: String & I32 } | { Call[T]: T };
+
+pub type { Choice[T]: String & T }
+
+pub type Ending[T] =
+  | { Jump[T]: T }
+  | { Branch[T]: String & I32 & T & T }
+  | { Vote[T]: String & List[Choice[T]] }
+  | { Resume: . }
+  | { Curtain: . }
+  ;
+
+pub type { Scene[T]: String & List[Beat[T]] & Ending[T] }
+
+pub type { Address: I32 & String }
+
+pub type { Take: String & I32 & List[String] }
+
+pub type Book = List[Scene[String]] & List[Take];
+
+pub type Score = List[Scene[Address]];

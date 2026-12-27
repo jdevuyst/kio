@@ -31,7 +31,13 @@ rec {
 }
 
 pub type Command_shape =
-  Pen_cmd | Move_cmd | Turn_cmd | Goto_cmd | Mark_cmd | Repeat_cmd | Unknown_cmd
+  | Pen_cmd
+  | Move_cmd
+  | Turn_cmd
+  | Goto_cmd
+  | Mark_cmd
+  | Repeat_cmd
+  | Unknown_cmd
   ;
 
 /// Open one command node for structural dispatch.

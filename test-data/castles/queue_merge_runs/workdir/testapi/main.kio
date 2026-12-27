@@ -1,0 +1,44 @@
+mod testapi/main;
+
+import entries { type Entries; type Entry }
+import queue/core as fifo;
+import queue/queue as q;
+import sort { fn sort }
+import testapi { type I32; type String }
+import testapi/arith as math;
+import testapi/fmt as fmt;
+import testapi/io { fn print }
+import trace as trace;
+import verify as verify;
+
+type Input = I32 & fifo.Queue[Entry];
+
+fn start() -> Input { (0, fifo.empty[_]) }
+
+fn append((index: I32, items: fifo.Queue[Entry]), key: I32) -> Input {
+  (math.add_i32(index, 1), q.snoc(items, Entry.mk(key, index)));
+}
+
+fn finish((_: I32, items: fifo.Queue[Entry])) -> Entries { q.to_list(items) }
+
+op_var [] { foldl append start; finalize finish }
+
+fn run(label: String, input: Entries) {
+  print(label);
+  print(" ");
+  trace.row(input);
+  print("\n");
+  let sorted = sort(input);
+  print("  stable=");
+  print(fmt.bool_to_string(verify.stable(sorted)));
+  print(" conserved=");
+  print(fmt.bool_to_string(verify.conserved(input, sorted)));
+  print("\n");
+}
+
+pub fn main() {
+  run("mixed", [3, 3, 9, 2, 7, 8, 7, 1, 1, 2, 3, 7, -1, 2, 3, 3, 7, 9]);
+  run("descending", [5, 4, 3, 2, 1, 0]);
+  run("equal", [4, 4, 4]);
+  run("empty", []);
+}

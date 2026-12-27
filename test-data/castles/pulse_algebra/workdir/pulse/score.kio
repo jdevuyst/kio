@@ -1,0 +1,161 @@
+mod pulse/score;
+
+import list/core as list;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import pulse/algebra as algebra;
+import pulse/clock { type Clock; fn pulse }
+import pulse/laws as law;
+import pulse/math as math;
+import pulse/render { fn check; fn definition; op _ ++ __ }
+import testapi { type I32; type String }
+import testapi/arith { fn leq_i32 as le }
+import testapi/fmt { fn int_to_string as decimal; fn string_to_int }
+import testapi/io { fn print; fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as is }
+
+type { Part: String & Clock }
+
+type Score = list.List[Part];
+
+type Step = Score | String;
+
+fn field() -> String {
+  match (read_ascii_line()) {
+    .(s: String) { s };
+    .() { "" };
+  };
+}
+
+rec(loop) fn find(parts: Score, key: String) -> Clock | . {
+  match (list.uncons(parts)) {
+    .(entry: Part, more: Score) {
+      let .(name, c) = Part.get(entry);
+      if (is(name, key)) { widen_sum(c) } else { recur find(more, key) };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+fn error(message: String) -> Step { widen_sum(message) }
+
+fn define(score: Score, name: String, formula: String, c: Clock) -> Step {
+  if (is(name, "")) {
+    error("missing name");
+  } else match (find(score, name)) {
+    .(_old: Clock) { error("duplicate part " ++ name) };
+    .() { definition(name, formula, c); widen_sum(list.cons(Part.mk(name, c), score)) };
+  };
+}
+
+fn primitive(score: Score, grid: I32, name: String) -> Step {
+  match (string_to_int(field())) {
+    .(stride: I32) {
+      if (le(1, stride) && math.divides(stride, grid)) {
+        match (string_to_int(field())) {
+          .(phase: I32) {
+            let formula = "pulse " ++ decimal(stride) ++ " " ++ decimal(phase);
+            define(score, name, formula, pulse(stride, phase));
+          };
+          .() { error("invalid phase") };
+        };
+      } else {
+        error("stride must be a positive divisor of the grid");
+      };
+    };
+    .() { error("invalid stride") };
+  };
+}
+
+fn operand(score: Score, use: (String & Clock) -> Step) -> Step {
+  let name = field();
+  if (is(name, "")) {
+    error("missing operand");
+  } else match (find(score, name)) {
+    .(c: Clock) { use(name, c) };
+    .() { error("unknown part " ++ name) };
+  };
+}
+
+fn pair(score: Score, use: (String & String & Clock & Clock) -> Step) -> Step {
+  operand (
+    , score
+    , .(x, a) {
+        operand(score, .(y, b) { use(x, y, a, b) });
+      }
+    );
+}
+
+fn binary(score: Score, op_name: String, combine: (Clock & Clock) -> Clock) -> Step {
+  let name = field();
+  pair(score, .(x, y, a, b) { define(score, name, op_name ++ " " ++ x ++ " " ++ y, combine(a, b)) });
+}
+
+fn invert(score: Score, name: String) -> Step {
+  operand(score, .(x, a) { define(score, name, "invert " ++ x, algebra.invert(a)) });
+}
+
+fn query(score: Score, label: String, test: (Clock & Clock) -> law.Verdict) -> Step {
+  pair(score, .(x, y, a, b) { check(label ++ " " ++ x ++ " " ++ y, test(a, b)); widen_sum(score) });
+}
+
+fn triple(score: Score, label: String, test: (Clock & Clock & Clock) -> law.Verdict) -> Step {
+  operand (
+    , score
+    , .(z, c) {
+        query(score, label ++ " " ++ z, .(a, b) { test(c, a, b) });
+      }
+    );
+}
+
+fn command(grid: I32, score: Score, word: String) -> Step {
+  if (is(word, "pulse")) {
+    primitive(score, grid, field());
+  } else if (is(word, "union")) {
+    binary(score, word, algebra.union);
+  } else if (is(word, "meet")) {
+    binary(score, word, algebra.meet);
+  } else if (is(word, "invert")) {
+    invert(score, field());
+  } else if (is(word, "same")) {
+    query(score, word, law.same);
+  } else if (is(word, "cancel")) {
+    query(score, word, law.cancel);
+  } else if (is(word, "demorgan")) {
+    query(score, word, law.demorgan);
+  } else if (is(word, "distribute")) {
+    triple(score, word, law.distribute);
+  } else if (is(word, "partition")) {
+    triple(score, word, law.partition);
+  } else {
+    error("unknown command " ++ word);
+  };
+}
+
+rec(loop) fn play(grid: I32, score: Score) {
+  match (read_ascii_line()) {
+    .(word: String) {
+      match (command(grid, score, word)) {
+        .(next: Score) { recur play(grid, next) };
+        .(message: String) { print("score error in " ++ word ++ " - " ++ message ++ "\n") };
+      };
+    };
+    .() { () };
+  };
+}
+
+pub fn read_score() {
+  match (string_to_int(field())) {
+    .(grid: I32) {
+      if (le(1, grid) && le(grid, 360)) {
+        print("Grid " ++ decimal(grid) ++ " ticks | disjoint cover in phase/stride\n");
+        play(grid, list.nil[Part]);
+      } else {
+        print("grid outside 1..360\n");
+      };
+    };
+    .() { print("invalid grid\n") };
+  };
+}

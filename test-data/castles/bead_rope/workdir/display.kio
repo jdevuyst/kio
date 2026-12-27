@@ -1,0 +1,68 @@
+mod display;
+
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import strand/find as find;
+import strand/measure as m;
+import strand/tree as t;
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 as add }
+import testapi/fmt { fn i32_to_string as decimal }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+
+pub fn number(n: I32) { print(decimal(n)) }
+
+fn bead(b: m.Bead) { let .(color, size) = m.Bead.get(b); print(color); number(size) }
+
+rec(loop) fn list(tree: t.Rope) {
+  match (t.view(tree)) {
+    .(b: m.Bead) { bead(b) };
+    .(left: t.Rope, right: t.Rope) { recur(cont) list(left); print(" "); recur list(right) };
+    .() { print("-") };
+  };
+}
+
+fn describe(label: String, tree: t.Rope) {
+  let .(count, width, runs) = t.measure(tree).>select { m.Count.get; m.Width.get; m.Runs.get };
+  print(label);
+  number(count);
+  print(" beads, ");
+  number(width);
+  print(" mm, ");
+  number(runs);
+  print(" color runs  | ");
+  list(tree);
+  print("\n");
+}
+
+pub fn show(strand: t.Rope, tray: t.Rope) {
+  describe("  strand  ", strand);
+  describe("  tray    ", tray);
+}
+
+pub fn check(strand: t.Rope, tray: t.Rope) {
+  if (t.valid(strand) && t.valid(tray)) { print("  ok\n") } else { print("  BROKEN TREE\n") };
+}
+
+pub fn lookup(tree: t.Rope, unit: String, extent: t.Rope -> I32, index: I32) {
+  print(unit);
+  number(index);
+  print(" -> ");
+  match (find.locate(tree, extent, index)) {
+    .(hit: find.Hit) {
+      let .(value, rank, start) = find.Hit.get(hit);
+      let .(_color, width) = m.Bead.get(value);
+      bead(value);
+      print(" at #");
+      number(rank);
+      print(", mm [");
+      number(start);
+      print(", ");
+      number(add(start, width));
+      print(")\n");
+    };
+    .() { print("outside strand\n") };
+  };
+}

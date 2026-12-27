@@ -1,0 +1,192 @@
+mod yard/dispatch;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type String }
+import testapi/fmt { fn int_to_string as show }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import yard/audit as audit;
+import yard/input as input;
+import yard/operations { op _ + __; op _ ++ __ }
+import yard/search as solver;
+import yard/timetable {
+  type Deadline;
+  type East;
+  type Elm;
+  type Oak;
+  type Release;
+  type Roster;
+  type Sidings;
+  type Times;
+  type Train;
+  type Weight;
+  fn delay;
+}
+
+type Choice = { Selection: Bool & solver.Offer } | .;
+
+fn describe(id: String, train: Train) {
+  let .(east, ready, due, weight) =
+    train.>select { East.get; Release.get; Deadline.get; Weight.get };
+  let .(way: String) = if (east) { "eastbound" } else { "westbound" };
+  print (
+    , id
+        ++ " "
+        ++ way
+        ++ " release "
+        ++ show(ready)
+        ++ " due "
+        ++ show(due)
+        ++ " weight "
+        ++ show(weight)
+        ++ "\n"
+    );
+}
+
+fn detail(id: String, train: Train, times: Times) {
+  let .(start, middle, last) = times;
+  print (
+    , "    "
+        ++ id
+        ++ " depart "
+        ++ show(start)
+        ++ "/"
+        ++ show(middle)
+        ++ "/"
+        ++ show(last)
+        ++ " arrive "
+        ++ show(last + 2)
+        ++ " delay "
+        ++ show(delay(train, times))
+        ++ "\n"
+    );
+}
+
+fn priority(one_first: Bool) -> String {
+  if (one_first) { "1 before 2" } else { "2 before 1" };
+}
+
+fn summary(report: solver.Report, one_first: Bool) {
+  let .(pairs, triples, cycles, late, clear) =
+    report.>select {
+      solver.Pairs.get;
+      solver.Triples.get;
+      solver.Cycles.get;
+      solver.Late.get;
+      solver.Clear.get;
+    };
+  print (
+    , "  Center "
+        ++ priority(one_first)
+        ++ " | pairs "
+        ++ show(pairs)
+        ++ " triples "
+        ++ show(triples)
+        ++ " deadlocks "
+        ++ show(cycles)
+        ++ " late "
+        ++ show(late)
+        ++ " clear "
+        ++ show(clear)
+        ++ "\n"
+    );
+}
+
+fn review(roster: Roster, sidings: Sidings, one_first: Bool) -> Choice {
+  let result = solver.solve(roster, sidings, one_first);
+  summary(result, one_first);
+  match (result.>select { solver.Winner.get }) {
+    .(offer: solver.Offer) {
+      let .(points, board) = solver.Offer.get(offer);
+      match (audit.validate(roster, sidings, board, points, one_first)) {
+        .(pass: audit.Passed) {
+          let .(a, b, c) = roster;
+          let .(x, y, z) = board;
+          print("    certified cost " ++ show(points) ++ "\n");
+          detail("1", a, x);
+          detail("2", b, y);
+          detail("3", c, z);
+          print(audit.Passed.get(pass));
+          widen_sum(Selection.mk(one_first, offer));
+        };
+        .(failure: audit.Rejected) {
+          print("    certificate failed " ++ audit.Rejected.get(failure) ++ "\n");
+          widen_sum(());
+        };
+      };
+    };
+    .() { print("    infeasible\n"); widen_sum(()) };
+  };
+}
+
+fn choose(left: Choice, right: Choice) -> Choice {
+  match (left) {
+    .(a: Selection) {
+      match (right) {
+        .(b: Selection) {
+          let .(_, first) = Selection.get(a);
+          let .(_, second) = Selection.get(b);
+          if (solver.preferred(first, second)) { left } else { right };
+        };
+        .() { left };
+      };
+    };
+    .() { right };
+  };
+}
+
+fn retest(roster: Roster, sidings: Sidings, previous: Choice) {
+  match (previous) {
+    .(old: Selection) {
+      let .(one_first, offer) = Selection.get(old);
+      let .(points, board) = solver.Offer.get(offer);
+      match (audit.validate(roster, sidings, board, points, one_first)) {
+        .(_: audit.Passed) { print("  previous schedule still fits\n") };
+        .(failure: audit.Rejected) {
+          print("  previous schedule rejected at " ++ audit.Rejected.get(failure) ++ "\n");
+        };
+      };
+    };
+    .() { () };
+  };
+}
+
+fn issue(winner: Choice) {
+  match (winner) {
+    .(selected: Selection) {
+      let .(one_first, offer) = Selection.get(selected);
+      let .(points, _) = solver.Offer.get(offer);
+      print("  Dispatch " ++ priority(one_first) ++ " at cost " ++ show(points) ++ "\n");
+    };
+    .() { print("  Hold all trains\n") };
+  };
+}
+
+rec(loop) fn changes(roster: Roster, previous: Choice) {
+  match (input.next()) {
+    .(pair: input.Revision) {
+      let sidings = input.Revision.get(pair);
+      let .(oak, elm) = sidings.>select { Oak.get; Elm.get };
+      print("\nBerths Oak " ++ show(oak) ++ " Elm " ++ show(elm) ++ "\n");
+      retest(roster, sidings, previous);
+      let left = review(roster, sidings, .t);
+      let right = review(roster, sidings, .f);
+      let winner = choose(left, right);
+      issue(winner);
+      recur changes(roster, winner);
+    };
+    .(_: input.Bad_pair) { print("Invalid siding capacities\n") };
+    .() { () };
+  };
+}
+
+pub fn run(a: Train, b: Train, c: Train) {
+  print("Shuttle yard | West - Oak - Center - Elm - East\n");
+  describe("1", a);
+  describe("2", b);
+  describe("3", c);
+  changes((a, b, c), widen_sum(()));
+}

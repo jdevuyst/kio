@@ -49,6 +49,6 @@ build {
 }
 
 bridge {
-  macros/control;
+  macros/types;
   main;
 }

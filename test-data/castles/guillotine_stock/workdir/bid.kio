@@ -1,0 +1,53 @@
+mod bid;
+
+import list_capabilities { fn eq_i32 }
+import macros/control { macro if; op_macro _ && .__ }
+import macros/spine_macros { macro widen_sum }
+import stock as s;
+import testapi { type Bool; type I32 }
+import testapi/arith { fn add_i32 as add; fn lt_i32 as less }
+
+pub type { Score: I32 & I32 & I32; Bid: Score & s.Pattern }
+
+fn better(a: Score, b: Score) -> Bool {
+  let .(value_a, area_a, cuts_a) = Score.get(a);
+  let .(value_b, area_b, cuts_b) = Score.get(b);
+  if (less(value_b, value_a)) {
+    .t;
+  } else if (less(value_a, value_b)) {
+    .f;
+  } else if (eq_i32(area_a, area_b)) {
+    less(cuts_a, cuts_b);
+  } else {
+    less(area_b, area_a);
+  };
+}
+
+fn prefer(best: Bid, score: Score, pattern: s.Pattern) -> Bid {
+  let .(current, _) = Bid.get(best);
+  if (better(score, current)) { Bid.mk(score, pattern) } else { best };
+}
+
+pub fn scrap() -> Bid { Bid.mk(Score.mk(0, 0, 0), widen_sum(s.Scrap.mk(()))) }
+
+pub fn quote(best: Bid, size: s.Size, part: s.Part) -> Bid {
+  let .(name, dimensions, price, rotatable) = s.Part.get(part);
+  let .(w, h) = s.Size.get(size);
+  let score = Score.mk(price, s.area(size), 0);
+  if (s.fits(dimensions, w, h)) {
+    prefer(best, score, widen_sum(s.Make.mk(name, .f)));
+  } else if (rotatable && s.fits(dimensions, h, w)) {
+    prefer(best, score, widen_sum(s.Make.mk(name, .t)));
+  } else {
+    best;
+  };
+}
+
+pub fn split(best: Bid, cut: s.Cut, first: Bid, second: Bid) -> Bid {
+  let .(left, a) = Bid.get(first);
+  let .(right, b) = Bid.get(second);
+  let .(v1, area1, n1) = Score.get(left);
+  let .(v2, area2, n2) = Score.get(right);
+  let score = Score.mk(add(v1, v2), add(area1, area2), add(1, add(n1, n2)));
+  prefer(best, score, widen_sum(s.Split.mk(cut, a, b)));
+}

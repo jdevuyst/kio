@@ -1,0 +1,96 @@
+mod tracks/transfers;
+
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type I32 }
+import testapi/array {
+  fn array_clone as clone;
+  fn array_get as get;
+  fn array_make_empty as empty;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+import tracks/bed as b;
+import tracks/bed { lit clay; lit gap }
+import tracks/math { op _ + __; op _ - _; op _ < _; op _ == _ }
+import tracks/profile as p;
+
+pub type Move = b.Plan & I32 & I32;
+
+pub type Options = Array[Move];
+
+rec(loop) fn finish (
+  , bed: b.Bed
+  , col: I32
+  , lane: I32
+  , face: p.Face
+  , plan: b.Plan
+  , price: I32
+  , out: Options
+  ) {
+  if (lane == 3) {
+    push(out, (plan, p.index(face), price));
+  } else {
+    let remaining = get(face, lane);
+    if (0 < remaining) {
+      set(face, lane, remaining - 1);
+      recur finish(bed, col, lane + 1, face, plan, price, out);
+    } else {
+      let width = b.width(bed);
+      if ((b.ground(bed, lane, col) == gap) || ((col + 1) == width)) {
+        ();
+      } else if (b.ground(bed, lane, col + 1) == gap) {
+        if (((col + 2) < width) && (gap < b.ground(bed, lane, col + 2))) {
+          push(plan, (widen_sum(b.Truss.mk(())), lane, col));
+          set(face, lane, 2);
+          recur finish(bed, col, lane + 1, face, plan, price + 8, out);
+        } else {
+          ();
+        };
+      } else {
+        push(plan, (widen_sum(b.Stringer.mk(())), lane, col));
+        set(face, lane, 1);
+        recur finish(bed, col, lane + 1, face, plan, price + 5, out);
+      };
+    };
+  };
+}
+
+fn packing(soil: I32) -> I32 {
+  if (soil == clay) { 2 } else { 0 };
+}
+
+fn across(bed: b.Bed, col: I32, face: p.Face, seams: I32, start: I32, end: I32, out: Options) {
+  let first = b.ground(bed, start, col);
+  let last = b.ground(bed, end, col);
+  if ((get(face, start) == 0) && (get(face, end) == 0) && (gap < first) && (gap < last)) {
+    let work = clone(face);
+    let plan = empty[b.Placement]();
+    let cost = seams + packing(first) + packing(last);
+    set(work, start, 1);
+    set(work, end, 1);
+    if ((end - start) == 1) {
+      push(plan, (widen_sum(b.Tie.mk(())), start, col));
+      finish(bed, col, 0, work, plan, cost + 4, out);
+    } else if ((get(face, 1) == 0) && (b.ground(bed, 1, col) == gap)) {
+      set(work, 1, 1);
+      push(plan, (widen_sum(b.Arch.mk(())), start, col));
+      finish(bed, col, 0, work, plan, cost + 7, out);
+    } else {
+      ();
+    };
+  } else {
+    ();
+  };
+}
+
+pub fn moves(bed: b.Bed, col: I32, face: p.Face) -> Options {
+  let out = empty[Move]();
+  let charge = p.seams(face, col);
+  finish(bed, col, 0, clone(face), empty(), charge, out);
+  across(bed, col, face, charge, 0, 1, out);
+  across(bed, col, face, charge, 1, 2, out);
+  across(bed, col, face, charge, 0, 2, out);
+  out;
+}

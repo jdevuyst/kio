@@ -12,12 +12,17 @@ fn check(source: &str) -> (i32, String) {
     let fixture = TempDir::new().unwrap();
     fs::write(
         fixture.path().join("probe.pkg.kio"),
-        "pkg probe;\nbridge { main; control; }\n",
+        "pkg probe;\nbridge { main; control; types; }\n",
     )
     .unwrap();
     fs::write(
         fixture.path().join("control.kio"),
         include_str!("../../test-data/poc/macros/workdir/control.kio"),
+    )
+    .unwrap();
+    fs::write(
+        fixture.path().join("types.kio"),
+        include_str!("../../test-data/poc/macros/workdir/types.kio"),
     )
     .unwrap();
     fs::write(fixture.path().join("main.kio"), source).unwrap();
@@ -39,7 +44,7 @@ fn independent_results_report_the_incoming_expression_as_found() {
         let first_value = first.to_ascii_lowercase();
         let second_value = second.to_ascii_lowercase();
         let source = format!(
-            "mod main;\nimport control {{ type Bool; macro if }}\nhost type Left;\nhost type Right;\nhost fn left() -> Left;\nhost fn right() -> Right;\nfn caller(c: Bool) {{ let result = if(c) {{ {first_value}() }} else {{ {second_value}() }}; () }}\n"
+            "mod main;\nimport types {{ type Bool }}\nimport control {{ macro if }}\nhost type Left;\nhost type Right;\nhost fn left() -> Left;\nhost fn right() -> Right;\nfn caller(c: Bool) {{ let result = if(c) {{ {first_value}() }} else {{ {second_value}() }}; () }}\n"
         );
         let (status, stderr) = check(&source);
         assert_eq!(status, 14, "{stderr}");
@@ -99,7 +104,7 @@ fn ordinary_shared_arguments_keep_their_directional_requirement() {
 #[test]
 fn matching_results_and_arguments_remain_valid() {
     for source in [
-        "mod main;\nimport control { type Bool; macro if }\nhost type Left;\nhost fn left() -> Left;\nfn caller(c: Bool) { let result = if(c) { left() } else { left() }; () }\n",
+        "mod main;\nimport types { type Bool }\nimport control { macro if }\nhost type Left;\nhost fn left() -> Left;\nfn caller(c: Bool) { let result = if(c) { left() } else { left() }; () }\n",
         "mod main;\nfn same[A](a: A, b: A) -> A { a }\nfn caller() { same((), ()) }\n",
     ] {
         let (status, stderr) = check(source);

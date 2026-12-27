@@ -1,0 +1,57 @@
+mod tracks/rank;
+
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_push as push;
+}
+import testapi/iter { fn loop }
+import tracks/bed as b;
+import tracks/ledger as l;
+import tracks/math { op _ + __; op _ - _; op _ < _; op _ == _ }
+
+rec(loop) fn append(plan: b.Plan, pieces: b.Plan, i: I32) {
+  if (i == len(pieces)) {
+    ();
+  } else {
+    push(plan, get(pieces, i));
+    recur append(plan, pieces, i + 1);
+  };
+}
+
+rec(loop) {
+  fn visit(book: l.Book, col: I32, key: I32, rank: I32, plan: b.Plan) -> b.Plan | . {
+    match (get(book, col).>get(key)) {
+      .(offer: l.Offer) {
+        let .(_total, _cost, count, winners) = offer.>l.Offer.get;
+        if ((rank < 1) || (count < rank)) {
+          widen_sum(());
+        } else if ((col + 1) == len(book)) {
+          widen_sum(plan);
+        } else {
+          recur choose(book, col, winners, 0, rank, plan);
+        };
+      };
+      .() { widen_sum(()) };
+    };
+  };
+  fn choose(book: l.Book, col: I32, winners: Array[l.Branch], i: I32, rank: I32, plan: b.Plan) ->
+    | b.Plan
+    | .
+    {
+    let .(pieces, key, count) = get(winners, i);
+    if (count < rank) {
+      recur choose(book, col, winners, i + 1, rank - count, plan);
+    } else {
+      append(plan, pieces, 0);
+      recur visit(book, col + 1, key, rank, plan);
+    };
+  };
+}
+
+pub fn rebuild(book: l.Book, rank: I32) -> b.Plan | . { visit(book, 0, 0, rank, empty()) }

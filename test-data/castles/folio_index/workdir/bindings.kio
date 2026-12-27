@@ -1,0 +1,24 @@
+mod bindings;
+
+import testapi as t;
+import testapi/arith as a;
+import testapi/iter as iter;
+import testapi/text as text;
+
+pub type I32 = t.I32;
+
+pub type String = t.String;
+
+pub fn add(x: I32, y: I32) -> I32 { a.add_i32(x, y) }
+
+pub fn add_i32(x: I32, y: I32) -> I32 { a.add_i32(x, y) }
+
+pub fn sub_i32(x: I32, y: I32) -> I32 { a.sub_i32(x, y) }
+
+pub fn lt_i32(x: I32, y: I32) -> t.Bool { a.lt_i32(x, y) }
+
+pub fn eq_i32(x: I32, y: I32) -> t.Bool { a.eq_i32(x, y) }
+
+pub fn string_concat(x: String, y: String) -> String { text.string_concat(x, y) }
+
+pub fn loop[S][R](step: S -> (S | R), state: S) -> R { iter.loop(step, state) }

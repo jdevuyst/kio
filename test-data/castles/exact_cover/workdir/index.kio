@@ -1,0 +1,36 @@
+mod index;
+
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import testapi { type Bool; type I32 }
+import testapi/arith as math;
+import testapi/iter { fn loop }
+
+pub op _ + _ { impl math.add_i32 }
+
+pub op _ - _ { impl math.sub_i32 }
+
+pub op _ * _ { impl math.mul_i32 }
+
+pub fn same(a: I32, b: I32) -> Bool { math.leq_i32(a, b) && math.leq_i32(b, a) }
+
+pub fn before(a: I32, b: I32) -> Bool { not(math.leq_i32(b, a)) }
+
+pub op _ == _ { impl same }
+
+pub op _ < _ { impl before }
+
+rec(loop) fn walk(i: I32, stop: I32, visit: I32 -> .) {
+  if (i < stop) { visit(i); recur walk(i + 1, stop, visit) } else { () };
+}
+
+pub fn each(n: I32, visit: I32 -> .) { walk(0, n, visit) }
+
+rec(loop) fn check(i: I32, stop: I32, test: I32 -> Bool) -> Bool {
+  if (i < stop) {
+    if (test(i)) { recur check(i + 1, stop, test) } else { .f };
+  } else {
+    .t;
+  };
+}
+
+pub fn all(n: I32, test: I32 -> Bool) -> Bool { check(0, n, test) }

@@ -1,0 +1,65 @@
+mod cue;
+
+import list/core { type List }
+import list/list as lists;
+import macros/control { macro if }
+import macros/row_macros { macro select }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32; fn lt_i32 }
+import testapi/text { fn string_eq }
+
+pub type Names = List[String];
+
+pub type Cue = { Name: String; Duration: I32; Release: I32; Crews: Names; After: Names };
+
+pub type Book = List[Cue];
+
+pub fn label(cue: Cue) -> String {
+  cue.>select { Name.get };
+}
+
+pub fn duration(cue: Cue) -> I32 {
+  cue.>select { Duration.get };
+}
+
+pub fn release(cue: Cue) -> I32 {
+  cue.>select { Release.get };
+}
+
+pub fn crews(cue: Cue) -> Names {
+  cue.>select { Crews.get };
+}
+
+pub fn after(cue: Cue) -> Names {
+  cue.>select { After.get };
+}
+
+pub fn contains(names: Names, name: String) -> Bool { lists.elem(string_eq, name, names) }
+
+pub fn has_name(item: Cue, name: String) -> Bool { string_eq(label(item), name) }
+
+pub fn minimum(a: I32, b: I32) -> I32 {
+  if (lt_i32(a, b)) { a } else { b };
+}
+
+pub fn maximum(a: I32, b: I32) -> I32 {
+  if (lt_i32(a, b)) { b } else { a };
+}
+
+pub type Slot = Cue & I32;
+
+pub type Plan = List[Slot];
+
+pub fn task((item: Cue, _: I32)) -> Cue { item }
+
+pub fn start((_: Cue, at: I32)) -> I32 { at }
+
+pub fn finish((item: Cue, at: I32)) -> I32 { add_i32(at, duration(item)) }
+
+pub fn find(plan: Plan, name: String) -> Slot | . {
+  lists.find(.(slot) { has_name(task(slot), name) }, plan);
+}
+
+pub fn end_time(plan: Plan) -> I32 {
+  lists.foldl(.(end, slot) { maximum(end, finish(slot)) }, 0, plan);
+}

@@ -1,0 +1,117 @@
+undo -> v0
+v0 before 30 on [-4,5)
+  [-4,5) wax
+v1 from v0  paint lapis@12 [1,20)
+v2 from v1  paint soot@40 [4,8)
+v3 from v2  paint rose@24 [7,15)
+v4 from v3  paint gold@17 [-4,3)
+v5 from v4  paint moss@55 [12,20)
+v6 from v5  paint ivory@30 [5,6)
+v6 before 56 on [-5,22)
+  [-5,-4) wax
+  [-4,3) gold@17
+  [3,4) lapis@12
+  [4,8) soot@40
+  [8,12) rose@24
+  [12,20) moss@55
+  [20,22) wax
+v6 before 30 at 5 = lapis@12
+v6 before 31 at 5 = ivory@30
+v6 before 40 at 5 = ivory@30
+v6 before 41 at 5 = soot@40
+v6 before 41 at 8 = rose@24
+v6 before 56 at 20 = wax
+v6 before 40 on [0,16)
+  [0,3) gold@17
+  [3,5) lapis@12
+  [5,6) ivory@30
+  [6,7) lapis@12
+  [7,15) rose@24
+  [15,16) lapis@12
+v5 -> v6 before 56 on [0,20)
+  unchanged
+v5 -> v6 before 40 on [0,20)
+  [5,6) lapis@12 -> ivory@30
+v7 from v6  erase @40
+v7 before 56 on [-4,21)
+  [-4,3) gold@17
+  [3,5) lapis@12
+  [5,6) ivory@30
+  [6,7) lapis@12
+  [7,12) rose@24
+  [12,20) moss@55
+  [20,21) wax
+v6 -> v7 before 56 on [0,21)
+  [4,5) soot@40 -> lapis@12
+  [5,6) soot@40 -> ivory@30
+  [6,7) soot@40 -> lapis@12
+  [7,8) soot@40 -> rose@24
+undo -> v6
+v8 from v6  paint coral@24 [2,11)
+v8 before 56 on [-4,21)
+  [-4,2) gold@17
+  [2,4) coral@24
+  [4,8) soot@40
+  [8,11) coral@24
+  [11,12) lapis@12
+  [12,20) moss@55
+  [20,21) wax
+v7 -> v8 before 56 on [-4,21)
+  [2,3) gold@17 -> coral@24
+  [3,4) lapis@12 -> coral@24
+  [4,5) lapis@12 -> soot@40
+  [5,6) ivory@30 -> soot@40
+  [6,7) lapis@12 -> soot@40
+  [7,8) rose@24 -> soot@40
+  [8,11) rose@24 -> coral@24
+  [11,12) rose@24 -> lapis@12
+undo -> v6
+v9 from v6  erase @12
+v9 before 56 on [-5,22)
+  [-5,-4) wax
+  [-4,3) gold@17
+  [3,4) wax
+  [4,8) soot@40
+  [8,12) rose@24
+  [12,20) moss@55
+  [20,22) wax
+undo -> v6
+undo -> v5
+v10 from v5  paint slate@-8 [-1000000000,1000000000)
+v9 -> v10 before 56 on [-1000000001,1000000001)
+  [-1000000000,-4) wax -> slate@-8
+  [3,4) wax -> lapis@12
+  [20,1000000000) wax -> slate@-8
+v10 before -7 on [-1000000001,1000000001)
+  [-1000000001,-1000000000) wax
+  [-1000000000,1000000000) slate@-8
+  [1000000000,1000000001) wax
+visit -> v7
+v11 from v7  paint amber@24 [7,15)
+v7 -> v11 before 56 on [-4,21)
+  [7,12) rose@24 -> amber@24
+v12 from v11  erase @55
+v11 -> v12 before 56 on [-4,21)
+  [12,15) moss@55 -> amber@24
+  [15,20) moss@55 -> lapis@12
+v12 before 100 on [-5,22)
+  [-5,-4) wax
+  [-4,3) gold@17
+  [3,5) lapis@12
+  [5,6) ivory@30
+  [6,7) lapis@12
+  [7,15) amber@24
+  [15,20) lapis@12
+  [20,22) wax
+visit -> v8
+v8 before 25 at 7 = coral@24
+undo -> v6
+v6 before 25 at 7 = rose@24
+visit -> v10
+v10 before -7 at -1000000000 = slate@-8
+visit -> v0
+v10 -> v0 before 56 on [-2,10)
+  [-2,3) gold@17 -> wax
+  [3,4) lapis@12 -> wax
+  [4,8) soot@40 -> wax
+  [8,10) rose@24 -> wax

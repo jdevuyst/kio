@@ -2,7 +2,7 @@ mod prog;
 
 import __intrinsics__;
 
-import control { type Bool }
+import types { type Bool }
 
 host type I8 role(i8);
 

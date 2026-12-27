@@ -1,0 +1,86 @@
+mod testapi/main;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import math { op _ * _; op _ <= _ }
+import portrait as p;
+import raster as r;
+import report as out;
+import seam as s;
+import testapi { type String }
+import testapi/array { fn array_len as len }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+
+type Cut = { Vertical: s.Seam } | { Horizontal: s.Seam } | { Stop: . };
+
+fn compare(v: s.Seam, h: s.Seam) -> Cut {
+  let .(ve, vt) = v.>select { s.Energy.get; s.Track.get };
+  let .(he, ht) = h.>select { s.Energy.get; s.Track.get };
+  if ((ve * len(ht)) <= (he * len(vt))) {
+    widen_sum(Vertical.mk(v));
+  } else {
+    widen_sum(Horizontal.mk(h));
+  };
+}
+
+fn choose(vertical: s.Candidate, horizontal: s.Candidate) -> Cut {
+  match (vertical) {
+    .(v: s.Seam) {
+      match (horizontal) {
+        .(h: s.Seam) { compare(v, h) };
+        .() { widen_sum(Vertical.mk(v)) };
+      };
+    };
+    .() {
+      match (horizontal) {
+        .(h: s.Seam) { widen_sum(Horizontal.mk(h)) };
+        .() { widen_sum(Stop.mk(())) };
+      };
+    };
+  };
+}
+
+fn remove(axis: String, image: r.Raster, seam: s.Seam) -> r.Raster {
+  let path = seam.>select { s.Track.get };
+  print(axis);
+  out.coordinates(image, path);
+  r.cut(image, path);
+}
+
+rec(loop) fn carve(image: r.Raster) -> r.Raster {
+  let turned = r.transpose(image);
+  let vertical = s.solve(image, p.protected);
+  let horizontal = s.solve(turned, p.protected);
+  out.dimensions(image);
+  print("  V ");
+  out.score(vertical);
+  print("  H ");
+  out.score(horizontal);
+  match (choose(vertical, horizontal)) {
+    .(v: Vertical) { recur carve(remove("  cut V", image, Vertical.get(v))) };
+    .(h: Horizontal) { recur carve(r.transpose(remove("  cut H", turned, Horizontal.get(h)))) };
+    .(_stop: Stop) { print("  stop\n"); image };
+  };
+}
+
+pub fn main() {
+  let image = p.expose();
+  print("Portrait (* protected)\n");
+  out.draw(image);
+  print("Energy [optimal paths], current indices -> original (x,y)\n");
+  let preview = s.solve(image, .(_) { .f });
+  print("Unmasked V ");
+  out.score(preview);
+  match (preview) {
+    .(v: s.Seam) {
+      out.coordinates(image, v.>select { s.Track.get });
+    };
+    .() { print("\n") };
+  };
+  print("Masked cuts\n");
+  let final = carve(image);
+  out.draw(final);
+}

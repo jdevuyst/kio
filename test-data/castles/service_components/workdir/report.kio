@@ -1,0 +1,69 @@
+mod report;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import network as graph;
+import planner as plan;
+import testapi { type Array; type I32; type String }
+import testapi/arith { fn leq_i32 as leq }
+import testapi/array { fn array_len as len }
+import testapi/fmt { fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/text { fn string_concat as concat }
+import walk { fn each; fn next }
+
+fn batch_id(index: I32) -> String { concat("#", number(next(index))) }
+
+fn labels(items: Array[I32], separator: String, label: I32 -> String) {
+  each (
+    , items
+    , .(position, value) {
+        if (leq(1, position)) { print(separator) } else { () };
+        print(label(value));
+      }
+    );
+}
+
+pub fn dependencies(network: graph.Graph, release: plan.Release) {
+  let batches = release.>select { plan.Batches.get };
+  print(number(len(network)));
+  print(" services in ");
+  print(number(len(batches)));
+  print(" build batches\n");
+  each (
+    , batches
+    , .(index, batch) {
+        let .(members, inputs, cyclic) =
+          batch.>select { plan.Members.get; plan.Prerequisites.get; plan.Cyclic.get };
+        print(batch_id(index));
+        print("  ");
+        labels(members, " + ", .(id) { graph.name(network, id) });
+        if (cyclic) { print(" (cycle)") } else { () };
+        if (leq(1, len(inputs))) { print(" needs "); labels(inputs, ", ", batch_id) } else { () };
+        print("\n");
+      }
+    );
+}
+
+pub fn stages(network: graph.Graph, release: plan.Release, request: plan.Request) {
+  print("\n");
+  match (request) {
+    .(_full: plan.Full) { print("Clean build\n") };
+    .(changed: plan.Changed) {
+      print("Rebuild after changing ");
+      print(graph.name(network, changed.>plan.Changed.get));
+      print("\n");
+    };
+  };
+  each (
+    , plan.schedule(release, request)
+    , .(index, wave) {
+        print("  stage ");
+        print(number(next(index)));
+        print("  ");
+        labels(wave, ", ", batch_id);
+        print("\n");
+      }
+    );
+}

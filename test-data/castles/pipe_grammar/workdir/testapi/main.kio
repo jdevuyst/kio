@@ -1,0 +1,72 @@
+mod testapi/main;
+
+import capacity as c;
+import macros/control { macro if }
+import macros/match { macro match }
+import parser as p;
+import planner as plan;
+import stream as t;
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32; fn lt_i32 }
+import testapi/fmt { fn i32_to_string as decimal; fn string_to_int }
+import testapi/io { fn print; fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as cat }
+
+fn report(start: I32, result: p.Parsed, limit: I32) -> t.Cursor {
+  let .(tree, rest) = p.Parsed.get(result);
+  let .(label, resources) = plan.analyze(tree);
+  print(cat("line ", decimal(start)).>cat("  ").>cat(label).>cat("\n"));
+  print(cat("  ", c.describe(resources, limit)).>cat("\n"));
+  t.recover(rest);
+}
+
+fn diagnose(problem: p.Problem) -> t.Cursor {
+  let .(at, reason) = p.Problem.get(problem);
+  let token = t.spelling(t.token(at));
+  print (
+    , cat("error line ", decimal(t.line(at)))
+        .> cat("  ")
+        .> cat(reason)
+        .> cat(" near ")
+        .> cat(token)
+        .> cat("\n")
+    );
+  t.recover(at);
+}
+
+rec(loop) fn batch(limit: I32, at: t.Cursor, accepted: I32, rejected: I32) {
+  if (t.at_end(at)) {
+    print(cat("planned ", decimal(accepted)).>cat(" / rejected ").>cat(decimal(rejected)).>cat("\n"));
+  } else match (p.statement(at)) {
+    .(ok: p.Parsed) {
+      let rest = report(t.line(at), ok, limit);
+      recur batch(limit, rest, add_i32(accepted, 1), rejected);
+    };
+    .(error: p.Problem) {
+      let rest = diagnose(error);
+      recur batch(limit, rest, accepted, add_i32(rejected, 1));
+    };
+  };
+}
+
+fn invalid_limit() { print("error line 1  expected positive worker budget\n") }
+
+pub fn main() {
+  match (read_ascii_line()) {
+    .(header: String) {
+      match (string_to_int(header)) {
+        .(limit: I32) {
+          if (lt_i32(limit, 1)) {
+            invalid_limit();
+          } else {
+            print(cat("worker budget ", decimal(limit)).>cat("\n"));
+            batch(limit, t.read(2), 0, 0);
+          };
+        };
+        .() { invalid_limit() };
+      };
+    };
+    .() { invalid_limit() };
+  };
+}

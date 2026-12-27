@@ -1,0 +1,118 @@
+mod paths;
+
+import cue as c;
+import list/core { fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro with }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn leq_i32; fn lt_i32; fn sub_i32 }
+import testapi/iter { fn loop }
+
+pub type { Blocked: c.Names }
+
+pub fn undeclared(book: c.Book) -> String | . {
+  let declared = lists.map(c.label, book);
+  let sources = lists.foldr(.(item, tail) { lists.append(c.after(item), tail) }, nil[String], book);
+  lists.find(.(name) { not(c.contains(declared, name)) }, sources);
+}
+
+pub fn precede(book: c.Book, first: String, second: String) -> c.Book {
+  lists.map (
+    , .(item) {
+        if (c.has_name(item, second)) {
+          item.>with { c.After.mk(cons(first, c.after(item))) };
+        } else {
+          item;
+        };
+      }
+    , book
+    );
+}
+
+rec(loop) fn ready_at(needs: c.Names, done: c.Plan, time: I32) -> I32 | . {
+  match (uncons(needs)) {
+    .(name: String, rest: c.Names) {
+      match (c.find(done, name)) {
+        .(slot: c.Slot) { recur ready_at(rest, done, c.maximum(time, c.finish(slot))) };
+        .() { widen_sum(()) };
+      };
+    };
+    .() { widen_sum(time) };
+  };
+}
+
+rec(loop) fn next(items: c.Book, done: c.Plan) -> c.Slot | . {
+  match (uncons(items)) {
+    .(item: c.Cue, rest: c.Book) {
+      match (ready_at(c.after(item), done, c.release(item))) {
+        .(time: I32) { widen_sum((item, time)) };
+        .() { recur next(rest, done) };
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+rec(loop) fn forward(todo: c.Book, done: c.Plan) -> c.Plan | Blocked {
+  if (lists.null(todo)) {
+    widen_sum(lists.reverse(done));
+  } else match (next(todo, done)) {
+    .(slot: c.Slot) {
+      let name = c.label(c.task(slot));
+      let remaining = lists.filter(.(item) { not(c.has_name(item, name)) }, todo);
+      recur forward(remaining, cons(slot, done));
+    };
+    .() { widen_sum(Blocked.mk(lists.map(c.label, todo))) };
+  };
+}
+
+pub fn earliest(book: c.Book) -> c.Plan | Blocked { forward(book, nil[_]) }
+
+pub fn shared(left: c.Cue, right: c.Cue) -> Bool {
+  lists.foldl(.(found, crew) { found || c.contains(c.crews(right), crew) }, .f, c.crews(left));
+}
+
+pub fn overlap(a: c.Slot, b: c.Slot) -> Bool {
+  lt_i32(c.start(a), c.finish(b)) && lt_i32(c.start(b), c.finish(a));
+}
+
+pub fn before(a: c.Slot, b: c.Slot, crew_order: Bool) -> Bool {
+  c.contains(c.after(c.task(b)), c.label(c.task(a)))
+    || (crew_order && leq_i32(c.finish(a), c.start(b)) && shared(c.task(a), c.task(b)));
+}
+
+fn latest_step(slot: c.Slot, later: c.Plan, end: I32, crew_order: Bool) -> c.Plan {
+  let clearance =
+    lists.foldl (
+      , .(bound, other) {
+          if (before(slot, other, crew_order)) { c.minimum(bound, c.start(other)) } else { bound };
+        }
+      , end
+      , later
+      );
+  let item = c.task(slot);
+  cons((item, sub_i32(clearance, c.duration(item))), later);
+}
+
+pub fn latest(ordered: c.Plan, crew_order: Bool) -> c.Plan {
+  let end = c.end_time(ordered);
+  lists.foldr(.(slot, later) { latest_step(slot, later, end, crew_order) }, nil[_], ordered);
+}
+
+rec(loop) fn insert(slot: c.Slot, sorted: c.Plan) -> c.Plan {
+  match (uncons(sorted)) {
+    .(first: c.Slot, rest: c.Plan) {
+      if (leq_i32(c.start(slot), c.start(first))) {
+        cons(slot, sorted);
+      } else {
+        cons(first, recur(cont) insert(slot, rest));
+      };
+    };
+    .() { cons(slot, sorted) };
+  };
+}
+
+pub fn chronological(plan: c.Plan) -> c.Plan { lists.foldr(insert, nil[_], plan) }

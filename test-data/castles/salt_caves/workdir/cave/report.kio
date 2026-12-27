@@ -1,0 +1,75 @@
+mod cave/report;
+
+import cave/flood as f;
+import cave/grid as g;
+import cave/ledger as l;
+import cave/materials as m;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { op _ <= _; op __ + _ }
+import testapi/fmt { fn bool_to_string as truth; fn int_to_string as num }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+op __ ++ _ { impl text.string_concat }
+
+fn glyph(cell: g.Cell) -> String {
+  match (cell) {
+    .(_: g.Rock) { "#" };
+    .(_: g.Air) { "." };
+    .(_: g.Grain) { "o" };
+    .(_: g.Salt) { "S" };
+    .(_: g.Fresh) { "~" };
+    .(_: g.Brine) { "b" };
+  };
+}
+
+rec(loop) fn draw(cave: g.Cave, x: I32, y: I32, line: String) {
+  if (g.height() <= y) {
+    ();
+  } else if (g.width() <= x) {
+    print(line ++ "\n");
+    recur draw(cave, 0, y + 1, "");
+  } else {
+    recur draw(cave, x + 1, y, line ++ glyph(g.at(cave, (x, y))));
+  };
+}
+
+fn stock(s: l.Stock) -> String {
+  let .(sand, salt, fresh, brine) =
+    s.>select { l.Sand.get; l.Crystal.get; l.Fresh.get; l.Brine.get };
+  num(sand) ++ "/" ++ num(salt) ++ "/" ++ num(fresh) ++ "/" ++ num(brine);
+}
+
+pub fn start(cave: g.Cave, initial: l.Stock) {
+  print("Salt caves | # rock  . air  o sand  S salt  ~ water  b brine\n");
+  print("Start o/S/~/b=" ++ stock(initial) ++ "\n");
+  draw(cave, 0, 0, "");
+  print (
+    , "turn inlet fall/slip/sink landing@steps dissolved drain fresh/brine "
+      "o/S/~/b balanced\n"
+    );
+}
+
+pub fn pulse(i: I32, inlet: I32, motion: m.Motion, landing: f.Arrival, dissolved: I32) {
+  let .(falls, slips, sunk) = motion;
+  let .((x, y), steps) = landing;
+  print(num(i) ++ " " ++ num(inlet) ++ " ");
+  print(num(falls) ++ "/" ++ num(slips) ++ "/" ++ num(sunk) ++ " ");
+  print(num(x) ++ "," ++ num(y) ++ "@" ++ num(steps) ++ " " ++ num(dissolved) ++ " ");
+}
+
+fn pair((fresh: I32, brine: I32)) -> String { num(fresh) ++ "/" ++ num(brine) }
+
+pub fn result(outlet: I32, loss: f.Loss, remaining: l.Stock, balanced: Bool) {
+  let gate = if (g.same(outlet, 0)) { "-" } else { num(outlet) };
+  print(gate ++ " " ++ pair(loss) ++ " " ++ stock(remaining) ++ " " ++ truth(balanced) ++ "\n");
+}
+
+pub fn checkpoint(cave: g.Cave, loss: f.Loss, reactions: I32) {
+  print("Total drained fresh/brine=" ++ pair(loss) ++ " dissolved=" ++ num(reactions) ++ "\n");
+  draw(cave, 0, 0, "");
+}

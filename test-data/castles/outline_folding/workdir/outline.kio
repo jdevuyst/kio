@@ -1,0 +1,13 @@
+mod outline;
+
+import list/core { type List }
+import testapi { type Bool; type I32; type String }
+import testapi/text { fn string_concat }
+
+pub op _ ++ __ { impl string_concat }
+
+pub type Heading = { Number: String; Title: String; Note: String };
+
+pub rec type { Section: Heading & Bool & I32 & List[Section] }
+
+pub type Forest = List[Section];

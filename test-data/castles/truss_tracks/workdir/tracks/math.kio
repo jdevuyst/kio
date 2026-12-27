@@ -1,0 +1,19 @@
+mod tracks/math;
+
+import macros/control { fn not; op_macro _ && .__ }
+import testapi { type Bool; type I32 }
+import testapi/arith as n;
+
+pub op _ + __ { impl n.add_i32 }
+
+pub op _ - _ { impl n.sub_i32 }
+
+pub op _ * _ { impl n.mul_i32 }
+
+pub fn equal(x: I32, y: I32) -> Bool { n.leq_i32(x, y) && n.leq_i32(y, x) }
+
+pub fn less(x: I32, y: I32) -> Bool { not(n.leq_i32(y, x)) }
+
+pub op _ == _ { impl equal }
+
+pub op _ < _ { impl less }

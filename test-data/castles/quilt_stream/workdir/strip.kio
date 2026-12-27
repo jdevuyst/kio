@@ -1,0 +1,59 @@
+mod strip;
+
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type String }
+import testapi/io as io;
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+op _ ++ __ { impl text.string_concat }
+
+pub rec type { Ink: (String -> String) & (Ink | .) }
+
+pub type Token = { Patch: String & Ink } | { Turn: Ink } | .;
+
+fn shade(ink: Ink, mark: String) -> Ink {
+  let .(draw, _) = Ink.get(ink);
+  Ink.mk(.(word) { draw(mark ++ word ++ mark) }, widen_sum(ink));
+}
+
+fn patch(ink: Ink, word: String) -> Token {
+  let .(draw, _) = Ink.get(ink);
+  widen_sum(Patch.mk(draw(word), ink));
+}
+
+fn quoted(ink: Ink) -> Token {
+  match (io.read_ascii_line()) {
+    .(line: String) { patch(ink, line) };
+    .() { patch(ink, "\\") };
+  };
+}
+
+pub rec(loop) fn next(ink: Ink) -> Token {
+  match (io.read_ascii_line()) {
+    .(line: String) {
+      if (text.string_eq(line, "---")) {
+        widen_sum(Turn.mk(ink));
+      } else if (text.string_eq(line, "\\")) {
+        quoted(ink);
+      } else if (text.string_eq(line, "*") || text.string_eq(line, "~")) {
+        recur next(shade(ink, line));
+      } else if (text.string_eq(line, "/")) {
+        let .(_, outer) = Ink.get(ink);
+        match (outer) {
+          .(parent: Ink) { recur next(parent) };
+          .() { patch(ink, line) };
+        };
+      } else {
+        patch(ink, line);
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub fn first() -> Token {
+  next(Ink.mk(.(word) { "[" ++ word ++ "]" }, widen_sum(())));
+}

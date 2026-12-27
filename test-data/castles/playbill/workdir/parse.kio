@@ -1,0 +1,149 @@
+mod parse;
+
+import list/core { type List; fn cons; fn nil }
+import list/list as lists;
+import macros/control { macro if; macro or }
+import macros/match { macro match }
+import macros/sequence { macro do }
+import macros/spine_macros { macro widen_sum }
+import paper {
+  type Cursor;
+  type Mistake;
+  type Parser;
+  type Read;
+  type Scan;
+  fn accept;
+  fn bind;
+  fn budget;
+  fn done;
+  fn fail;
+  fn field;
+  fn number;
+  fn run;
+  fn series;
+  fn start;
+}
+import script as s;
+import testapi { type String }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as cat; fn string_eq as eq }
+
+fn beat(key: String) -> Parser[s.Beat[String]] {
+  if (eq(key, "say")) {
+    do (bind) {
+      let actor <- field("actor");
+      let words <- field("dialogue");
+      accept(s.Speech.mk(actor, words).>widen_sum);
+    };
+  } else if (eq(key, "change")) {
+    do (bind) {
+      let counter <- field("counter name");
+      let delta <- number("change");
+      accept(s.Change.mk(counter, delta).>widen_sum);
+    };
+  } else do (bind) {
+    let name <- field("call destination");
+    accept(s.Call.mk(name).>widen_sum);
+  };
+}
+
+fn option() -> Parser[s.Choice[String]] {
+  do (bind) {
+    let answer <- field("answer");
+    let cue <- field("option destination");
+    accept(s.Choice.mk(answer, cue));
+  };
+}
+
+fn ending(key: String, source: Cursor) -> Parser[s.Ending[String]] {
+  if (eq(key, "goto")) {
+    do (bind) { let name <- field("jump destination"); accept(s.Jump.mk(name).>widen_sum) };
+  } else if (eq(key, "when")) {
+    do (bind) {
+      let counter <- field("counter name");
+      let threshold <- number("threshold");
+      let yes <- field("true destination");
+      let no <- field("false destination");
+      accept(s.Branch.mk(counter, threshold, yes, no).>widen_sum);
+    };
+  } else if (eq(key, "vote")) {
+    do (bind) {
+      let question <- field("question");
+      let choices <- series("option", "end", option());
+      accept(s.Vote.mk(question, choices).>widen_sum);
+    };
+  } else if (eq(key, "return")) {
+    accept(s.Resume.mk(()).>widen_sum);
+  } else if (eq(key, "curtain")) {
+    accept(s.Curtain.mk(()).>widen_sum);
+  } else {
+    Parser.mk(.(_at) { fail(source, cat("unknown cue ", key)) });
+  };
+}
+
+rec(loop) fn body(name: String, at: Cursor, rev: List[s.Beat[String]]) -> Scan[s.Scene[String]] {
+  match (run(field("cue or ending"), at)) {
+    .(m: Mistake) { m.>widen_sum };
+    .(r: Read[String]) {
+      let .(key, rest) = Read.get(r);
+      let action =
+        or (eq(key, "say")) {
+          or (eq(key, "change")) { eq(key, "call") };
+        };
+      if (action) {
+        match (run(beat(key), rest)) {
+          .(m: Mistake) { m.>widen_sum };
+          .(b: Read[s.Beat[String]]) {
+            let .(cue, tail) = Read.get(b);
+            recur body(name, tail, cons(cue, rev));
+          };
+        };
+      } else match (run(ending(key, at), rest)) {
+        .(m: Mistake) { m.>widen_sum };
+        .(e: Read[s.Ending[String]]) {
+          let .(last, tail) = Read.get(e);
+          done(s.Scene.mk(name, lists.reverse(rev), last), tail);
+        };
+      };
+    };
+  };
+}
+
+fn scene() -> Parser[s.Scene[String]] {
+  do (bind) {
+    let name <- field("scene name");
+    Parser.mk(.(at) { body(name, at, nil[_]) });
+  };
+}
+
+fn take() -> Parser[s.Take] {
+  do (bind) {
+    let name <- field("take name");
+    let limit <- budget();
+    let answers <- series("pick", "go", field("answer"));
+    accept(s.Take.mk(name, limit, answers));
+  };
+}
+
+fn book() -> Parser[s.Book] {
+  do (bind) {
+    let scenes <- series("scene", "house", scene());
+    let takes <- series("take", "finale", take());
+    accept((scenes, takes));
+  };
+}
+
+pub fn parse(lines: List[String]) -> s.Book | Mistake {
+  match (run(book(), start(lines))) {
+    .(m: Mistake) { m.>widen_sum };
+    .(r: Read[s.Book]) {
+      let .(program, rest) = Read.get(r);
+      let .(n, trailing) = rest;
+      if (lists.null(trailing)) {
+        program.>widen_sum;
+      } else {
+        Mistake.mk(n, "trailing text after finale").>widen_sum;
+      };
+    };
+  };
+}

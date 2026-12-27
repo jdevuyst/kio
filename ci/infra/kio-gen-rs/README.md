@@ -55,7 +55,7 @@ For frontend rejections, `kio check` runs once per selected compiler binary and 
 
 `generated-core-main` supplies the fourteen role types in `prog` and the
 standard `prog.print_i32` capability; `generated-surface-main` replaces
-`prog.Bool` with `control.Bool` and adds the four role types in the bundled
+`prog.Bool` with `types.Bool` and adds the four role types in the bundled
 `testapi` module. Valid functions returning `I32`
 are closed with the existing typed inhabitant construction and invoked through
 one shared `kio_gen_observed` function. The `run.observe` file names the runner protocol.

@@ -1,0 +1,76 @@
+mod tile/witness;
+
+import index { fn all; fn each; op _ * _; op _ + _; op _ == _ }
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/array {
+  fn array_get as at;
+  fn array_len as len;
+  fn array_make_filled as filled;
+  fn array_set as set;
+}
+import testapi/io { fn print }
+import testapi/text { fn string_eq as same }
+import tile/layout { type Board; type Placement }
+import tile/shape { type Piece }
+
+fn stamp(drawing: Array[String], width: I32, label: String, move: Placement) -> Bool {
+  let .(_, (x, y), (_, _, points)) = move;
+  all (
+    , len(points)
+    , .(i) {
+        let .(dx, dy) = at(points, i);
+        let cell = ((y + dy) * width) + (x + dx);
+        if (same(at(drawing, cell), ".")) { set(drawing, cell, label); .t } else { .f };
+      }
+    );
+}
+
+fn replay (
+  , drawing: Array[String]
+  , width: I32
+  , pieces: Array[Piece]
+  , moves: Array[Placement]
+  , witness: Array[I32]
+  ) -> Bool {
+  let used = filled(len(pieces), .f[Bool]);
+  (len(pieces) == len(witness))
+    && all (
+         , len(witness)
+         , .(i) {
+             let move = at(moves, at(witness, i));
+             let .(piece, _, _) = move;
+             let .(label, _) = at(pieces, piece);
+             if (at(used, piece)) {
+               .f;
+             } else {
+               set(used, piece, .t);
+               stamp(drawing, width, label, move);
+             };
+           }
+         )
+    && all(len(drawing), .(i) { not(same(at(drawing, i), ".")) });
+}
+
+pub fn show(surface: Board, pieces: Array[Piece], moves: Array[Placement], witness: Array[I32]) {
+  let .(width, height, grid, _) = Board.get(surface);
+  let drawing = filled(len(grid), "."[String]);
+  each (
+    , len(grid)
+    , .(i) {
+        if (at(grid, i) == 0) { set(drawing, i, "#") } else { () };
+      }
+    );
+  if (replay(drawing, width, pieces, moves, witness)) {
+    each (
+      , height
+      , .(y) {
+          print("  ");
+          each(width, .(x) { print(at(drawing, (y * width) + x)) });
+          print("\n");
+        }
+      );
+  } else {
+    print("  invalid witness\n");
+  };
+}

@@ -1,0 +1,75 @@
+At the tide line | amendments for B
+  insert @99 at p3 -> accepted
+  cut @40 -> accepted
+  move @71 to p4 -> accepted
+  move @17 to p7 -> accepted
+  insert @26 at p10 -> accepted
+  insert @11 at p2 -> duplicate @11
+  cut @40 -> missing @40
+  move @87 to p12 -> outside p12
+  insert @50 at p0 -> outside p0
+
+A | 10 pages
+  p1 @31 Bearings [Anchorage, Beacon, Channel] see [@17=p2, @11=p6]
+  p2 @17 Outbound [Anchorage, Channel, Shoal, Tide] see [@62=p3, @40=p7]
+  p3 @62 Narrows [Channel, Shoal, Tide] see [@11=p6]
+  p4 @28 Outer bank [Dune, Shoal, Tide] see [@94=p5]
+  p5 @94 Salt pans [Marsh, Tide] see [@31=p1, @99=missing]
+  p6 @11 Headland [Beacon, Reef] see [@40=p7]
+  p7 @40 Bell Rock [Reef, Wreck] see [@11=p6]
+  p8 @87 Inshore [Anchorage, Beacon, Channel, Reef] see [@62=p3]
+  p9 @71 Slack water [Channel, Shoal, Tide] see [@17=p2]
+  p10 @53 Colophon [] see []
+  p11 missing
+  missing links 1 | index consistent true
+
+B | 11 pages
+  p1 @31 Bearings [Anchorage, Beacon, Channel] see [@17=p7, @11=p8]
+  p2 @99 Signals [Beacon, Fog, Tide] see [@17=p7, @11=p8]
+  p3 @71 Slack water [Channel, Shoal, Tide] see [@17=p7]
+  p4 @62 Narrows [Channel, Shoal, Tide] see [@11=p8]
+  p5 @28 Outer bank [Dune, Shoal, Tide] see [@94=p6]
+  p6 @94 Salt pans [Marsh, Tide] see [@31=p1, @99=p2]
+  p7 @17 Outbound [Anchorage, Channel, Shoal, Tide] see [@62=p4, @40=missing]
+  p8 @11 Headland [Beacon, Reef] see [@40=missing]
+  p9 @87 Inshore [Anchorage, Beacon, Channel, Reef] see [@62=p4]
+  p10 @26 Tide table [Tide] see [@71=p3]
+  p11 @53 Colophon [] see []
+  p12 missing
+  missing links 2 | index consistent true
+
+Subjects | A | B
+  Anchorage | [1-2, 8] | [1, 7, 9]
+  Beacon | [1, 6, 8] | [1-2, 8-9]
+  Channel | [1-3, 8-9] | [1, 3-4, 7, 9]
+  Dune | [4] | [5]
+  Fog | absent | [2]
+  Marsh | [5] | [6]
+  Reef | [6-8] | [8-9]
+  Shoal | [2-4, 9] | [3-5, 7]
+  Tide | [2-5, 9] | [2-7, 10]
+  Wreck | [7] | absent
+
+See references | A | B
+  Bar > Shoal | [2-4, 9] | [3-5, 7]
+  Sandbar > Bar > Shoal | [2-4, 9] | [3-5, 7]
+  Signal > Beacon | [1, 6, 8] | [1-2, 8-9]
+  Foundering > Wreck | [7] | absent
+  Cove > Inlet > Cove | cycle
+  Inlet > Cove > Inlet | cycle
+  Haze > Fog | absent | [2]
+  Flats > #19 | unknown
+
+Leaf concordance | A | B | 9 retained
+  @11 Headland | p6 | p8
+  @17 Outbound | p2 | p7
+  @26 Tide table | missing | p10
+  @28 Outer bank | p4 | p5
+  @31 Bearings | p1 | p1
+  @40 Bell Rock | p7 | missing
+  @53 Colophon | p10 | p11
+  @62 Narrows | p3 | p4
+  @71 Slack water | p9 | p3
+  @87 Inshore | p8 | p9
+  @94 Salt pans | p5 | p6
+  @99 Signals | missing | p2

@@ -1,0 +1,85 @@
+mod report;
+
+import layout as plan;
+import list/core { type List; fn uncons }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import map as diagram;
+import stock as s;
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 as add; fn div_i32 as div; fn mod_i32 as rem; fn mul_i32 as mul }
+import testapi/fmt { fn int_to_string as n }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+import verify as v;
+
+op _ ++ __ { impl string_concat }
+
+fn dimensions(size: s.Size) -> String { let .(w, h) = s.Size.get(size); n(w) ++ "x" ++ n(h) }
+
+fn line(text: String) { print(text ++ "\n") }
+
+rec(loop) fn each[A](items: List[A], emit: A -> .) {
+  match (uncons(items)) {
+    .(item: A, tail: List[A]) { emit(item); recur each(tail, emit) };
+    .() { () };
+  };
+}
+
+fn quote(part: s.Part) {
+  let .(code, size, price, rotates) = s.Part.get(part);
+  let .(mode: String) = if (rotates) { "turn" } else { "fixed" };
+  line("  " ++ code ++ " " ++ dimensions(size) ++ " @" ++ n(price) ++ " " ++ mode);
+}
+
+pub fn catalog(parts: s.Catalog) {
+  line("Templates");
+  each(parts, quote);
+  line("Map key   # kerf   . offcut");
+}
+
+fn task(action: plan.Action, x: I32, y: I32) -> String {
+  match (action) {
+    .(rip: s.Rip) { "rip x=" ++ n(add(x, s.Rip.get(rip))) };
+    .(cross: s.Cross) { "cross y=" ++ n(add(y, s.Cross.get(cross))) };
+    .(part: s.Make) {
+      let .(code, turned) = s.Make.get(part);
+      if (turned) { "make " ++ code ++ " turned" } else { "make " ++ code };
+    };
+    .(_waste: s.Scrap) { "offcut" };
+  };
+}
+
+fn instruction(step: plan.Step) {
+  let .(rect, action) = plan.Step.get(step);
+  let .(x, y, w, h) = plan.Rect.get(rect);
+  let origin = "(" ++ n(x) ++ "," ++ n(y) ++ ")";
+  line("  " ++ origin ++ " " ++ dimensions(s.Size.mk(w, h)) ++ "  " ++ task(action, x, y));
+}
+
+fn percent(used: I32, size: s.Size) -> String {
+  let tenths = div(mul(used, 1000), s.area(size));
+  n(div(tenths, 10)) ++ "." ++ n(rem(tenths, 10)) ++ "%";
+}
+
+fn summary(totals: v.Totals, size: s.Size) {
+  let .(income, pieces, cuts) = totals.>select { v.Income.get; v.Pieces.get; v.Cuts.get };
+  let .(used, lost, waste) = totals.>select { v.Product.get; v.Sawdust.get; v.Offcut.get };
+  line("  value=" ++ n(income) ++ " pieces=" ++ n(pieces) ++ " cuts=" ++ n(cuts));
+  line("  product=" ++ n(used) ++ " sawdust=" ++ n(lost) ++ " offcut=" ++ n(waste));
+  line("  yield=" ++ percent(used, size) ++ " verified");
+}
+
+pub fn order(order: s.Order) {
+  let .(name, size, kerf) = s.Order.get(order);
+  line("\n" ++ name ++ " " ++ dimensions(size) ++ " kerf=" ++ n(kerf));
+}
+
+pub fn result(order: s.Order, steps: plan.Plan, totals: v.Totals) {
+  let .(_, size, _) = s.Order.get(order);
+  each(steps, instruction);
+  diagram.show(size, steps);
+  summary(totals, size);
+}

@@ -1,0 +1,137 @@
+Templates
+  A 2x3 @9 turn
+  B 4x2 @14 fixed
+  C 1x4 @5 fixed
+  D 5x3 @25 turn
+  E 3x3 @13 fixed
+  F 4x3 @18 turn
+  G 2x5 @14 fixed
+Map key   # kerf   . offcut
+
+Oak 9x7 kerf=1
+  (0,0) 9x7  rip x=3
+  (0,0) 3x7  cross y=2
+  (0,0) 3x2  make A turned
+  (0,3) 3x4  make F turned
+  (4,0) 5x7  cross y=3
+  (4,0) 5x3  make D
+  (4,4) 5x3  make D
+  AAA#DDDDD
+  AAA#DDDDD
+  ####DDDDD
+  FFF######
+  FFF#DDDDD
+  FFF#DDDDD
+  FFF#DDDDD
+  value=77 pieces=4 cuts=3
+  product=48 sawdust=15 offcut=0
+  yield=76.1% verified
+
+Veneer 9x7 kerf=0
+  (0,0) 9x7  rip x=4
+  (0,0) 4x7  cross y=2
+  (0,0) 4x2  make B
+  (0,2) 4x5  cross y=4
+  (0,2) 4x2  make B
+  (0,4) 4x3  make F
+  (4,0) 5x7  cross y=3
+  (4,0) 5x3  make D
+  (4,3) 5x4  rip x=5
+  (4,3) 1x4  make C
+  (5,3) 4x4  cross y=5
+  (5,3) 4x2  make B
+  (5,5) 4x2  make B
+  BBBBDDDDD
+  BBBBDDDDD
+  BBBBDDDDD
+  BBBBCBBBB
+  FFFFCBBBB
+  FFFFCBBBB
+  FFFFCBBBB
+  value=104 pieces=7 cuts=6
+  product=63 sawdust=0 offcut=0
+  yield=100.0% verified
+
+Plywood 8x6 kerf=2
+  (0,0) 8x6  rip x=2
+  (0,0) 2x6  cross y=1
+  (0,0) 2x1  offcut
+  (0,3) 2x3  make A
+  (4,0) 4x6  cross y=2
+  (4,0) 4x2  make B
+  (4,4) 4x2  make B
+  ..##BBBB
+  ####BBBB
+  ########
+  AA######
+  AA##BBBB
+  AA##BBBB
+  value=37 pieces=3 cuts=3
+  product=22 sawdust=24 offcut=2
+  yield=45.8% verified
+
+Trim 4x3 kerf=0
+  (0,0) 4x3  make F
+  FFFF
+  FFFF
+  FFFF
+  value=18 pieces=1 cuts=0
+  product=12 sawdust=0 offcut=0
+  yield=100.0% verified
+
+Handle 3x2 kerf=1
+  (0,0) 3x2  make A turned
+  AAA
+  AAA
+  value=9 pieces=1 cuts=0
+  product=6 sawdust=0 offcut=0
+  yield=100.0% verified
+
+Maple 6x8 kerf=1
+  (0,0) 6x8  cross y=2
+  (0,0) 6x2  rip x=1
+  (0,0) 1x2  offcut
+  (2,0) 4x2  make B
+  (0,3) 6x5  rip x=2
+  (0,3) 2x5  make G
+  (3,3) 3x5  make D turned
+  .#BBBB
+  .#BBBB
+  ######
+  GG#DDD
+  GG#DDD
+  GG#DDD
+  GG#DDD
+  GG#DDD
+  value=53 pieces=3 cuts=3
+  product=33 sawdust=13 offcut=2
+  yield=68.7% verified
+
+Birch 4x9 kerf=2
+  (0,0) 4x9  cross y=3
+  (0,0) 4x3  make F
+  (0,5) 4x4  rip x=1
+  (0,5) 1x4  make C
+  (3,5) 1x4  make C
+  FFFF
+  FFFF
+  FFFF
+  ####
+  ####
+  C##C
+  C##C
+  C##C
+  C##C
+  value=28 pieces=3 cuts=2
+  product=20 sawdust=16 offcut=0
+  yield=55.5% verified
+
+Inlay 2x4 kerf=1
+  (0,0) 2x4  offcut
+  ..
+  ..
+  ..
+  ..
+  value=0 pieces=0 cuts=0
+  product=0 sawdust=0 offcut=8
+  yield=0.0% verified

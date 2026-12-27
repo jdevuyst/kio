@@ -1,0 +1,116 @@
+mod verify;
+
+import dominance as d;
+import graph as g;
+import indices as ix;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import placement as p;
+import rename as r;
+import sets as s;
+import testapi { type Array; type Bool }
+import testapi/arith { fn add_i32 }
+import testapi/array { fn array_get as get; fn array_len as size }
+
+fn differs(left: Bool, right: Bool) -> Bool {
+  if (left) { not(right) } else { right };
+}
+
+pub fn paths(graph: g.Graph, tree: d.Tree) -> Bool {
+  let .(succ, active) = graph.>select { g.Successors.get; g.Reachable.get };
+  let dom = tree.>select { d.Dominators.get };
+  let n = size(dom);
+  let entry = s.singleton(n, 0);
+  not (
+    , ix.any (
+        , n
+        , .(cut) {
+            let surviving = g.reachable(succ, entry, widen_sum(cut));
+            ix.any (
+              , n
+              , .(target) {
+                  let essential = get(active, target) && not(get(surviving, target));
+                  differs(essential, get(get(dom, target), cut));
+                }
+              );
+          }
+        )
+    );
+}
+
+pub fn parents(tree: d.Tree) -> Bool {
+  let .(dom, parent) = tree.>select { d.Dominators.get; d.Immediate.get };
+  not (
+    , ix.any (
+        , size(dom)
+        , .(i) {
+            let ancestors = get(dom, i);
+            let depth = s.count(ancestors);
+            ix.any (
+              , size(dom)
+              , .(j) {
+                  let previous = ix.same(depth, add_i32(s.count(get(dom, j)), 1));
+                  differs(get(ancestors, j) && previous, g.is_block(get(parent, i), j));
+                }
+              );
+          }
+        )
+    );
+}
+
+pub fn frontiers(graph: g.Graph, tree: d.Tree) -> Bool {
+  let pred = graph.>select { g.Predecessors.get };
+  let .(dom, front) = tree.>select { d.Dominators.get; d.Frontier.get };
+  not (
+    , ix.any (
+        , size(dom)
+        , .(i) {
+            ix.any (
+              , size(dom)
+              , .(j) {
+                  let boundary = s.exists(get(pred, j), .(before) { get(get(dom, before), i) });
+                  let strict = get(get(dom, j), i) && not(ix.same(i, j));
+                  differs(boundary && not(strict), get(get(front, i), j));
+                }
+              );
+          }
+        )
+    );
+}
+
+fn distinct(pred: s.Set, out: Array[r.Version]) -> Bool {
+  s.exists (
+    , pred
+    , .(i) {
+        s.exists(pred, .(j) { not(r.equal(get(out, i), get(out, j))) });
+      }
+    );
+}
+
+pub fn transfers(graph: g.Graph, plan: p.Plan, names: r.Names) -> Bool {
+  let .(pred, succ) = graph.>select { g.Predecessors.get; g.Successors.get };
+  let .(uses, defs, live) = plan.>select { p.Uses.get; p.Definitions.get; p.Live_in.get };
+  let .(full, sites) = plan.>select { p.Iterated.get; p.Pruned.get };
+  let .(incoming, outgoing) = names.>select { r.Incoming.get; r.Outgoing.get };
+  not (
+    , ix.any (
+        , size(live)
+        , .(i) {
+            let flows = s.exists(get(succ, i), .(after) { get(live, after) });
+            let needed = get(uses, i) || (not(get(defs, i)) && flows);
+            if (differs(needed, get(live, i))) {
+              .t;
+            } else if (get(sites, i)) {
+              not(needed && get(full, i) && distinct(get(pred, i), outgoing));
+            } else {
+              needed
+                && s.exists (
+                     , get(pred, i)
+                     , .(before) { not(r.equal(get(outgoing, before), get(incoming, i))) }
+                     );
+            };
+          }
+        )
+    );
+}

@@ -1,0 +1,37 @@
+blank 1x1 pieces=- turns
+  placements=0 solutions=1 choices=0 dead=0 restored=true
+  #
+too narrow 2x2 pieces=IQ turns
+  placements=4 solutions=0 choices=0 dead=1 restored=true
+  no tiling
+ring 3x3 pieces=ABCD turns
+  placements=32 solutions=48 choices=128 dead=0 restored=true
+  AAB
+  C#B
+  CDD
+notch 3x3 pieces=ABCD turns
+  placements=36 solutions=0 choices=40 dead=24 restored=true
+  no tiling
+bay 4x3 pieces=LPQ turns
+  placements=23 solutions=1 choices=5 dead=2 restored=true
+  #PLQ
+  PPL#
+  PPLL
+rectangle 5x4 pieces=UPFY turns+flips
+  placements=190 solutions=4 choices=57 dead=28 restored=true
+  UUUPP
+  UFUPP
+  FFFYP
+  FYYYY
+cutout 5x4 pieces=VITLA turns
+  placements=88 solutions=12 choices=104 dead=38 restored=true
+  ##III
+  AA#LL
+  TTTVL
+  #TVVL
+cutout 5x4 pieces=VITLA turns+flips
+  placements=102 solutions=23 choices=193 dead=86 restored=true
+  ##VVL
+  AA#VL
+  TTTLL
+  #TIII

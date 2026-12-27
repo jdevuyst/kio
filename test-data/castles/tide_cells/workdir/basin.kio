@@ -1,0 +1,61 @@
+mod basin;
+
+import macros/control { fn not; macro if }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/array as a;
+
+pub type Cell = { Coral: String } | { Indigo: String } | .;
+
+pub type Board = Array[Cell];
+
+pub type Water = Board & Array[Bool];
+
+pub type Chart = Array[I32 & I32];
+
+fn coral(letter: String) -> Cell { Coral.mk(letter).>widen_sum }
+
+fn indigo(letter: String) -> Cell { Indigo.mk(letter).>widen_sum }
+
+pub fn empty() -> Cell { ().>widen_sum }
+
+pub fn outlet(chart: Chart, cell: I32, flood: Bool, reversed: Bool) -> I32 {
+  let .(high, low) = a.array_get(chart, cell);
+  let rising = if (reversed) { not(flood) } else { flood };
+  if (rising) { high } else { low };
+}
+
+pub fn inlet() -> Chart & Water {
+  let chart = a.array_make_empty[I32 & I32]();
+  let board = a.array_make_empty[Cell]();
+  let place =
+    .(float: Cell, high: I32, low: I32) {
+      a.array_push(chart, (high, low));
+      a.array_push(board, float);
+    };
+  place(coral("A"), 1, 6);
+  place(indigo("a"), 7, 0);
+  place(coral("B"), 3, 8);
+  place(indigo("b"), 4, 2);
+  place(indigo("c"), 5, 10);
+  place(empty(), 11, 4);
+  place(indigo("d"), 0, 7);
+  place(coral("C"), 6, 13);
+  place(indigo("e"), 9, 14);
+  place(coral("D"), 10, 8);
+  place(empty(), 4, 16);
+  place(coral("E"), 10, 17);
+  place(indigo("f"), 13, 18);
+  place(coral("F"), 14, 19);
+  place(indigo("g"), 15, 20);
+  place(coral("G"), 15, 21);
+  place(indigo("h"), 17, 22);
+  place(coral("H"), 16, 11);
+  place(empty(), 19, 12);
+  place(indigo("i"), 20, 13);
+  place(indigo("j"), 21, 14);
+  place(empty(), 20, 22);
+  place(coral("I"), 21, 23);
+  place(indigo("k"), 22, 17);
+  (chart, board, a.array_make_filled[Bool](a.array_len(chart), .f));
+}

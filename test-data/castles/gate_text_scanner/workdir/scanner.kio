@@ -4,6 +4,8 @@ import macros/control { macro if }
 import testapi { type Bool; type I32; type String }
 import testapi/text { fn string_concat; fn string_eq; fn string_len; fn string_slice }
 
+op _ ++ __ { impl string_concat }
+
 pub fn script() -> String { "OPEN gate\nSET mode=A\nPING 007\nBAD ??\nLOCK gate\nSET mode=B" }
 
 fn is_script_len(n: I32) -> Bool { string_eq(string_slice(script(), 0, n), script()) }
@@ -62,5 +64,5 @@ pub fn set_mark(start: I32, end: I32) -> String {
 }
 
 pub fn checksum(a: String, b: String, c: String, d: String, e: String, f: String) -> String {
-  string_concat(a, string_concat(b, string_concat(c, string_concat(d, string_concat(e, f)))));
+  a ++ b ++ c ++ d ++ e ++ f;
 }

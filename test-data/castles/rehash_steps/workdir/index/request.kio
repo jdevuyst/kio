@@ -1,0 +1,45 @@
+mod index/request;
+
+import index/math { op _ == _ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32 }
+
+pub type Action = { Read: . } | { Put: I32 } | { Remove: . } | { Replace: I32 & I32 };
+
+pub type Request = I32 & Action;
+
+pub type Value = I32 | .;
+
+pub type Answer = Value & Bool;
+
+pub fn read(key: I32) -> Request { (key, Read.mk(()).>widen_sum) }
+
+pub fn put(key: I32, value: I32) -> Request { (key, Put.mk(value).>widen_sum) }
+
+pub fn remove(key: I32) -> Request { (key, Remove.mk(()).>widen_sum) }
+
+pub fn replace(key: I32, expected: I32, value: I32) -> Request {
+  (key, Replace.mk(expected, value).>widen_sum);
+}
+
+pub fn none() -> Value { widen_sum(()) }
+
+pub fn some(value: I32) -> Value { value.>widen_sum }
+
+pub fn same(a: Value, b: Value) -> Bool {
+  match (a) {
+    .(x: I32) {
+      match (b) {
+        .(y: I32) { x == y };
+        .() { .f };
+      };
+    };
+    .() {
+      match (b) {
+        .(_y: I32) { .f };
+        .() { .t };
+      };
+    };
+  };
+}

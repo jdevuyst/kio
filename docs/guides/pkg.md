@@ -132,7 +132,7 @@ which literal shapes the declared type accepts. Multiple host types in one
 scope may carry the same role. A concrete expected type or explicit literal annotation determines a
 literal's exact carrier; merely declaring or importing a role-bearing type
 does not select it. The branching intrinsic checks a concrete Boolean
-specialization, and the reference `if` shares its library's `control.Bool`.
+specialization, and the reference `if` shares its library's `types.Bool`.
 See [literal inference](typechecking.md#literal-types-and-local-inference)
 for the four categories, aliases and local inference boundaries.
 
@@ -183,13 +183,14 @@ and `Bool` for the branching operation; the host roles alone do not select them.
 
 [Add the macro library](using-libraries.md#the-minimal-dependency-workflow)
 and run `kio dep fetch` at the package root. Include both `array_fill`
-and `macros/control` in the bridge so the host can supply the array
+and `macros/types` in the bridge so the host can supply the array
 operations and the Boolean type used by `if`.
 
 ```kio {variant=module}
 mod array_fill;
 
-import macros/control { type Bool; macro if }
+import macros/control { macro if }
+import macros/types { type Bool }
 
 host type I32 role(i32);
 

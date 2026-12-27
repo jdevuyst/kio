@@ -1,0 +1,54 @@
+mod sweep;
+
+import macros/control { macro and; macro if }
+import testapi { type Array; type Bool; type I32 }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq; fn sub_i32 as sub }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Order = Array[I32];
+
+pub fn equal(x: I32, y: I32) -> Bool {
+  and (leq(x, y)) { leq(y, x) };
+}
+
+rec(loop) fn fill(order: Order, i: I32) {
+  if (leq(a.array_len(order), i)) {
+    ();
+  } else {
+    a.array_set(order, i, i);
+    recur fill(order, add(i, 1));
+  };
+}
+
+pub fn forward(count: I32) -> Order {
+  let order = a.array_make_filled[I32](count, 0);
+  fill(order, 0);
+  order;
+}
+
+rec(loop) fn reverse(order: Order, first: I32, last: I32) {
+  if (leq(last, first)) {
+    ();
+  } else {
+    a.array_swap(order, first, last);
+    recur reverse(order, add(first, 1), sub(last, 1));
+  };
+}
+
+pub fn backward(order: Order) -> Order {
+  let result = a.array_clone(order);
+  reverse(result, 0, sub(a.array_len(order), 1));
+  result;
+}
+
+rec(loop) fn visit(order: Order, i: I32, act: I32 -> .) {
+  if (leq(a.array_len(order), i)) {
+    ();
+  } else {
+    act(a.array_get(order, i));
+    recur visit(order, add(i, 1), act);
+  };
+}
+
+pub fn each(order: Order, act: I32 -> .) { visit(order, 0, act) }

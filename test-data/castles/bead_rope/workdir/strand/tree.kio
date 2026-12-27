@@ -1,0 +1,150 @@
+mod strand/tree;
+
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import strand/measure as m;
+import testapi { type Bool; type I32 }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq; fn lt_i32 as lt; fn sub_i32 as sub }
+import testapi/iter { fn loop }
+
+type { Cache: m.Measure }
+
+pub rec type { Rope: m.Bead | (Cache & Bool & Rope & Rope) | . { mk; get } }
+
+pub fn empty() -> Rope { Rope.mk(widen_sum(())) }
+
+pub fn bead(value: m.Bead) -> Rope { Rope.mk(widen_sum(value)) }
+
+pub fn measure(tree: Rope) -> m.Measure {
+  match (Rope.get(tree)) {
+    .(b: m.Bead) { m.single(b) };
+    .(stored: Cache) { Cache.get(stored) };
+    .() { m.zero() };
+  };
+}
+
+pub fn count(tree: Rope) -> I32 {
+  measure(tree).>select { m.Count.get };
+}
+
+pub fn width(tree: Rope) -> I32 {
+  measure(tree).>select { m.Width.get };
+}
+
+fn height(tree: Rope) -> I32 {
+  measure(tree).>select { m.Height.get };
+}
+
+fn branch(total: m.Measure, flipped: Bool, left: Rope, right: Rope) -> Rope {
+  Rope.mk(widen_sum((Cache.mk(total), flipped, left, right)));
+}
+
+fn pair(left: Rope, right: Rope) -> Rope {
+  branch(m.combine(measure(left), measure(right)), .f, left, right);
+}
+
+pub fn reverse(tree: Rope) -> Rope {
+  match (Rope.get(tree)) {
+    .(stored: Cache, flipped: Bool, left: Rope, right: Rope) {
+      branch(m.reverse(Cache.get(stored)), not(flipped), left, right);
+    };
+    .() { tree };
+  };
+}
+
+pub fn view(tree: Rope) -> m.Bead | (Rope & Rope) | . {
+  match (Rope.get(tree)) {
+    .(b: m.Bead) { widen_sum(b) };
+    .(flipped: Bool, left: Rope, right: Rope) {
+      if (flipped) { widen_sum((reverse(right), reverse(left))) } else { widen_sum((left, right)) };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+fn halves(tree: Rope) -> Rope & Rope {
+  match (view(tree)) {
+    .(left: Rope, right: Rope) { (left, right) };
+    .() { (tree, empty()) };
+  };
+}
+
+fn heavy(a: Rope, b: Rope) -> Bool { lt(add(height(b), 1), height(a)) }
+
+fn balance(left: Rope, right: Rope) -> Rope {
+  if (heavy(left, right)) {
+    let .(a, b) = halves(left);
+    if (lt(height(a), height(b))) {
+      let .(u, v) = halves(b);
+      pair(pair(a, u), pair(v, right));
+    } else {
+      pair(a, pair(b, right));
+    };
+  } else if (heavy(right, left)) {
+    let .(a, b) = halves(right);
+    if (lt(height(b), height(a))) {
+      let .(u, v) = halves(a);
+      pair(pair(left, u), pair(v, b));
+    } else {
+      pair(pair(left, a), b);
+    };
+  } else {
+    pair(left, right);
+  };
+}
+
+pub rec(loop) fn join(left: Rope, right: Rope) -> Rope {
+  if (leq(count(left), 0)) {
+    right;
+  } else if (leq(count(right), 0)) {
+    left;
+  } else if (heavy(left, right)) {
+    let .(a, b) = halves(left);
+    balance(a, recur(cont) join(b, right));
+  } else if (heavy(right, left)) {
+    let .(a, b) = halves(right);
+    balance(recur(cont) join(left, a), b);
+  } else {
+    pair(left, right);
+  };
+}
+
+pub rec(loop) fn split(tree: Rope, n: I32) -> Rope & Rope {
+  if (leq(n, 0)) {
+    (empty(), tree);
+  } else if (leq(count(tree), n)) {
+    (tree, empty());
+  } else {
+    let .(left, right) = halves(tree);
+    let boundary = count(left);
+    if (lt(n, boundary)) {
+      let .(a, b) = recur(cont) split(left, n);
+      (a, join(b, right));
+    } else if (lt(boundary, n)) {
+      let .(a, b) = recur(cont) split(right, sub(n, boundary));
+      (join(left, a), b);
+    } else {
+      (left, right);
+    };
+  };
+}
+
+rec(loop) fn inspect(tree: Rope) -> Bool & m.Measure {
+  match (Rope.get(tree)) {
+    .(b: m.Bead) { let .(_color, size) = m.Bead.get(b); (lt(0, size), m.single(b)) };
+    .(stored: Cache, flipped: Bool, left: Rope, right: Rope) {
+      let .(valid_left, x) = recur(cont) inspect(left);
+      let .(valid_right, y) = recur(cont) inspect(right);
+      let hx = x.>select { m.Height.get };
+      let hy = y.>select { m.Height.get };
+      let total = if (flipped) { m.combine(m.reverse(y), m.reverse(x)) } else { m.combine(x, y) };
+      let balanced = lt(0, hx) && lt(0, hy) && leq(hx, add(hy, 1)) && leq(hy, add(hx, 1));
+      (valid_left && valid_right && balanced && m.agrees(total, Cache.get(stored)), total);
+    };
+    .() { (.t, m.zero()) };
+  };
+}
+
+pub fn valid(tree: Rope) -> Bool { let .(ok, _total) = inspect(tree); ok }

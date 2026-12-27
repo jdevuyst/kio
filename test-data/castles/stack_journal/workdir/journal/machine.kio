@@ -1,0 +1,95 @@
+mod journal/machine;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/fmt as fmt;
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as join }
+
+pub type { Cell: I32 | Bool }
+
+pub fn number(n: I32) -> Cell { Cell.mk(widen_sum(n)) }
+
+pub fn flag(b: Bool) -> Cell { Cell.mk(widen_sum(b)) }
+
+fn show(value: Cell) -> String {
+  match (value.>Cell.get) {
+    .(n: I32) { fmt.i32_to_string(n) };
+    .(b: Bool) {
+      if (b) { "true" } else { "false" };
+    };
+  };
+}
+
+rec type { Stack: . | (Cell & Stack) }
+
+pub type { State: Stack & String { mk; get } }
+
+pub fn initial() -> State { State.mk(Stack.mk(widen_sum(())), "") }
+
+pub fn push(state: State, value: Cell) -> State {
+  let .(stack, log) = state.>State.get;
+  State.mk(Stack.mk(widen_sum((value, stack))), log);
+}
+
+pub fn emit(state: State, value: Cell) -> State {
+  let .(stack, log) = state.>State.get;
+  State.mk(stack, log.>join("emit ").>join(show(value)).>join("\n"));
+}
+
+rec(loop) fn stack_text(stack: Stack, prefix: String) -> String {
+  match (stack.>Stack.get) {
+    .(value: Cell, rest: Stack) { recur stack_text(rest, prefix.>join(" ").>join(show(value))) };
+    .() { prefix };
+  };
+}
+
+pub fn report(state: State) -> String {
+  let .(stack, log) = state.>State.get;
+  let items = stack_text(stack, "stack (top first)");
+  join(log, items).>join("\n");
+}
+
+pub type { Fault: I32 & I32 & String }
+
+pub fn diagnostic(fault: Fault) -> String {
+  let .(line, code, reason) = fault.>Fault.get;
+  join("line ", fmt.int_to_string(line))
+    .> join(" fault ")
+    .> join(fmt.int_to_string(code))
+    .> join(" ")
+    .> join(reason);
+}
+
+pub fn recover(snapshot: State, fault: Fault) -> State {
+  let .(stack, log) = snapshot.>State.get;
+  let .(_line, code, _reason) = fault.>Fault.get;
+  let event = join("rollback ", diagnostic(fault)).>join("\n");
+  push(State.mk(stack, join(log, event)), number(code));
+}
+
+pub type Outcome = State | Fault;
+
+pub type Effect = State -> Outcome;
+
+pub fn pop(line: I32, state: State) -> (Cell & State) | Fault {
+  let .(stack, log) = state.>State.get;
+  match (stack.>Stack.get) {
+    .(value: Cell, rest: Stack) { widen_sum((value, State.mk(rest, log))) };
+    .() { widen_sum(Fault.mk(line, 1, "stack underflow")) };
+  };
+}
+
+pub fn condition(line: I32, state: State) -> (Bool & State) | Fault {
+  match (pop(line, state)) {
+    .(value: Cell, rest: State) {
+      match (value.>Cell.get) {
+        .(b: Bool) { widen_sum((b, rest)) };
+        .(_n: I32) { widen_sum(Fault.mk(line, 2, "expected a Boolean")) };
+      };
+    };
+    .(fault: Fault) { widen_sum(fault) };
+  };
+}

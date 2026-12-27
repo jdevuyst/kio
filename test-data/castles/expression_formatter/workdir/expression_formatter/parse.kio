@@ -29,24 +29,14 @@ import testapi { type Bool; type String }
 import testapi/fmt { fn int_to_string }
 import testapi/text { fn string_concat; fn string_eq; fn string_len }
 
+op _ ++ __ { impl string_concat }
+
 fn and_bool(a: Bool, b: Bool) -> Bool {
   if (a) { b } else { .f };
 }
 
 fn normalize(name: String, left: String, grouped: String, factor: String) -> String {
-  string_concat (
-    , name
-    , string_concat (
-        , " = "
-        , string_concat (
-            , left
-            , string_concat (
-                , " + ("
-                , string_concat(grouped, string_concat(" * ", string_concat(factor, ")")))
-                )
-            )
-        )
-    );
+  name ++ " = " ++ left ++ " + (" ++ grouped ++ " * " ++ factor ++ ")";
 }
 
 fn valid_stream (
@@ -81,25 +71,9 @@ fn valid_stream (
   let mul_ok = string_eq(mul.>select { Token_text.get }, "*");
   let literal_ok = string_eq(literal.>select { Token_text.get }, "3");
   let close_ok = string_eq(close.>select { Token_text.get }, ")");
-  and_bool (
-    , source_ok
-    , and_bool (
-        , binding_ok
-        , and_bool (
-            , eq_ok
-            , and_bool (
-                , left_ok
-                , and_bool (
-                    , add_ok
-                    , and_bool (
-                        , open_ok
-                        , and_bool(grouped_ok, and_bool(mul_ok, and_bool(literal_ok, close_ok)))
-                        )
-                    )
-                )
-            )
-        )
-    );
+  let product_ok = and_bool(grouped_ok, and_bool(mul_ok, and_bool(literal_ok, close_ok)));
+  let expression_ok = and_bool(left_ok, and_bool(add_ok, and_bool(open_ok, product_ok)));
+  and_bool(source_ok, and_bool(binding_ok, and_bool(eq_ok, expression_ok)));
 }
 
 pub fn parse (
@@ -124,7 +98,7 @@ pub fn parse (
   & Token_count
   & Max_depth
   & Binding_count
-   {
+  {
   let binding = stream.>select { Binding_token.get };
   let left = stream.>select { Left_token.get };
   let grouped = stream.>select { Group_token.get };

@@ -1,0 +1,120 @@
+mod arena/check;
+
+import arena/blocks as b;
+import arena/client as c;
+import arena/ops { op _ + __; op _ ++ __; op _ - _; op _ < _; op _ <= _; op _ == _ }
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/array as a;
+import testapi/fmt { fn int_to_string as number }
+import testapi/iter { fn loop }
+
+rec(loop) fn outstanding(slots: Array[c.Slot], i: I32, count: I32) -> I32 {
+  if (i == a.array_len(slots)) {
+    count;
+  } else {
+    let next = match (a.array_get(slots, i)) {
+      .(_: I32, _: I32) { count + 1 };
+      .() { count };
+    };
+    recur outstanding(slots, i + 1, next);
+  };
+}
+
+rec(loop) fn owner(slots: Array[c.Slot], base: I32, size: I32, i: I32) -> I32 {
+  if (i == a.array_len(slots)) {
+    0;
+  } else {
+    let found = match (a.array_get(slots, i)) {
+      .(address: I32, length: I32) { (base == address) && (size == length) };
+      .() { .f };
+    };
+    if (found) { i + 1 } else { recur owner(slots, base, size, i + 1) };
+  };
+}
+
+rec(loop) fn intact (
+  , tags: Array[I32]
+  , words: Array[I32]
+  , base: I32
+  , tag: I32
+  , size: I32
+  , id: I32
+  , offset: I32
+  ) -> Bool {
+  if (offset == size) {
+    .t;
+  } else {
+    let edge = (offset == 0) || ((offset + 1) == size);
+    let expected_tag = if (edge) { tag } else { 0 };
+    let expected_word = if (id == 0) { 0 } else { c.pattern(id, offset) };
+    let address = base + offset;
+    if (
+      , (a.array_get(tags, address) == expected_tag)
+          && (a.array_get(words, address) == expected_word)
+      ) {
+      recur intact(tags, words, base, tag, size, id, offset + 1);
+    } else {
+      .f;
+    };
+  };
+}
+
+rec(loop) fn backwards (
+  , client: c.Client
+  , end: I32
+  , right_free: Bool
+  , remaining: I32
+  , free: I32
+  , largest: I32
+  , layout: String
+  ) -> String {
+  let .(arena, slots) = client;
+  let .(tags, words) = arena.>select { b.Tags.get; b.Words.get };
+  if (end == 0) {
+    if (remaining == 0) {
+      "ok free=" ++ number(free) ++ " largest=" ++ number(largest) ++ " |" ++ layout;
+    } else {
+      "extra handles";
+    };
+  } else {
+    let tag = a.array_get(tags, end - 1);
+    let hole = tag < 0;
+    let size = if (hole) { 0 - tag } else { tag };
+    let base = end - size;
+    if ((size <= 0) || (base < 0)) {
+      "bad span";
+    } else if (hole && right_free) {
+      "adjacent holes";
+    } else {
+      let id = if (hole) { 0 } else { owner(slots, base, size, 0) };
+      if (not(hole) && (id == 0)) {
+        "unclaimed block";
+      } else if (not(intact(tags, words, base, tag, size, id, 0))) {
+        "damaged block @" ++ number(base);
+      } else if (hole) {
+        let widest = if (largest < size) { size } else { largest };
+        recur backwards (
+          , client
+          , base
+          , .t
+          , remaining
+          , free + size
+          , widest
+          , " ." ++ number(size) ++ layout
+          );
+      } else {
+        let block = " " ++ number(id) ++ "*" ++ number(size);
+        recur backwards(client, base, .f, remaining - 1, free, largest, block ++ layout);
+      };
+    };
+  };
+}
+
+pub fn inspect(client: c.Client) -> String {
+  let .(arena, slots) = client;
+  let end = a.array_len(arena.>select { b.Tags.get });
+  backwards(client, end, .f, outstanding(slots, 0, 0), 0, 0, "");
+}

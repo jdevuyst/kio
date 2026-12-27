@@ -1,0 +1,104 @@
+mod cabin/game;
+
+import cabin/frame as f;
+import cabin/frame { op __ ++ _ }
+import cabin/locks as locks;
+import cabin/motion as m;
+import cabin/orders as o;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro with }
+import testapi { type I32; type String }
+import testapi/arith as a;
+import testapi/fmt { fn int_to_string }
+
+pub type Board = { Beat: I32; Dials: f.Setting; Amber: m.Train; Blue: m.Train };
+
+pub fn open(amber: m.Train, blue: m.Train) -> Board {
+  (Beat.mk(0), Dials.mk(f.Setting.mk(0)), Amber.mk(amber), Blue.mk(blue));
+}
+
+pub fn tick((beat: Beat, dials: Dials, amber: Amber, blue: Blue)) -> Board {
+  (
+    , Beat.mk(a.add_i32(beat.>Beat.get, 1))
+    , dials
+    , Amber.mk(m.advance(amber.>Amber.get))
+    , Blue.mk(m.advance(blue.>Blue.get))
+    );
+}
+
+pub fn display(rack: f.Rack, (beat: Beat, dials: Dials, amber: Amber, blue: Blue)) -> String {
+  "@"
+    ++ int_to_string(beat.>Beat.get)
+    ++ " "
+    ++ f.display(rack, dials.>Dials.get)
+    ++ " | "
+    ++ m.display(amber.>Amber.get)
+    ++ " | "
+    ++ m.display(blue.>Blue.get);
+}
+
+fn pull(board: Board, setting: f.Setting, lever: f.Lever, rule: locks.Rule) -> Board & String {
+  match (rule(setting, lever)) {
+    .(reason: String) { (board, o.blocked(reason)) };
+    .() {
+      let key = f.handle(lever);
+      let next = f.flip(setting, key);
+      (board.>with { Dials.mk(next) }, f.position(f.raised(next, key)));
+    };
+  };
+}
+
+pub fn command(board: Board, rack: f.Rack, line: String) -> Board & String {
+  let .(_, dials, first, last) = board;
+  let setting = dials.>Dials.get;
+  let amber = first.>Amber.get;
+  let blue = last.>Blue.get;
+  match (f.lookup(rack, line)) {
+    .(lever: f.Lever) { pull(board, setting, lever, locks.rules(amber, blue)) };
+    .() {
+      match (o.read(line, amber)) {
+        .(order: o.Order) {
+          let .(next, reply) = o.apply(order, amber, blue, rack, setting);
+          (board.>with { Amber.mk(next) }, reply);
+        };
+        .() {
+          match (o.read(line, blue)) {
+            .(order: o.Order) {
+              let .(next, reply) = o.apply(order, blue, amber, rack, setting);
+              (board.>with { Blue.mk(next) }, reply);
+            };
+            .() { (board, o.blocked("unknown command")) };
+          };
+        };
+      };
+    };
+  };
+}
+
+lit curtain = 23;
+
+pub fn title() -> String { "Window railway | home by " ++ int_to_string(curtain) }
+
+fn result(beat: I32, trips: I32, setting: f.Setting) -> String {
+  if (a.lt_i32(trips, 4)) {
+    "unfinished";
+  } else if (a.lt_i32(0, setting.>f.Setting.get)) {
+    "levers up";
+  } else if (a.leq_i32(beat, curtain)) {
+    "win";
+  } else {
+    "late";
+  };
+}
+
+pub fn close((beat: Beat, dials: Dials, amber: Amber, blue: Blue)) -> String {
+  let trips = a.add_i32(m.score(amber.>Amber.get), m.score(blue.>Blue.get));
+  let time = beat.>Beat.get;
+  "Curtain @"
+    ++ int_to_string(time)
+    ++ " | trips "
+    ++ int_to_string(trips)
+    ++ "/4 | "
+    ++ result(time, trips, dials.>Dials.get);
+}

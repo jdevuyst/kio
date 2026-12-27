@@ -1,0 +1,73 @@
+mod testapi/main;
+
+import bulletin as b;
+import district as d;
+import drills { fn audit }
+import macros/control { macro if }
+import macros/match { macro match }
+import planner { fn solve }
+import radio as r;
+import testapi { type I32 }
+import testapi/io { fn print }
+import verify as v;
+import walk { fn indices }
+
+fn fallback(grid: r.Grid, id: I32, cost: I32) {
+  print("  lose ");
+  b.tag(id);
+  print("  ");
+  let damaged = r.outage(grid, id);
+  let .(result, _) = solve(damaged);
+  match (result) {
+    .(cut: r.Island) { b.closed(damaged, r.Island.get(cut)) };
+    .(plan: r.Branch) {
+      match (v.inspect(damaged, plan)) {
+        .(proof: v.Cleared) {
+          let .(_, current, _) = v.Cleared.get(proof);
+          let .(lines, _) = r.Branch.get(plan);
+          b.change(damaged, lines, cost, current);
+        };
+        .(problem: v.Rejected) { b.warning(v.Rejected.get(problem)) };
+      };
+    };
+  };
+  print("\n");
+}
+
+fn release(grid: r.Grid, plan: r.Branch, proof: v.Cleared, back_feed: I32) {
+  let .(lines, ledger) = r.Branch.get(plan);
+  let .(waves, cost, single) = v.Cleared.get(proof);
+  b.bound(grid, ledger, single, cost);
+  b.schedule(grid, lines, waves);
+  print("Minimum restoration cost ");
+  b.number(cost);
+  print(" credits\n");
+  print("Single line outages\n");
+  indices (
+    , r.offers(grid)
+    , .(id) {
+        if (b.includes(lines, id)) { fallback(grid, id, cost) } else { () };
+      }
+    );
+  audit(grid, plan, back_feed);
+}
+
+pub fn main() {
+  let .(grid, back_feed) = d.forest();
+  print("Forest broadcast | sites ");
+  b.number(r.sites(grid));
+  print(" | offers ");
+  b.number(r.offers(grid));
+  print("\n");
+  let .(result, trace) = solve(grid);
+  b.journal(grid, trace);
+  match (result) {
+    .(cut: r.Island) { b.closed(grid, r.Island.get(cut)); print("\n") };
+    .(plan: r.Branch) {
+      match (v.inspect(grid, plan)) {
+        .(proof: v.Cleared) { release(grid, plan, proof, back_feed) };
+        .(problem: v.Rejected) { b.warning(v.Rejected.get(problem)); print("\n") };
+      };
+    };
+  };
+}

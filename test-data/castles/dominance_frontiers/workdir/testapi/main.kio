@@ -1,0 +1,12 @@
+mod testapi/main;
+
+import blocks as b;
+import report as report;
+
+pub fn main() {
+  report.run(b.straight_line());
+  report.run(b.bypass());
+  report.run(b.nested_loops());
+  report.run(b.two_latches());
+  report.run(b.two_entries());
+}

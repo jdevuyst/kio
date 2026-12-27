@@ -1,0 +1,103 @@
+mod planner;
+
+import components as scc;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import network as graph;
+import testapi { type Array; type Bool; type I32 }
+import testapi/arith { fn leq_i32 as leq }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_push as push;
+  fn array_set as set;
+}
+import walk { fn each; fn next; fn previous; fn same }
+
+pub type Batch = { Members: Array[I32]; Prerequisites: Array[I32]; Cyclic: Bool };
+
+pub type Release = { Batches: Array[Batch]; By_service: Array[I32] };
+
+pub type Request = { Full: . } | { Changed: I32 };
+
+pub fn condense(network: graph.Graph) -> Release {
+  let .(owner, groups) = scc.partition(network).>select { scc.Owner.get; scc.Groups.get };
+  let batches = empty[Batch]();
+  let seen = filled(len(groups), -1[I32]);
+  each (
+    , groups
+    , .(group, members) {
+        let inputs = empty[I32]();
+        each (
+          , members
+          , .(_index, vertex) {
+              each (
+                , graph.inputs(network, vertex)
+                , .(_edge, target) {
+                    let dependency = get(owner, target);
+                    if (same(get(seen, dependency), group)) {
+                      ();
+                    } else {
+                      set(seen, dependency, group);
+                      if (same(dependency, group)) { () } else { push(inputs, dependency) };
+                    };
+                  }
+                );
+            }
+          );
+        let cyclic = same(get(seen, group), group);
+        push(batches, (Members.mk(members), Prerequisites.mk(inputs), Cyclic.mk(cyclic)));
+      }
+    );
+  (Batches.mk(batches), By_service.mk(owner));
+}
+
+fn seeds(release: Release, request: Request) -> Array[I32] {
+  let .(batches, owner) = release.>select { Batches.get; By_service.get };
+  match (request) {
+    .(_full: Full) { filled(len(batches), 1) };
+    .(changed: Changed) {
+      let stages = filled(len(batches), 0[I32]);
+      set(stages, get(owner, changed.>Changed.get), 1);
+      stages;
+    };
+  };
+}
+
+fn place(stages: Array[I32], group: I32, inputs: Array[I32]) -> I32 {
+  each (
+    , inputs
+    , .(_index, dependency) {
+        let ready = get(stages, dependency);
+        if (leq(ready, 0)) {
+          ();
+        } else if (leq(get(stages, group), ready)) {
+          set(stages, group, next(ready));
+        } else {
+          ();
+        };
+      }
+    );
+  get(stages, group);
+}
+
+pub fn schedule(release: Release, request: Request) -> Array[Array[I32]] {
+  let stages = seeds(release, request);
+  let waves = empty[Array[I32]]();
+  each (
+    , release.>select { Batches.get }
+    , .(group, batch) {
+        let stage = place(stages, group, batch.>select { Prerequisites.get });
+        if (leq(1, stage)) {
+          if (leq(len(waves), previous(stage))) { push(waves, empty()) } else { () };
+          push(get(waves, previous(stage)), group);
+        } else {
+          ();
+        };
+      }
+    );
+  waves;
+}

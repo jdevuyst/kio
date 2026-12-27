@@ -1,0 +1,45 @@
+mod testapi/main;
+
+import network as net;
+import report { fn request; fn survey }
+import testapi/array { fn array_make_empty as empty; fn array_push as push }
+
+fn district() -> net.Graph {
+  let pipes = empty[net.Pipe]();
+  push(pipes, (0, 1));
+  push(pipes, (1, 2));
+  push(pipes, (2, 0));
+  push(pipes, (2, 3));
+  push(pipes, (3, 4));
+  push(pipes, (4, 5));
+  push(pipes, (5, 2));
+  push(pipes, (3, 5));
+  push(pipes, (4, 6));
+  push(pipes, (6, 7));
+  push(pipes, (6, 7));
+  push(pipes, (7, 8));
+  push(pipes, (8, 9));
+  push(pipes, (9, 7));
+  push(pipes, (4, 10));
+  push(pipes, (0, 15));
+  push(pipes, (11, 12));
+  push(pipes, (12, 13));
+  push(pipes, (13, 11));
+  net.build(16, pipes);
+}
+
+pub fn main() {
+  let system = survey(district());
+  request(system, 0, 8, 3);
+  request(system, 0, 8, 5);
+  request(system, 0, 8, 2);
+  request(system, 9, 10, 4);
+  request(system, 7, 14, 3);
+  request(system, 8, 9, 7);
+  request(system, 15, 6, 0);
+  request(system, 15, 0, 0);
+  request(system, 11, 12, 13);
+  request(system, 14, 14, 3);
+  request(system, 3, 5, 2);
+  request(system, 15, 9, 11);
+}

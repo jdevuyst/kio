@@ -17,5 +17,4 @@ build {
 bridge {
   effects;
   effects/**;
-  macros/control;
 }

@@ -1671,7 +1671,11 @@ type Rule_specialize_tail = . | __Diagnostic_text__;
 
 type Rule_specialize_result = __Checked_term__ | Rule_specialize_tail;
 
-type Rule_attempt = Maybe_term | __Diagnostic_text__;
+// A viable rule can have several derivations. Reserve the outer diagnostic
+// for malformed specialization, which cannot be skipped as a missing rule.
+type Viable = Macro_result | .;
+
+type Rule_attempt = Viable | __Diagnostic_text__;
 
 pure fn some_term(_ct: __Comptime__, term: __Checked_term__) -> Maybe_term {
   __left__[__Checked_term__][.](term);
@@ -1683,21 +1687,21 @@ pure fn specialize_rule(ct: __Comptime__, rule: Rule, goal: __Type__) -> Rule_sp
   __term_specialize__(ct, rule_term(ct, rule), rule_result(ct, rule), goal);
 }
 
-pure fn rule_attempt_term(ct: __Comptime__, term: __Checked_term__) -> Rule_attempt {
-  __left__[Maybe_term][__Diagnostic_text__](some_term(ct, term));
+pure fn viable(result: Macro_result) -> Rule_attempt {
+  __left__[Viable][__Diagnostic_text__](__left__[Macro_result][.](result));
 }
 
-pure fn rule_attempt_miss(ct: __Comptime__) -> Rule_attempt {
-  __left__[Maybe_term][__Diagnostic_text__](no_term(ct));
+pure fn rule_attempt_miss(_ct: __Comptime__) -> Rule_attempt {
+  __left__[Viable][__Diagnostic_text__](__right__[Macro_result][.](()));
 }
 
 pure fn rule_attempt_error(_ct: __Comptime__, message: __Diagnostic_text__) -> Rule_attempt {
-  __right__[Maybe_term][__Diagnostic_text__](message);
+  __right__[Viable][__Diagnostic_text__](message);
 }
 
 type Resolve_env = Rule_index;
 
-type Resolve_result = Macro_result | __Diagnostic_text__;
+type Resolve_result = Rule_attempt;
 
 type Resolve_recur = (__Type__ & Resolve_env) -> Resolve_result;
 
@@ -1705,12 +1709,8 @@ type Exists_result = Comptime_bool | __Diagnostic_text__;
 
 type Resolve_exists_recur = (__Type__ & Resolve_env) -> Exists_result;
 
-pure fn resolve_result(_ct: __Comptime__, result: Macro_result) -> Resolve_result {
-  __left__[Macro_result][__Diagnostic_text__](result);
-}
-
-pure fn resolve_error(_ct: __Comptime__, message: __Diagnostic_text__) -> Resolve_result {
-  __right__[Macro_result][__Diagnostic_text__](message);
+pure fn resolve_error(ct: __Comptime__, message: __Diagnostic_text__) -> Resolve_result {
+  rule_attempt_error(ct, message);
 }
 
 pure fn exists_result(_ct: __Comptime__, exists: Comptime_bool) -> Exists_result {
@@ -1721,7 +1721,9 @@ pure fn exists_error(_ct: __Comptime__, message: __Diagnostic_text__) -> Exists_
   __right__[Comptime_bool][__Diagnostic_text__](message);
 }
 
-type Solved_args = Type_list & Term_list;
+type Arguments = Type_list & Term_list;
+
+type Solved_args = Arguments | __Diagnostic_text__;
 
 type Solve_params_tail = . | __Diagnostic_text__;
 
@@ -1755,12 +1757,25 @@ type Solve_params_next = Solve_params_fuel & Solve_params_state;
 
 type Solve_params_step = Solve_params_result | Solve_params_next;
 
-pure fn solve_params_types_rev(state: Solve_params_state) -> Type_list {
-  __fst__[Type_list][Term_list](state);
-}
-
-pure fn solve_params_terms_rev(state: Solve_params_state) -> Term_list {
-  __snd__[Type_list][Term_list](state);
+// A missing prerequisite rules the whole candidate out, even if an
+// earlier prerequisite was ambiguous. Keep checking after an ambiguity.
+pure fn add_argument(ct: __Comptime__, state: Solved_args, goal: __Type__, result: Macro_result) -> Solved_args {
+  __either__ (
+    , state
+    , .(types: Type_list, terms: Term_list) {
+        __either__ (
+          , result
+          , .(term: __Checked_term__) {
+              __left__[Arguments][__Diagnostic_text__] (
+                , type_cons(ct, goal, types)
+                , term_cons(ct, term, terms)
+                );
+            }
+          , .(message: __Diagnostic_text__) { __right__[Arguments][__Diagnostic_text__](message) }
+          );
+      }
+    , .(_: __Diagnostic_text__) { state }
+    );
 }
 
 pure fn solve_params_step (
@@ -1778,25 +1793,18 @@ pure fn solve_params_step (
       }
     , .(cell: __Type__ & Type_list) -> Solve_params_step {
         let param_goal = __fst__[__Type__][Type_list](cell);
-        __either__[Macro_result][__Diagnostic_text__][Solve_params_step] (
+        __either__[Viable][__Diagnostic_text__][Solve_params_step] (
           , recur(param_goal, env)
-          , .(resolved: Macro_result) -> Solve_params_step {
-              __either__[__Checked_term__][__Diagnostic_text__][Solve_params_step] (
+          , .(resolved: Viable) {
+              __either__ (
                 , resolved
-                , .(term: __Checked_term__) -> Solve_params_step {
+                , .(result: Macro_result) {
                     __right__[Solve_params_result][Solve_params_next] (
-                      , (
-                          , (parent_goal, __snd__[__Type__][Type_list](cell))
-                          , (
-                              , type_cons(ct, param_goal, solve_params_types_rev(state))
-                              , term_cons(ct, term, solve_params_terms_rev(state))
-                              )
-                          )
+                      , (parent_goal, __snd__(cell))
+                      , add_argument(ct, state, param_goal, result)
                       );
                   }
-                , .(_message: __Diagnostic_text__) -> Solve_params_step {
-                    __left__[Solve_params_result][Solve_params_next](solve_params_miss(ct));
-                  }
+                , .() { __left__[Solve_params_result][Solve_params_next](solve_params_miss(ct)) }
                 );
             }
           , .(message: __Diagnostic_text__) -> Solve_params_step {
@@ -1816,7 +1824,7 @@ pure fn solve_params (
   ) -> Solve_params_result {
   __structural_recur__(ct)[Solve_params_fuel][Solve_params_state][Solve_params_result] (
     , (goal, params)
-    , (type_nil(), term_nil())
+    , __left__[Arguments][__Diagnostic_text__](type_nil(), term_nil())
     , .(
         , loop_recur: (Solve_params_fuel & Solve_params_state) -> Solve_params_result
         , loop_fuel: Solve_params_fuel
@@ -1975,10 +1983,10 @@ pure fn root_can_match(ct: __Comptime__, pattern: __Type__, goal: __Type__, bind
                                   );
                               }
                             , .() -> Comptime_bool {
-                                __comptime_if_then_else__(ct) (
-                                  , __type_equal__(ct, pattern, goal)
-                                  , .() -> Comptime_bool { __.t__(ct) }
-                                  , .() -> Comptime_bool { __.f__(ct) }
+                                __either__ (
+                                  , Type_var_list.get(binders)
+                                  , .() { __type_equal__(ct, pattern, goal) }
+                                  , .(_: __Type_var__ & Type_var_list) { __.t__(ct) }
                                   );
                               }
                             );
@@ -2006,18 +2014,22 @@ pure fn attempt_rule_unchecked (
         __either__[Solved_args][Solve_params_tail][Rule_attempt] (
           , solve_params(ct, recur, env, goal, function_params(ct, instantiated_type))
           , .(args: Solved_args) -> Rule_attempt {
-              rule_attempt_term (
-                , ct
-                , __term_call__ (
-                    , ct
-                    , instantiated_type
-                    , typed_rule
-                    , right_fold_term_product_from_reversed (
-                        , ct
-                        , __fst__[Type_list][Term_list](args)
-                        , __snd__[Type_list][Term_list](args)
-                        )
-                    )
+              __either__ (
+                , args
+                , .(types: Type_list, terms: Term_list) {
+                    viable (
+                      , ok (
+                          , ct
+                          , __term_call__ (
+                              , ct
+                              , instantiated_type
+                              , typed_rule
+                              , right_fold_term_product_from_reversed(ct, types, terms)
+                              )
+                          )
+                      );
+                  }
+                , .(message: __Diagnostic_text__) { viable(err(ct, message)) }
                 );
             }
           , .(tail: Solve_params_tail) -> Rule_attempt {
@@ -2272,7 +2284,7 @@ pure fn ambiguous_count_message(ct: __Comptime__, count: Search_count) -> __Diag
                 , .(_two: .) -> __Diagnostic_text__ {
                     __diagnostic_concat__ (
                       , ct
-                      , __"derive POC found 2 distinct derivations"__(ct)
+                      , __"derive POC found at least 2 distinct derivations"__(ct)
                       , ambiguity_help(ct)
                       );
                   }
@@ -2282,7 +2294,7 @@ pure fn ambiguous_count_message(ct: __Comptime__, count: Search_count) -> __Diag
                       , .(_three: .) -> __Diagnostic_text__ {
                           __diagnostic_concat__ (
                             , ct
-                            , __"derive POC found 3 distinct derivations"__(ct)
+                            , __"derive POC found at least 3 distinct derivations"__(ct)
                             , ambiguity_help(ct)
                             );
                         }
@@ -2292,7 +2304,7 @@ pure fn ambiguous_count_message(ct: __Comptime__, count: Search_count) -> __Diag
                             , .(_four: .) -> __Diagnostic_text__ {
                                 __diagnostic_concat__ (
                                   , ct
-                                  , __"derive POC found 4 distinct derivations"__(ct)
+                                  , __"derive POC found at least 4 distinct derivations"__(ct)
                                   , ambiguity_help(ct)
                                   );
                               }
@@ -2314,30 +2326,27 @@ pure fn ambiguous_count_message(ct: __Comptime__, count: Search_count) -> __Diag
     );
 }
 
-pure fn search_done_result(ct: __Comptime__, state: Search_state, goal: __Type__) -> Macro_result {
-  __either__[.][Search_count][Macro_result] (
-    , Search_count.get(search_count(ct, state))
-    , .(_zero: .) -> Macro_result { err(ct, no_rule_message(ct, goal)) }
-    , .(one_less: Search_count) -> Macro_result {
-        __either__[.][Search_count][Macro_result] (
-          , Search_count.get(one_less)
-          , .(_one: .) -> Macro_result {
-              __either__[__Checked_term__][.][Macro_result] (
-                , search_found(ct, state)
-                , .(term: __Checked_term__) -> Macro_result { ok(ct, term) }
-                , .() -> Macro_result { err(ct, no_rule_message(ct, goal)) }
-                );
-            }
-          , .(_two_or_more: Search_count) -> Macro_result {
-              err(ct, ambiguous_count_message(ct, search_count(ct, state)));
-            }
-          );
-      }
-    );
-}
-
-pure fn search_done(ct: __Comptime__, state: Search_state, goal: __Type__) -> Search_step {
-  __left__[Resolve_result][Search_next](resolve_result(ct, search_done_result(ct, state, goal)));
+pure fn search_done(ct: __Comptime__, state: Search_state) -> Search_step {
+  let count = search_count(ct, state);
+  let result =
+    __either__ (
+      , Search_count.get(count)
+      , .() { rule_attempt_miss(ct) }
+      , .(rest: Search_count) {
+          __either__ (
+            , Search_count.get(rest)
+            , .() {
+                __either__ (
+                  , search_found(ct, state)
+                  , .(term: __Checked_term__) { viable(ok(ct, term)) }
+                  , .() { rule_attempt_miss(ct) }
+                  );
+              }
+            , .(_: Search_count) { viable(err(ct, ambiguous_count_message(ct, count))) }
+            );
+        }
+      );
+  __left__[Resolve_result][Search_next](result);
 }
 
 pure fn search_success_state(ct: __Comptime__, state: Search_state, term: __Checked_term__) -> Search_state {
@@ -2368,7 +2377,7 @@ pure fn search_step (
   ) -> Search_step {
   __either__[.][Rule & Rule_list][Search_step] (
     , Rule_list.get(fuel)
-    , .(_done: .) -> Search_step { search_done(ct, state, goal) }
+    , .(_done: .) -> Search_step { search_done(ct, state) }
     , .(rule_cell: Rule & Rule_list) -> Search_step {
         __either__[__Checked_term__][.][Search_step] (
           , search_found(ct, state)
@@ -2410,26 +2419,28 @@ pure fn search_step (
                 );
             }
           , .() -> Search_step {
-              __either__[Maybe_term][__Diagnostic_text__][Search_step] (
-                , attempt_rule(ct, recur, env, __fst__[Rule][Rule_list](rule_cell), goal)
-                , .(attempt: Maybe_term) -> Search_step {
-                    __either__[__Checked_term__][.][Search_step] (
+              __either__[Viable][__Diagnostic_text__][Search_step] (
+                , attempt_rule(ct, recur, env, __fst__(rule_cell), goal)
+                , .(attempt: Viable) {
+                    let next = (goal, __snd__(rule_cell));
+                    __either__ (
                       , attempt
-                      , .(term: __Checked_term__) -> Search_step {
-                          __right__[Resolve_result][Search_next] (
-                            , (
-                                , (goal, __snd__[Rule][Rule_list](rule_cell))
-                                , search_success_state(ct, state, term)
-                                )
+                      , .(result: Macro_result) {
+                          __either__ (
+                            , result
+                            , .(term: __Checked_term__) {
+                                __right__[Resolve_result][Search_next] (
+                                  , next
+                                  , search_success_state(ct, state, term)
+                                  );
+                              }
+                            , .(_: __Diagnostic_text__) {
+                                __left__[Resolve_result][Search_next](viable(result));
+                              }
                             );
                         }
-                      , .() -> Search_step {
-                          __right__[Resolve_result][Search_next] (
-                            , (
-                                , (goal, __snd__[Rule][Rule_list](rule_cell))
-                                , search_miss_state(ct, state)
-                                )
-                            );
+                      , .() {
+                          __right__[Resolve_result][Search_next](next, search_miss_state(ct, state));
                         }
                       );
                   }
@@ -2508,9 +2519,15 @@ pure fn derive_checked_impl (
   __either__[Rule_index][Rule_error][__Checked_term__] (
     , build_rule_index(ct, candidates_type, candidates)
     , .(rules: Rule_index) -> __Checked_term__ {
-        __either__[Macro_result][__Diagnostic_text__][__Checked_term__] (
+        __either__[Viable][__Diagnostic_text__][__Checked_term__] (
           , resolve_goal(ct, rules, target)
-          , .(result: Macro_result) -> __Checked_term__ { finish_macro_result(ct, result) }
+          , .(attempt: Viable) {
+              __either__ (
+                , attempt
+                , .(result: Macro_result) { finish_macro_result(ct, result) }
+                , .() { finish_macro_result(ct, err(ct, no_rule_message(ct, target))) }
+                );
+            }
           , .(message: __Diagnostic_text__) -> __Checked_term__ {
               finish_macro_result(ct, err(ct, message));
             }

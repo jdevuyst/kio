@@ -1,0 +1,121 @@
+mod testapi/main;
+
+import archive as a;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/sequence { macro do }
+import macros/spine_macros { macro widen_sum }
+import report as r;
+import testapi { type I32; type String }
+import testapi/arith { fn lt_i32 as lt }
+import testapi/fmt { fn i32_to_string; fn string_to_int }
+import testapi/io { fn print; fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as cat; fn string_eq as is }
+
+type { Fault: String }
+
+type { Read[A]: A | Fault }
+
+fn success[A](value: A) -> Read[A] { Read.mk(widen_sum(value)) }
+
+fn failure[A](message: String) -> Read[A] { Read.mk(widen_sum(Fault.mk(message))) }
+
+fn then[A][B](input: Read[A], advance: A -> Read[B]) -> Read[B] {
+  match (Read.get(input)) {
+    .(value: A) { advance(value) };
+    .(fault: Fault) { Read.mk(widen_sum(fault)) };
+  };
+}
+
+fn argument() -> Read[String] {
+  match (read_ascii_line()) {
+    .(text: String) { success(text) };
+    .() { failure("missing argument") };
+  };
+}
+
+fn integer() -> Read[I32] {
+  do (then) {
+    let text <- argument();
+    match (string_to_int(text)) {
+      .(n: I32) { success(n) };
+      .() { failure(cat("invalid integer ", text)) };
+    };
+  };
+}
+
+fn revision(desk: a.Desk, index: I32) -> Read[a.Desk] {
+  match (a.visit(desk, index)) {
+    .(found: a.Desk) { success(found) };
+    .() { failure(cat("unknown revision v", i32_to_string(index))) };
+  };
+}
+
+fn move(desk: a.Desk, op: String, index: I32) -> Read[a.Desk] {
+  do (then) { let target <- revision(desk, index); let _ = r.move(op, target); success(target) };
+}
+
+fn interval() -> Read[I32 & I32] {
+  do (then) {
+    let start <- integer();
+    let stop <- integer();
+    if (lt(start, stop)) { success((start, stop)) } else { failure("empty interval") };
+  };
+}
+
+fn command(op: String, desk: a.Desk) -> Read[a.Desk] {
+  if (is(op, "paint")) {
+    do (then) {
+      let t <- integer();
+      let .(start, stop) <- interval();
+      let color <- argument();
+      success(r.paint(desk, t, start, stop, color));
+    };
+  } else if (is(op, "erase")) {
+    do (then) { let t <- integer(); success(r.erase(desk, t)) };
+  } else if (is(op, "undo")) {
+    move(desk, op, a.parent(desk));
+  } else if (is(op, "visit")) {
+    do (then) { let index <- integer(); move(desk, op, index) };
+  } else if (is(op, "at")) {
+    do (then) {
+      let cutoff <- integer();
+      let x <- integer();
+      let _ = r.at(desk, cutoff, x);
+      success(desk);
+    };
+  } else if (is(op, "show")) {
+    do (then) {
+      let cutoff <- integer();
+      let .(start, stop) <- interval();
+      let _ = r.show(desk, cutoff, start, stop);
+      success(desk);
+    };
+  } else if (is(op, "diff")) {
+    do (then) {
+      let index <- integer();
+      let base <- revision(desk, index);
+      let cutoff <- integer();
+      let .(start, stop) <- interval();
+      let _ = r.diff(base, desk, cutoff, start, stop);
+      success(desk);
+    };
+  } else {
+    failure(cat("unknown command ", op));
+  };
+}
+
+rec(loop) fn replay(desk: a.Desk) {
+  match (read_ascii_line()) {
+    .(op: String) {
+      match (Read.get(command(op, desk))) {
+        .(next: a.Desk) { recur replay(next) };
+        .(fault: Fault) { print(cat("stopped: ", cat(Fault.get(fault), "\n"))) };
+      };
+    };
+    .() { () };
+  };
+}
+
+pub fn main() { replay(a.open()) }

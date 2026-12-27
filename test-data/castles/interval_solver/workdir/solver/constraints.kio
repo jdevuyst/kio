@@ -1,0 +1,123 @@
+mod solver/constraints;
+
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import solver/bounds as b;
+import solver/bounds { type Band; type Box; op _ ++ __ }
+import solver/expression as expr;
+import testapi { type Bool; type I32; type String }
+import testapi/arith as a;
+import testapi/iter { fn loop }
+
+pub type State = { Candidate: Box } | { Disjoint: Band & Band };
+
+type Inverse = (Band & Box) -> State;
+
+type Plan = Band & Inverse;
+
+fn contract((available: Band, inverse: Inverse), requested: Band, domain: Box) -> State {
+  let overlap = b.intersect(available, requested);
+  if (b.empty(overlap)) {
+    Disjoint.mk(available, requested).>widen_sum;
+  } else {
+    inverse(overlap, domain);
+  };
+}
+
+fn update_x(goal: Band, (x: Band, y: Band)) -> State {
+  let narrowed = b.intersect(x, goal);
+  if (b.empty(narrowed)) {
+    Disjoint.mk(x, goal).>widen_sum;
+  } else {
+    Candidate.mk(narrowed, y).>widen_sum;
+  };
+}
+
+fn update_y(goal: Band, (x: Band, y: Band)) -> State {
+  let narrowed = b.intersect(y, goal);
+  if (b.empty(narrowed)) {
+    Disjoint.mk(y, goal).>widen_sum;
+  } else {
+    Candidate.mk(x, narrowed).>widen_sum;
+  };
+}
+
+fn constant(value: I32) -> Plan {
+  (b.point(value), .(_goal, domain) { domain.>Candidate.mk.>widen_sum });
+}
+
+type Projection = Band -> (Band & Band);
+
+fn relate(op: expr.Operation, l: Band, r: Band) -> Band & Projection {
+  match (op) {
+    .(_add: expr.Add) {
+      (b.plus(l, r), .(goal) { (b.minus(goal, r), b.minus(goal, l)) });
+    };
+    .(_sub: expr.Subtract) {
+      (b.minus(l, r), .(goal) { (b.plus(goal, r), b.minus(l, goal)) });
+    };
+    .(_mul: expr.Multiply) {
+      (b.times(l, r), .(goal) { (b.factor(l, r, goal), b.factor(r, l, goal)) });
+    };
+  };
+}
+
+fn combine(op: expr.Operation, left: Plan, right: Plan) -> Plan {
+  let .(l, _) = left;
+  let .(r, _) = right;
+  let .(forward, backward) = relate(op, l, r);
+  let inverse =
+    .(goal: Band, domain: Box) -> State {
+      let .(p, q) = backward(goal);
+      match (contract(left, p, domain)) {
+        .(c: Candidate) { contract(right, q, c.>Candidate.get) };
+        .(d: Disjoint) { d.>widen_sum };
+      };
+    };
+  (forward, inverse);
+}
+
+pub type Rule = Box -> State;
+
+pub type Check = (I32 & I32) -> Bool;
+
+pub type Problem = String & Rule & Check;
+
+pub fn require(tree: expr.Expr, result: Band) -> Problem {
+  let description = expr.show(tree) ++ " in " ++ b.show(result);
+  let narrow =
+    .(domain: Box) {
+      let .(x, y) = domain;
+      let plan = expr.fold(tree, (x, update_x), (y, update_y), constant, combine);
+      contract(plan, result, domain);
+    };
+  (description, narrow, .(x, y) { b.contains(result, expr.evaluate(tree, x, y)) });
+}
+
+pub fn both((label: String, first: Rule, p: Check), (extra: String, next: Rule, q: Check)) -> Problem {
+  let narrow =
+    .(domain: Box) -> State {
+      match (first(domain)) {
+        .(c: Candidate) { next(c.>Candidate.get) };
+        .(d: Disjoint) { d.>widen_sum };
+      };
+    };
+  (label ++ " and " ++ extra, narrow, .(x, y) { p(x, y) && q(x, y) });
+}
+
+pub rec(loop) fn settle(rule: Rule, domain: Box, passes: I32) -> I32 & State {
+  let count = a.add_i32(passes, 1);
+  let state = rule(domain);
+  match (state) {
+    .(d: Disjoint) { (count, d.>widen_sum) };
+    .(c: Candidate) {
+      let smaller = c.>Candidate.get;
+      if (a.eq_i32(b.size(domain), b.size(smaller))) {
+        (count, state);
+      } else {
+        recur settle(rule, smaller, count);
+      };
+    };
+  };
+}

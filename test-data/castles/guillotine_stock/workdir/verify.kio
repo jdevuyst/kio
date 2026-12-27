@@ -1,0 +1,168 @@
+mod verify;
+
+import bid as b;
+import layout as plan;
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import list_capabilities { fn eq_i32 as eq }
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import stock as s;
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add; fn lt_i32 as lt; fn mul_i32 as mul }
+import testapi/text { fn string_eq }
+
+pub type Totals = { Income: I32; Pieces: I32; Product: I32; Offcut: I32; Sawdust: I32; Cuts: I32 };
+
+type Stack = List[plan.Rect];
+
+type { Running: Totals & Stack }
+
+type Check = Running | .;
+
+fn start() -> Check {
+  let empty = (Income.mk(0), Pieces.mk(0), Product.mk(0), Offcut.mk(0), Sawdust.mk(0), Cuts.mk(0));
+  widen_sum(Running.mk(empty, nil[_]));
+}
+
+fn price(parts: s.Catalog, key: String, turned: Bool, w: I32, h: I32) -> I32 | . {
+  let spec =
+    lists.find(.(part) { let .(name, _, _, _) = s.Part.get(part); string_eq(name, key) }, parts);
+  match (spec) {
+    .(part: s.Part) {
+      let .(_, size, value, allowed) = s.Part.get(part);
+      let fits = if (turned) { allowed && s.fits(size, h, w) } else { s.fits(size, w, h) };
+      if (fits) { widen_sum(value) } else { widen_sum(()) };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+fn delivered(totals: Totals, area: I32, value: I32) -> Totals {
+  let .(income, pieces, used) = totals.>select { Income.get; Pieces.get; Product.get };
+  totals.>with {
+    Income.mk(add(income, value));
+    Pieces.mk(add(pieces, 1));
+    Product.mk(add(used, area));
+  };
+}
+
+fn discarded(totals: Totals, area: I32) -> Totals {
+  let waste = totals.>select { Offcut.get };
+  totals.>with { Offcut.mk(add(waste, area)) };
+}
+
+fn sawn(totals: Totals, dust: I32) -> Totals {
+  let .(cuts, lost) = totals.>select { Cuts.get; Sawdust.get };
+  totals.>with { Cuts.mk(add(cuts, 1)); Sawdust.mk(add(lost, dust)) };
+}
+
+fn axes(rect: plan.Rect, vertical: Bool) -> I32 & I32 & I32 & I32 {
+  let .(x, y, w, h) = plan.Rect.get(rect);
+  if (vertical) { (x, y, w, h) } else { (y, x, h, w) };
+}
+
+fn aligned(parent: plan.Rect, a: plan.Rect, b: plan.Rect, vertical: Bool, offset: I32, kerf: I32) -> Bool {
+  let .(x, y, w, h) = axes(parent, vertical);
+  let .(ax, ay, aw, ah) = axes(a, vertical);
+  let .(bx, by, bw, bh) = axes(b, vertical);
+  let first = eq(ax, x) && eq(ay, y) && eq(aw, offset) && eq(ah, h);
+  let second = eq(by, y) && eq(bh, h) && eq(add(bx, bw), add(x, w));
+  let gap = eq(bx, add(add(ax, aw), kerf));
+  first && second && gap;
+}
+
+fn combine(totals: Totals, stack: Stack, parent: plan.Rect, vertical: Bool, offset: I32, kerf: I32) -> Check {
+  match (uncons(stack)) {
+    .(a: plan.Rect, rest: Stack) {
+      match (uncons(rest)) {
+        .(b: plan.Rect, others: Stack) {
+          if (aligned(parent, a, b, vertical, offset, kerf)) {
+            let .(_, _, _, span) = axes(parent, vertical);
+            let next = sawn(totals, mul(span, kerf));
+            widen_sum(Running.mk(next, cons(parent, others)));
+          } else {
+            widen_sum(());
+          };
+        };
+        .() { widen_sum(()) };
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+fn replay(parts: s.Catalog, kerf: I32, step: plan.Step, state: Running) -> Check {
+  let .(totals, stack) = Running.get(state);
+  let .(rect, action) = plan.Step.get(step);
+  let .(_, _, w, h) = plan.Rect.get(rect);
+  if (not(lt(0, w) && lt(0, h))) {
+    widen_sum(());
+  } else match (action) {
+    .(_scrap: s.Scrap) {
+      let next = discarded(totals, mul(w, h));
+      widen_sum(Running.mk(next, cons(rect, stack)));
+    };
+    .(piece: s.Make) {
+      let .(name, turned) = s.Make.get(piece);
+      match (price(parts, name, turned, w, h)) {
+        .(value: I32) {
+          let next = delivered(totals, mul(w, h), value);
+          widen_sum(Running.mk(next, cons(rect, stack)));
+        };
+        .() { widen_sum(()) };
+      };
+    };
+    .(rip: s.Rip) { combine(totals, stack, rect, .t, s.Rip.get(rip), kerf) };
+    .(cross: s.Cross) { combine(totals, stack, rect, .f, s.Cross.get(cross), kerf) };
+  };
+}
+
+fn whole(stack: Stack, size: s.Size) -> Bool {
+  match (uncons(stack)) {
+    .(rect: plan.Rect, rest: Stack) {
+      let .(x, y, w, h) = plan.Rect.get(rect);
+      lists.null(rest) && eq(x, 0) && eq(y, 0) && s.fits(size, w, h);
+    };
+    .() { .f };
+  };
+}
+
+fn balanced(totals: Totals, size: s.Size, expected: b.Score) -> Bool {
+  let .(income, used, cuts) = totals.>select { Income.get; Product.get; Cuts.get };
+  let .(waste, dust) = totals.>select { Offcut.get; Sawdust.get };
+  let .(v, a, n) = b.Score.get(expected);
+  eq(v, income) && eq(a, used) && eq(n, cuts) && eq(s.area(size), add(used, add(waste, dust)));
+}
+
+pub fn certify(parts: s.Catalog, order: s.Order, steps: plan.Plan, expected: b.Score) ->
+  | Totals
+  | .
+  {
+  let .(_, size, kerf) = s.Order.get(order);
+  // A reverse walk meets both finished children before their saw cut.
+  let result =
+    lists.foldr (
+      , .(step, acc) {
+          match (acc) {
+            .(state: Running) { replay(parts, kerf, step, state) };
+            .() { widen_sum(()) };
+          };
+        }
+      , start()
+      , steps
+      );
+  match (result) {
+    .(state: Running) {
+      let .(totals, stack) = Running.get(state);
+      if (whole(stack, size) && balanced(totals, size, expected)) {
+        widen_sum(totals);
+      } else {
+        widen_sum(());
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}

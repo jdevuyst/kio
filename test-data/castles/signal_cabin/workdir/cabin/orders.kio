@@ -1,0 +1,88 @@
+mod cabin/orders;
+
+import cabin/frame as f;
+import cabin/frame { op __ ++ _ }
+import cabin/locks as locks;
+import cabin/motion as m;
+import cabin/route as r;
+import cabin/search as search;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type String }
+import testapi/fmt { fn int_to_string }
+import testapi/text as text;
+
+pub type { Order: String & Bool }
+
+fn parse(line: String, card: r.Card) -> Order | . {
+  let name = card.>select { r.Title.get };
+  if (text.string_eq(name, line)) {
+    widen_sum(Order.mk(name, .f));
+  } else if (text.string_eq("?" ++ name, line)) {
+    widen_sum(Order.mk(name, .t));
+  } else {
+    widen_sum(());
+  };
+}
+
+pub fn read(line: String, train: m.Train) -> Order | . {
+  let .(first, last) = train.>select { m.Outward.get; m.Inward.get };
+  match (parse(line, first)) {
+    .(order: Order) { widen_sum(order) };
+    .() { parse(line, last) };
+  };
+}
+
+pub fn blocked(reason: String) -> String { "blocked - " ++ reason }
+
+pub type Reply = m.Train & String;
+
+fn launch(train: m.Train, path: r.Section, setting: f.Setting) -> Reply {
+  match (r.fault(path, setting)) {
+    .(reason: String) { (train, blocked(reason)) };
+    .() {
+      let engine = train.>select { m.Engine.get };
+      let beats = m.card(train).>select { r.Approach.get };
+      (m.wind(train), engine ++ " winding " ++ int_to_string(beats));
+    };
+  };
+}
+
+fn prepare(train: m.Train, other: m.Train, hint: Bool, rack: f.Rack, setting: f.Setting) -> Reply {
+  let path = m.card(train).>select { r.Path.get };
+  match (locks.conflict(other, path)) {
+    .(reason: String) { (train, blocked(reason)) };
+    .() {
+      if (hint) {
+        (train, search.plan(rack, locks.rules(train, other), path, setting));
+      } else {
+        launch(train, path, setting);
+      };
+    };
+  };
+}
+
+pub fn apply(order: Order, train: m.Train, other: m.Train, rack: f.Rack, setting: f.Setting) -> Reply {
+  let .(trip, hint) = order.>Order.get;
+  let .(title, dry) = m.card(train).>select { r.Title.get; r.Drying.get };
+  if (text.string_eq(title, trip)) {
+    match (train.>select { m.Motion.get }) {
+      .(_ready: m.Ready) { prepare(train, other, hint, rack, setting) };
+      .(_spring: m.Wind) {
+        if (hint) {
+          (train, blocked(m.display(train)));
+        } else {
+          (m.cancel(train), "cancelled, unwind " ++ int_to_string(dry));
+        };
+      };
+      .(_home: m.Home) { (train, blocked("trip complete")) };
+      .() { (train, blocked(m.display(train))) };
+    };
+  } else if (train.>select { m.Returning.get }) {
+    (train, blocked("trip complete"));
+  } else {
+    (train, blocked("finish " ++ title ++ " first"));
+  };
+}

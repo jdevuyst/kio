@@ -1,0 +1,139 @@
+mod arena/blocks;
+
+import arena/ops { op _ + __; op _ - _; op _ < _; op _ <= _; op _ == _ }
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Arena = { Tags: Array[I32]; Words: Array[I32]; Penalty: I32 -> I32 };
+
+pub fn first_fit(_: I32) -> I32 { 0 }
+
+pub fn best_fit(excess: I32) -> I32 { excess }
+
+fn edges(tags: Array[I32], base: I32, size: I32, value: I32) {
+  a.array_set(tags, base, value);
+  a.array_set(tags, (base + size) - 1, value);
+}
+
+pub fn create(capacity: I32, penalty: I32 -> I32) -> Arena {
+  let tags = a.array_make_filled(capacity, 0[I32]);
+  edges(tags, 0, capacity, 0 - capacity);
+  (Tags.mk(tags), Words.mk(a.array_make_filled(capacity, 0)), Penalty.mk(penalty));
+}
+
+fn place(tags: Array[I32], base: I32, space: I32, size: I32) {
+  edges(tags, base, size, size);
+  if (size < space) { edges(tags, base + size, space - size, size - space) } else { () };
+}
+
+rec(loop) fn find (
+  , tags: Array[I32]
+  , penalty: I32 -> I32
+  , need: I32
+  , at: I32
+  , best: I32 | .
+  , score: I32
+  ) -> I32 | . {
+  if (at == a.array_len(tags)) {
+    best;
+  } else {
+    let tag = a.array_get(tags, at);
+    if (0 < tag) {
+      recur find(tags, penalty, need, at + tag, best, score);
+    } else {
+      let space = 0 - tag;
+      if (space < need) {
+        recur find(tags, penalty, need, at + space, best, score);
+      } else {
+        let cost = penalty(space - need);
+        if (cost == 0) {
+          widen_sum(at);
+        } else if (cost < score) {
+          recur find(tags, penalty, need, at + space, widen_sum(at), cost);
+        } else {
+          recur find(tags, penalty, need, at + space, best, score);
+        };
+      };
+    };
+  };
+}
+
+pub fn allocate(arena: Arena, size: I32) -> I32 | . {
+  let .(tags, penalty) = arena.>select { Tags.get; Penalty.get };
+  if (size <= 0) {
+    widen_sum(());
+  } else {
+    let chosen = find(tags, penalty, size, 0, widen_sum(()), a.array_len(tags));
+    match (chosen) {
+      .(base: I32) { let space = 0 - a.array_get(tags, base); place(tags, base, space, size) };
+      .() { () };
+    };
+    chosen;
+  };
+}
+
+fn free_span(tags: Array[I32], edge: I32) -> I32 {
+  if ((0 <= edge) && (edge < a.array_len(tags))) {
+    let tag = a.array_get(tags, edge);
+    if (tag < 0) { 0 - tag } else { 0 };
+  } else {
+    0;
+  };
+}
+
+fn clear_span(tags: Array[I32], base: I32, size: I32) {
+  if (0 < size) { edges(tags, base, size, 0) } else { () };
+}
+
+rec(loop) fn erase(words: Array[I32], start: I32, end: I32) {
+  if (start < end) { a.array_set(words, start, 0); recur erase(words, start + 1, end) } else { () };
+}
+
+pub fn release(arena: Arena, base: I32) {
+  let .(tags, words) = arena.>select { Tags.get; Words.get };
+  let size = a.array_get(tags, base);
+  let left = free_span(tags, base - 1);
+  let right = free_span(tags, base + size);
+  erase(words, base, base + size);
+  clear_span(tags, base - left, left);
+  clear_span(tags, base, size);
+  clear_span(tags, base + size, right);
+  let total = left + size + right;
+  edges(tags, base - left, total, 0 - total);
+}
+
+rec(loop) fn copy(words: Array[I32], src: I32, dest: I32, count: I32) {
+  if (0 < count) {
+    a.array_set(words, dest, a.array_get(words, src));
+    recur copy(words, src + 1, dest + 1, count - 1);
+  } else {
+    ();
+  };
+}
+
+pub fn resize(arena: Arena, base: I32, size: I32) -> I32 | . {
+  let .(tags, words) = arena.>select { Tags.get; Words.get };
+  let old = a.array_get(tags, base);
+  let right = free_span(tags, base + old);
+  if (size <= 0) {
+    widen_sum(());
+  } else if (size <= (old + right)) {
+    erase(words, base + size, base + old);
+    clear_span(tags, base, old);
+    clear_span(tags, base + old, right);
+    place(tags, base, old + right, size);
+    widen_sum(base);
+  } else {
+    let dest = allocate(arena, size);
+    match (dest) {
+      .(next: I32) { copy(words, base, next, old); release(arena, base) };
+      .() { () };
+    };
+    dest;
+  };
+}

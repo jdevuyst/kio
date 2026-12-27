@@ -1,0 +1,19 @@
+mod decoder/math;
+
+import macros/control { fn not; op_macro _ && .__ }
+import testapi { type Bool; type I32 }
+import testapi/arith as arith;
+
+pub op __ + _ { impl arith.add_i32 }
+
+pub op _ - _ { impl arith.sub_i32 }
+
+pub op _ <= _ { impl arith.leq_i32 }
+
+pub fn less(left: I32, right: I32) -> Bool { not(right <= left) }
+
+pub fn equal(left: I32, right: I32) -> Bool { (left <= right) && (right <= left) }
+
+pub op _ < _ { impl less }
+
+pub op _ == _ { impl equal }

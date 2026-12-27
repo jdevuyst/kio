@@ -84,25 +84,11 @@ fn over_draft_alerts() -> plan.Plan {
 /// manifests reach their ship, the ship reaches its berth, and the berth
 /// names the zone the tonnage is credited to.
 fn tonnage_by_zone() -> plan.Plan {
-  plan.order_by (
-    , schema.total()
-    , plan.desc()
-    , plan.group_sum (
-        , schema.berth_zone_id()
-        , schema.mf_tons()
-        , plan.join (
-            , plan.join (
-                , plan.scan(schema.manifests_table())
-                , plan.scan(schema.ships_table())
-                , schema.mf_ship()
-                , schema.ship_id()
-                )
-            , plan.scan(schema.berths_table())
-            , schema.ship_berth()
-            , schema.berth_id()
-            )
-        )
-    );
+  plan.scan(schema.manifests_table())
+    .> plan.join(plan.scan(schema.ships_table()), schema.mf_ship(), schema.ship_id())
+    .> plan.join(plan.scan(schema.berths_table()), schema.ship_berth(), schema.berth_id())
+    .>> plan.group_sum(schema.berth_zone_id(), schema.mf_tons())
+    .>> plan.order_by(schema.total(), plan.desc());
 }
 
 /// The three ships with the most manifests to their name.
@@ -121,28 +107,19 @@ fn busiest_ships() -> plan.Plan {
 /// trivial ones, which are the two that get mishandled, and nothing at all
 /// from ship 6.
 fn priority_cargo() -> plan.Plan {
-  plan.project (
-    , list.of3(schema.ship_name(), schema.mf_cargo(), schema.mf_tons())
-    , plan.order_by (
-        , schema.mf_tons()
-        , plan.desc()
-        , plan.filter (
-            , plan.all_of (
-                , plan.any_of (
-                    , plan.cmp(schema.mf_tons(), plan.gt_op(), 300)
-                    , plan.cmp(schema.mf_tons(), plan.leq_op(), 90)
-                    )
-                , plan.none_of(plan.cmp(schema.mf_ship(), plan.eq_op(), 6))
-                )
-            , plan.join (
-                , plan.scan(schema.manifests_table())
-                , plan.scan(schema.ships_table())
-                , schema.mf_ship()
-                , schema.ship_id()
-                )
-            )
-        )
-    );
+  plan.scan(schema.manifests_table())
+    .> plan.join(plan.scan(schema.ships_table()), schema.mf_ship(), schema.ship_id())
+    .>> plan.filter (
+      , plan.all_of (
+          , plan.any_of (
+              , plan.cmp(schema.mf_tons(), plan.gt_op(), 300)
+              , plan.cmp(schema.mf_tons(), plan.leq_op(), 90)
+              )
+          , plan.none_of(plan.cmp(schema.mf_ship(), plan.eq_op(), 6))
+          )
+      )
+    .>> plan.order_by(schema.mf_tons(), plan.desc())
+    .>> plan.project(list.of3(schema.ship_name(), schema.mf_cargo(), schema.mf_tons()));
 }
 
 fn run_query(tag: String, title: String, p: plan.Plan) {

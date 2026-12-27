@@ -1,0 +1,44 @@
+mod network;
+
+import macros/control { macro if }
+import numbers { fn range; op _ == _ }
+import testapi { type Array; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_push as push;
+}
+
+pub type Pipe = I32 & I32;
+
+pub type Graph = { Pipes: Array[Pipe]; Incident: Array[Array[I32]] };
+
+pub fn size((_: Pipes, adjacent: Incident)) -> I32 { adjacent.>Incident.get.>len }
+
+pub fn endpoints((pipes: Pipes, _: Incident), id: I32) -> Pipe { pipes.>Pipes.get.>get(id) }
+
+pub fn at((_: Pipes, adjacent: Incident), site: I32) -> Array[I32] {
+  adjacent.>Incident.get.>get(site);
+}
+
+pub fn other(g: Graph, id: I32, here: I32) -> I32 {
+  let .(a, b) = endpoints(g, id);
+  if (a == here) { b } else { a };
+}
+
+pub fn buckets(n: I32) -> Array[Array[I32]] {
+  let rows = empty[Array[I32]]();
+  range(0, n, .(_i) { push(rows, empty()) });
+  rows;
+}
+
+pub fn build(sites: I32, pipes: Array[Pipe]) -> Graph {
+  let rows = buckets(sites);
+  range (
+    , 0
+    , len(pipes)
+    , .(i) { let .(a, b) = get(pipes, i); push(get(rows, a), i); push(get(rows, b), i) }
+    );
+  (pipes.>Pipes.mk, rows.>Incident.mk);
+}

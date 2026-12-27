@@ -1,0 +1,40 @@
+mod testapi/main;
+
+import bench as bench;
+import testapi { type String }
+import testapi/fmt as fmt;
+import testapi/io { fn print }
+import train as g;
+
+fn reading(direction: String, sample: g.Reading) {
+  let .(run, phase, time) = sample;
+  print("  ");
+  print(run);
+  print(" -> ");
+  print(direction);
+  print("  phase ");
+  phase.>fmt.i64_to_string.>print;
+  print(" ticks  time ");
+  time.>fmt.i128_to_string.>print;
+  print(" fs\n");
+}
+
+fn report(label: String, shaft: g.Shaft) {
+  let .((n, d), cw, ccw) = shaft;
+  print(label);
+  print("  speed ");
+  n.>fmt.u64_to_string.>print;
+  print("/");
+  d.>fmt.u64_to_string.>print;
+  print("\n");
+  reading("CW", cw);
+  reading("CCW", ccw);
+}
+
+pub fn main() {
+  let .(first, common, direct, idler) = bench.measure();
+  report("First cartridge", first);
+  report("Common shaft", common);
+  report("Direct output", direct);
+  report("Idler output", idler);
+}

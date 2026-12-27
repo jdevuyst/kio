@@ -1,8 +1,9 @@
 mod helper;
 
-import macros/control { type Bool as Control_bool; macro if }
+import macros/control { macro if }
+import macros/types { type Bool as Library_bool }
 
-pub type Bool = Control_bool;
+pub type Bool = Library_bool;
 
 host fn a();
 

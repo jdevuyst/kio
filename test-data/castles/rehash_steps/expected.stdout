@@ -1,0 +1,32 @@
+all holes | requests=19 applied=16 hits=8 weighted=336
+  live=0 capacity=8 pending=0 scans=0 moves=0 reused=0
+  longest=1 wrapped=0 replies=true layout=true progress=true
+wrap | requests=10 applied=9 hits=3 weighted=2698
+  live=6 capacity=16 pending=8 scans=0 moves=0 reused=7
+  longest=6 wrapped=4 replies=true layout=true progress=true
+  slot 0 move 22 | replace 22 122 -22 | prior=122 applied=true
+  slot 1 move 30 | replace 22 122 88 | prior=-22 applied=false
+  slot 2 move 38 | replace 6 106 606 | prior=106 applied=true
+  slot 3 move 54 | remove 46 | prior=146 applied=true
+  slot 4 skip | put 46 446 | prior=absent applied=true
+  slot 5 skip | remove 22 | prior=-22 applied=true
+  slot 6 move 6 | read 6 | prior=606 applied=false
+  slot 7 skip | put 22 222 | prior=absent applied=true
+cross | requests=8 applied=6 hits=6 weighted=5090
+  live=6 capacity=16 pending=0 scans=8 moves=5 reused=1
+  longest=6 wrapped=3 replies=true layout=true progress=true
+burst | requests=32 applied=32 hits=0 weighted=0
+  live=38 capacity=64 pending=22 scans=26 moves=20 reused=0
+  longest=6 wrapped=3 replies=true layout=true progress=true
+churn | requests=48 applied=32 hits=16 weighted=174600
+  live=46 capacity=64 pending=0 scans=22 moves=19 reused=7
+  longest=4 wrapped=0 replies=true layout=true progress=true
+overtake | requests=24 applied=16 hits=8 weighted=82208
+  live=62 capacity=128 pending=43 scans=21 moves=16 reused=0
+  longest=1 wrapped=0 replies=true layout=true progress=true
+trim | requests=44 applied=22 hits=22 weighted=292037
+  live=40 capacity=128 pending=0 scans=43 moves=32 reused=0
+  longest=1 wrapped=0 replies=true layout=true progress=true
+survey | requests=64 applied=0 hits=40 weighted=811195
+  live=40 capacity=128 pending=0 scans=0 moves=0 reused=0
+  longest=1 wrapped=0 replies=true layout=true progress=true

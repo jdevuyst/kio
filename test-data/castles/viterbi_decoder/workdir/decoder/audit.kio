@@ -1,0 +1,90 @@
+mod decoder/audit;
+
+import decoder/math { op _ - _; op _ < _; op _ <= _; op _ == _; op __ + _ }
+import decoder/model as m;
+import decoder/viterbi as v;
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array {
+  fn array_clone as copy;
+  fn array_get as at;
+  fn array_len as length;
+  fn array_make_filled as filled;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+type Census = I32 & I32 & I32 & Array[I32];
+
+fn register((legal: I32, least: I32, ties: I32, first: Array[I32]), cost: I32, route: Array[I32]) -> Census {
+  if ((legal == 0) || (cost < least)) {
+    (legal + 1, cost, 1, copy(route));
+  } else if (cost == least) {
+    (legal + 1, least, ties + 1, first);
+  } else {
+    (legal + 1, least, ties, first);
+  };
+}
+
+fn join_cost(model: m.Model, route: Array[I32], time: I32, state: I32) -> I32 {
+  if ((time + 1) == length(route)) { 0 } else { m.travel(model, state, at(route, time + 1)) };
+}
+
+// Choosing the last stop first makes the earliest minimum the decoder's tie winner.
+rec(loop) fn visit (
+  , model: m.Model
+  , readings: Array[I32]
+  , route: Array[I32]
+  , time: I32
+  , state: I32
+  , suffix: I32
+  , census: Census
+  ) -> Census {
+  if (time < 0) {
+    register(census, suffix, route);
+  } else if (m.states(model) <= state) {
+    census;
+  } else {
+    let signal = m.emission(model, state, at(readings, time));
+    let move = join_cost(model, route, time, state);
+    let start = if (time == 0) { m.initial(model, state) } else { 0 };
+    let updated = if ((0 <= signal) && (0 <= move) && (0 <= start)) {
+      set(route, time, state);
+      recur(cont) visit(model, readings, route, time - 1, 0, suffix + signal + move + start, census);
+    } else {
+      census;
+    };
+    recur visit(model, readings, route, time, state + 1, suffix, updated);
+  };
+}
+
+rec(loop) fn same_path(left: Array[I32], right: Array[I32], time: I32) -> Bool {
+  if (length(left) <= time) {
+    .t;
+  } else if (at(left, time) == at(right, time)) {
+    recur same_path(left, right, time + 1);
+  } else {
+    .f;
+  };
+}
+
+pub fn verify(model: m.Model, readings: Array[I32], result: v.Result) -> I32 & Bool {
+  let route = filled(length(readings), 0[I32]);
+  let .(legal, least, ties, first) =
+    visit(model, readings, route, length(readings) - 1, 0, 0, (0, 0, 0, route));
+  let valid =
+    match (result) {
+      .(winner: v.Route) {
+        let .(path, cost, ways) = winner.>v.Route.get;
+        (0 < legal)
+          && (least == cost)
+          && (ties == ways)
+          && (length(path) == length(first))
+          && same_path(path, first, 0);
+      };
+      .(_none: v.Impossible) { legal == 0 };
+      .(_fault: v.Broken_link) { .f };
+    };
+  (legal, valid);
+}

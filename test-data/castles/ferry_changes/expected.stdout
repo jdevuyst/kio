@@ -1,0 +1,105 @@
+Anchor Bay -> Isle | ready 08:00 | minimum change 5m
+  arrive 09:00 | changes 2 | elapsed 60m
+    board after 4m | Swift | Anchor Bay 08:04 -> Bell 08:18
+    change in 5m (0m spare) | Comet | Bell 08:23 -> Dune 08:31
+    change in 5m (0m spare) | Moorhen | Dune 08:36 -> Isle 09:00
+  arrive 09:10 | changes 1 | elapsed 70m
+    board after 0m | Petrel | Anchor Bay 08:00 -> Bell 08:20
+    stay aboard 2m | Petrel | Bell 08:22 -> Cove 08:34
+    change in 5m (0m spare) | Wave | Cove 08:39 -> Isle 09:10
+  arrive 09:26 | changes 0 | elapsed 86m
+    board after 0m | Petrel | Anchor Bay 08:00 -> Bell 08:20
+    stay aboard 2m | Petrel | Bell 08:22 -> Cove 08:34
+    stay aboard 0m | Petrel | Cove 08:34 -> Firth 08:46
+    stay aboard 1m | Petrel | Firth 08:47 -> Isle 09:26
+Anchor Bay -> Isle | ready 08:00 | minimum change 4m
+  arrive 09:00 | changes 2 | elapsed 60m
+    board after 4m | Swift | Anchor Bay 08:04 -> Bell 08:18
+    change in 5m (1m spare) | Comet | Bell 08:23 -> Dune 08:31
+    change in 5m (1m spare) | Moorhen | Dune 08:36 -> Isle 09:00
+  arrive 09:05 | changes 1 | elapsed 65m
+    board after 4m | Swift | Anchor Bay 08:04 -> Bell 08:18
+    change in 4m (0m spare) | Oar | Bell 08:22 -> Isle 09:05
+  arrive 09:26 | changes 0 | elapsed 86m
+    board after 0m | Petrel | Anchor Bay 08:00 -> Bell 08:20
+    stay aboard 2m | Petrel | Bell 08:22 -> Cove 08:34
+    stay aboard 0m | Petrel | Cove 08:34 -> Firth 08:46
+    stay aboard 1m | Petrel | Firth 08:47 -> Isle 09:26
+Anchor Bay -> Isle | ready 08:00 | minimum change 6m
+  arrive 09:10 | changes 1 | elapsed 70m
+    board after 0m | Petrel | Anchor Bay 08:00 -> Bell 08:20
+    stay aboard 2m | Petrel | Bell 08:22 -> Cove 08:34
+    change in 6m (0m spare) | Tern | Cove 08:40 -> Isle 09:10
+  arrive 09:26 | changes 0 | elapsed 86m
+    board after 0m | Petrel | Anchor Bay 08:00 -> Bell 08:20
+    stay aboard 2m | Petrel | Bell 08:22 -> Cove 08:34
+    stay aboard 0m | Petrel | Cove 08:34 -> Firth 08:46
+    stay aboard 1m | Petrel | Firth 08:47 -> Isle 09:26
+Anchor Bay -> Isle | ready 08:05 | minimum change 5m
+  arrive 09:00 | changes 2 | elapsed 55m
+    board after 0m | Tide | Anchor Bay 08:05 -> Bell 08:18
+    change in 5m (0m spare) | Comet | Bell 08:23 -> Dune 08:31
+    change in 5m (0m spare) | Moorhen | Dune 08:36 -> Isle 09:00
+Anchor Bay -> Cove | ready 07:59 | minimum change 5m
+  arrive 08:30 | changes 1 | elapsed 31m
+    board after 5m | Swift | Anchor Bay 08:04 -> Bell 08:18
+    change in 5m (0m spare) | Delta | Bell 08:23 -> Cove 08:30
+  arrive 08:34 | changes 0 | elapsed 35m
+    board after 1m | Petrel | Anchor Bay 08:00 -> Bell 08:20
+    stay aboard 2m | Petrel | Bell 08:22 -> Cove 08:34
+Anchor Bay -> Cove | ready 08:06 | minimum change 5m
+  arrive 08:45 | changes 0 | elapsed 39m
+    board after 0m | Nettle | Anchor Bay 08:06 -> Cove 08:45
+Anchor Bay -> Bell | ready 08:00 | minimum change 5m
+  arrive 08:18 | changes 0 | elapsed 18m
+    board after 4m | Swift | Anchor Bay 08:04 -> Bell 08:18
+Anchor Bay -> Quay | ready 08:00 | minimum change 5m
+  arrive 08:55 | changes 0 | elapsed 55m
+    board after 28m | Kestrel | Anchor Bay 08:28 -> Dune 08:36
+    stay aboard 1m | Kestrel | Dune 08:37 -> Quay 08:55
+Anchor Bay -> Headland | ready 08:00 | minimum change 5m
+  arrive 09:08 | changes 1 | elapsed 68m
+    board after 4m | Swift | Anchor Bay 08:04 -> Bell 08:18
+    change in 5m (0m spare) | Comet | Bell 08:23 -> Dune 08:31
+    stay aboard 11m | Comet | Dune 08:42 -> Headland 09:08
+Anchor Bay -> Gull | ready 08:00 | minimum change 5m
+  arrive 09:10 | changes 1 | elapsed 70m
+    board after 0m | Petrel | Anchor Bay 08:00 -> Bell 08:20
+    stay aboard 2m | Petrel | Bell 08:22 -> Cove 08:34
+    change in 5m (0m spare) | Sand | Cove 08:39 -> Gull 09:10
+Anchor Bay -> Spit | ready 08:00 | minimum change 5m
+  arrive 09:46 | changes 1 | elapsed 106m
+    board after 0m | Petrel | Anchor Bay 08:00 -> Bell 08:20
+    stay aboard 2m | Petrel | Bell 08:22 -> Cove 08:34
+    stay aboard 0m | Petrel | Cove 08:34 -> Firth 08:46
+    stay aboard 1m | Petrel | Firth 08:47 -> Isle 09:26
+    change in 5m (0m spare) | Moorhen | Isle 09:31 -> Spit 09:46
+Anchor Bay -> Sound | ready 08:00 | minimum change 5m
+  arrive 09:13 | changes 3 | elapsed 73m
+    board after 4m | Swift | Anchor Bay 08:04 -> Bell 08:18
+    change in 5m (0m spare) | Comet | Bell 08:23 -> Dune 08:31
+    change in 5m (0m spare) | Moorhen | Dune 08:36 -> Isle 09:00
+    change in 5m (0m spare) | Oar | Isle 09:05 -> Sound 09:13
+Anchor Bay -> Sound | ready 08:00 | minimum change 4m
+  arrive 09:13 | changes 1 | elapsed 73m
+    board after 4m | Swift | Anchor Bay 08:04 -> Bell 08:18
+    change in 4m (0m spare) | Oar | Bell 08:22 -> Isle 09:05
+    stay aboard 0m | Oar | Isle 09:05 -> Sound 09:13
+Bell -> Bay End | ready 08:48 | minimum change 25m
+  arrive 09:29 | changes 0 | elapsed 41m
+    board after 0m | Swift | Bell 08:48 -> Anchor Bay 09:02
+    stay aboard 3m | Swift | Anchor Bay 09:05 -> Bay End 09:29
+Cove -> Firth | ready 08:34 | minimum change 5m
+  arrive 08:46 | changes 0 | elapsed 12m
+    board after 0m | Petrel | Cove 08:34 -> Firth 08:46
+Cove -> Isle | ready 08:35 | minimum change 5m
+  arrive 09:02 | changes 0 | elapsed 27m
+    board after 0m | Relay | Cove 08:35 -> Isle 09:02
+Anchor Bay -> Isle | ready 08:06 | minimum change 0m
+  arrive 09:00 | changes 1 | elapsed 54m
+    board after 22m | Kestrel | Anchor Bay 08:28 -> Dune 08:36
+    change in 0m (0m spare) | Moorhen | Dune 08:36 -> Isle 09:00
+Anchor Bay -> Isle | ready 08:29 | minimum change 1m
+  no journey
+Isle -> Isle | ready 09:40 | minimum change 7m
+  already there

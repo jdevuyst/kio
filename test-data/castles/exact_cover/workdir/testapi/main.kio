@@ -1,0 +1,54 @@
+mod testapi/main;
+
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type String }
+import testapi/array { fn array_make_empty as empty; fn array_push as push }
+import tile/layout { fn board }
+import tile/run { fn puzzle }
+import tile/shape { type Flips; type Motion; type Piece; type Turns }
+
+fn append[T](items: Array[T], value: T) -> Array[T] { push(items, value); items }
+
+op_var [] { foldl append empty }
+
+fn turns() -> Motion { widen_sum(Turns.mk(())) }
+
+fn flips() -> Motion { widen_sum(Flips.mk(())) }
+
+fn square() -> Piece { ("Q", [(0, 0)]) }
+
+fn domino(label: String) -> Piece { (label, [(0, 0), (1, 0)]) }
+
+fn line() -> Piece { ("I", [(0, 0), (1, 0), (2, 0)]) }
+
+fn elbow() -> Piece { ("V", [(0, 0), (0, 1), (1, 1)]) }
+
+fn tee() -> Piece { ("T", [(0, 0), (1, 0), (2, 0), (1, 1)]) }
+
+fn boot() -> Piece { ("L", [(0, 0), (0, 1), (0, 2), (1, 2)]) }
+
+fn flag() -> Piece { ("P", [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2)]) }
+
+fn pentominoes() -> Array[Piece] {
+  [
+    , ("U", [(0, 0), (2, 0), (0, 1), (1, 1), (2, 1)])
+    , flag()
+    , ("F", [(1, 0), (2, 0), (0, 1), (1, 1), (1, 2)])
+    , ("Y", [(0, 0), (0, 1), (1, 1), (0, 2), (0, 3)])
+    ];
+}
+
+pub fn main() {
+  puzzle("blank", board(1, 1, [(0, 0)]), [], turns());
+  puzzle("too narrow", board(2, 2, []), [line(), square()], turns());
+  let four = [domino("A"), domino("B"), domino("C"), domino("D")];
+  puzzle("ring", board(3, 3, [(1, 1)]), four, turns());
+  puzzle("notch", board(3, 3, [(1, 0)]), four, turns());
+  let bay = board(4, 3, [(0, 0), (3, 1)]);
+  puzzle("bay", bay, [boot(), flag(), square()], turns());
+  puzzle("rectangle", board(5, 4, []), pentominoes(), flips());
+  let cutout = board(5, 4, [(0, 0), (1, 0), (2, 1), (0, 3)]);
+  let mixed = [elbow(), line(), tee(), boot(), domino("A")];
+  puzzle("cutout", cutout, mixed, turns());
+  puzzle("cutout", cutout, mixed, flips());
+}

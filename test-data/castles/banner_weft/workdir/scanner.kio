@@ -1,0 +1,95 @@
+mod scanner;
+
+import braid as braid;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/text as text;
+import transport as transport;
+
+pub type Event = { Record: braid.Frame } | { Damage: String };
+
+pub type Sink[S] = (S & I32 & Event) -> S;
+
+type Field = { Down: String } | { Up: String & String } | { Seal: braid.Frame };
+
+type Pending = { Open: I32 & Field } | .;
+
+type State[S] = String & Pending & S;
+
+fn idle() -> Pending { widen_sum(()) }
+
+fn waiting(at: I32, field: Field) -> Pending { widen_sum(Open.mk(at, field)) }
+
+fn begin(at: I32) -> Pending { waiting(at, widen_sum(Down.mk(""))) }
+
+fn full(column: String) -> Bool {
+  match (text.string_code_at(column, 2)) {
+    .(_code: I32) { .t };
+    .() { .f };
+  };
+}
+
+fn finish(field: Field) -> Event {
+  match (field) {
+    .(sealed: Seal) { widen_sum(Record.mk(Seal.get(sealed))) };
+    .() { widen_sum(Damage.mk("short")) };
+  };
+}
+
+fn advance[S](sink: Sink[S], state: S, at: I32, field: Field, glyph: String) -> Pending & S {
+  if (text.string_eq(glyph, "]")) {
+    (idle(), sink(state, at, finish(field)));
+  } else match (field) {
+    .(d: Down) {
+      let first = text.string_concat(Down.get(d), glyph);
+      let .(next: Field) =
+        if (full(first)) { widen_sum(Up.mk(first, "")) } else { widen_sum(Down.mk(first)) };
+      (waiting(at, next), state);
+    };
+    .(u: Up) {
+      let .(first, prefix) = Up.get(u);
+      let second = text.string_concat(prefix, glyph);
+      let .(next: Field) =
+        if (full(second)) {
+          widen_sum(Seal.mk(braid.pair(first, second)));
+        } else {
+          widen_sum(Up.mk(first, second));
+        };
+      (waiting(at, next), state);
+    };
+    .(_sealed: Seal) { (idle(), sink(state, at, widen_sum(Damage.mk("overrun")))) };
+  };
+}
+
+fn accept[S](sink: Sink[S])(input: State[S], glyph: String) -> State[S] {
+  let .(seen, pending, state) = input;
+  let start = text.string_eq(glyph, "[");
+  let .(next, output) =
+    match (pending) {
+      .(open: Open) {
+        let .(at, field) = Open.get(open);
+        if (start) {
+          (begin(text.string_len(seen)), sink(state, at, widen_sum(Damage.mk("restart"))));
+        } else {
+          advance(sink, state, at, field, glyph);
+        };
+      };
+      .() {
+        if (start) { (begin(text.string_len(seen)), state) } else { (idle(), state) };
+      };
+    };
+  (text.string_concat(seen, glyph), next, output);
+}
+
+pub fn read[S](sink: Sink[S], initial: S, wire: String, odd: I32, even: I32) -> S & String {
+  let run = transport.feed(accept(sink), odd, even);
+  let .((_seen, pending, state), rest) = run(("", idle(), initial), wire);
+  let result =
+    match (pending) {
+      .(open: Open) { let .(at, _) = Open.get(open); sink(state, at, widen_sum(Damage.mk("cut"))) };
+      .() { state };
+    };
+  (result, rest);
+}

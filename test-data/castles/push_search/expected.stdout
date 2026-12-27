@@ -1,0 +1,43 @@
+Crates to goals | urdl walk | URDL push
+
+Turntable
+#######
+# .   #
+# $$# #
+# #   #
+#  @ .#
+#######
+minimum pushes 7  path [uUdrruulLdddlluuRlddrrurruullDDullddrRR]  replay true
+
+Threshold from the west
+########
+#   #  #
+#   * .#
+#@$ #  #
+#   #  #
+########
+minimum pushes 5  path [RurRRlllddrUluR]  replay true
+
+Threshold from the east
+########
+#   #  #
+#   * .#
+# $ # @#
+#   #  #
+########
+minimum pushes 9  path [ulLLulldRRRRllddlUluRR]  replay true
+
+Cutoff
+#######
+# .# .#
+# $$  #
+# @## #
+#######
+unsolvable
+
+Parked
+######
+# *@ #
+#  * #
+######
+minimum pushes 0  path []  replay true

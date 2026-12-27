@@ -73,6 +73,8 @@ import docs_loader/testapi/scalar { fn scalar_as_i32; fn scalar_of_i32 }
 import docs_loader/testapi/text { fn string_concat }
 import docs_loader/value { type Value; fn value_to_scalar; fn vhost }
 
+op _ +: __ { impl contract_cons }
+
 // Dynamic-loading worked example — NOT a drop-in library.
 //
 // Its subject is a language mechanism demonstrated end to end: loading a
@@ -531,31 +533,16 @@ fn with_surface(handle: Loaded, arg: I32, which: I32) -> String {
 // `Tag.mk` bare, `guest.Tag.get` qualified. The mismatch contracts name
 // an absent export and a wrong canonical signature.
 fn good_contract() -> Contract {
-  contract_cons (
-    , mk_expect("greet"[String], "(h{hostapi.String}) -> h{hostapi.String}"[String])
-    , contract_cons (
-        , mk_expect("quad"[String], "(h{hostapi.I32}) -> h{hostapi.I32}"[String])
-        , contract_cons (
-            , mk_expect("use_poly"[String], "(h{hostapi.I32}) -> h{hostapi.I32}"[String])
-            , contract_cons (
-                , mk_expect (
-                    , "add3"[String]
-                    , "(h{hostapi.I32} & (h{hostapi.I32} & h{hostapi.I32})) -> h{hostapi.I32}"[String]
-                    )
-                , contract_cons (
-                    , mk_expect("Tag.mk"[String], "[#0] (#0) -> n{guest.Tag}(#0)"[String])
-                    , contract_cons (
-                        , mk_expect (
-                            , "guest.Tag.get"[String]
-                            , "[#0] (n{guest.Tag}(#0)) -> #0"[String]
-                            )
-                        , contract_nil()
-                        )
-                    )
-                )
-            )
-        )
-    );
+  mk_expect("greet"[String], "(h{hostapi.String}) -> h{hostapi.String}"[String])
+    +: mk_expect("quad"[String], "(h{hostapi.I32}) -> h{hostapi.I32}"[String])
+    +: mk_expect("use_poly"[String], "(h{hostapi.I32}) -> h{hostapi.I32}"[String])
+    +: mk_expect (
+         , "add3"[String]
+         , "(h{hostapi.I32} & (h{hostapi.I32} & h{hostapi.I32})) -> h{hostapi.I32}"[String]
+         )
+    +: mk_expect("Tag.mk"[String], "[#0] (#0) -> n{guest.Tag}(#0)"[String])
+    +: mk_expect("guest.Tag.get"[String], "[#0] (n{guest.Tag}(#0)) -> #0"[String])
+    +: contract_nil();
 }
 
 fn missing_contract() -> Contract {

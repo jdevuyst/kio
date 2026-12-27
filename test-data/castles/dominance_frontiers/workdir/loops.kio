@@ -1,0 +1,76 @@
+mod loops;
+
+import dominance as d;
+import graph as g;
+import indices as ix;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import sets as s;
+import testapi { type Bool; type I32 }
+import testapi/arith { fn leq_i32 }
+import testapi/array { fn array_get as get; fn array_len as size }
+
+pub type Loop = { Header: I32; Latches: s.Set; Body: s.Set; Exits: s.Set };
+
+fn latches(pred: s.Table, dom: s.Table, header: I32) -> s.Set {
+  let sources = s.empty(size(pred));
+  s.members (
+    , get(pred, header)
+    , .(i) {
+        if (get(get(dom, i), header)) { s.insert(sources, i) } else { () };
+      }
+    );
+  sources;
+}
+
+fn exits(succ: s.Table, body: s.Set) -> s.Set {
+  let targets = s.empty(size(body));
+  s.members (
+    , body
+    , .(i) {
+        s.members (
+          , get(succ, i)
+          , .(to) {
+              if (get(body, to)) { () } else { s.insert(targets, to) };
+            }
+          );
+      }
+    );
+  targets;
+}
+
+pub fn each(graph: g.Graph, tree: d.Tree, visit: Loop -> .) {
+  let .(pred, succ) = graph.>select { g.Predecessors.get; g.Successors.get };
+  let dom = tree.>select { d.Dominators.get };
+  ix.each (
+    , size(pred)
+    , .(header) {
+        let sources = latches(pred, dom, header);
+        if (leq_i32(1, s.count(sources))) {
+          let body = g.reachable(pred, sources, widen_sum(header));
+          s.insert(body, header);
+          let targets = exits(succ, body);
+          visit(Header.mk(header), Latches.mk(sources), Body.mk(body), Exits.mk(targets));
+        } else {
+          ();
+        };
+      }
+    );
+}
+
+pub fn valid(graph: g.Graph, tree: d.Tree, region: Loop) -> Bool {
+  let succ = graph.>select { g.Successors.get };
+  let dom = tree.>select { d.Dominators.get };
+  let .(header, sources, body) = region.>select { Header.get; Latches.get; Body.get };
+  not (
+    , ix.any (
+        , size(body)
+        , .(i) {
+            let forward = g.reachable(succ, s.singleton(size(body), i), widen_sum(header));
+            let witness = ix.same(header, i) || s.exists(sources, .(latch) { get(forward, latch) });
+            if (get(body, i)) { not(witness && get(get(dom, i), header)) } else { witness };
+          }
+        )
+    );
+}

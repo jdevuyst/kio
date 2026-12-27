@@ -14124,10 +14124,11 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
     fn recursive_state_over_applied_host_nominal_skips_partial_eq() {
         let pkg = build_multi_module_package(
             &[
-                "mod main; import control {type Bool; macro if} host type Array[A]; host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; type Array_state = { Cells: Array[I32]; }; type Scalar_state = { Done: Bool; }; rec(loop) fn keep_array_once(done: Bool, state: Array_state, scalar: Scalar_state) -> Array_state { if (done) { state } else { recur keep_array_once(.t, state, scalar) } }",
+                "mod main; import types {type Bool} import control {macro if} host type Array[A]; host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; type Array_state = { Cells: Array[I32]; }; type Scalar_state = { Done: Bool; }; rec(loop) fn keep_array_once(done: Bool, state: Array_state, scalar: Scalar_state) -> Array_state { if (done) { state } else { recur keep_array_once(.t, state, scalar) } }",
                 include_str!("../../../../test-data/poc/macros/workdir/control.kio"),
+                include_str!("../../../../test-data/poc/macros/workdir/types.kio"),
             ],
-            Some("bridge { control; main; }"),
+            Some("bridge { control; main; types; }"),
         );
         let host_types = crate::host_descriptor::build_host_descriptor(&pkg)
             .host_types

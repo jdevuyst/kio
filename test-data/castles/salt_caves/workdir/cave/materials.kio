@@ -1,0 +1,71 @@
+mod cave/materials;
+
+import cave/grid as g;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import testapi { type Bool; type I32 }
+import testapi/arith { op _ - _; op __ + _ }
+
+pub type Motion = I32 & I32 & I32;
+
+fn drop(cave: g.Cave, from: g.Point, to: g.Point, (falls: I32, slips: I32, sunk: I32)) -> Motion {
+  let displaced = g.at(cave, to);
+  g.put(cave, to, g.at(cave, from));
+  g.put(cave, from, displaced);
+  let .(old_x, _) = from;
+  let .(new_x, _) = to;
+  let through = if (g.wet(displaced)) { sunk + 1 } else { sunk };
+  if (g.same(old_x, new_x)) { (falls + 1, slips, through) } else { (falls, slips + 1, through) };
+}
+
+fn settle(cave: g.Cave, x: I32, y: I32, drift: I32, motion: Motion) -> Motion {
+  let below = (x, y + 1);
+  let first = (x + drift, y + 1);
+  let second = (x - drift, y + 1);
+  if (g.permeable(g.at(cave, below))) {
+    drop(cave, (x, y), below, motion);
+  } else if (g.permeable(g.at(cave, first))) {
+    drop(cave, (x, y), first, motion);
+  } else if (g.permeable(g.at(cave, second))) {
+    drop(cave, (x, y), second, motion);
+  } else {
+    motion;
+  };
+}
+
+pub fn shift(cave: g.Cave, drift: I32) -> Motion {
+  g.upward (
+    , cave
+    , (0, 0, 0)
+    , .(board, (x, y), tile, motion) {
+        match (tile) {
+          .(_: g.Grain) { settle(board, x, y, drift, motion) };
+          .() { motion };
+        };
+      }
+    );
+}
+
+fn dissolve(cave: g.Cave, from: g.Point, to: g.Point) -> Bool {
+  match (g.at(cave, to)) {
+    .(_: g.Salt) { g.put(cave, from, g.air()); g.put(cave, to, g.brine()); .t };
+    .() { .f };
+  };
+}
+
+fn react(cave: g.Cave, p: g.Point, cell: g.Cell, total: I32) -> I32 {
+  match (cell) {
+    .(_: g.Fresh) {
+      let .(x, y) = p;
+      let changed =
+        dissolve(cave, p, (x, y + 1))
+          || dissolve(cave, p, (x - 1, y))
+          || dissolve(cave, p, (x + 1, y))
+          || dissolve(cave, p, (x, y - 1));
+      if (changed) { total + 1 } else { total };
+    };
+    .() { total };
+  };
+}
+
+pub fn corrode(cave: g.Cave) -> I32 { g.downward(cave, 0, react) }

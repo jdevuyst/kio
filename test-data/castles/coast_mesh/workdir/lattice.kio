@@ -1,0 +1,49 @@
+mod lattice;
+
+import macros/control { macro if; op_macro _ && .__ }
+import numbers { op _ * _; op _ + _; op _ - _; op _ <= _ }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Point = I32 & I32;
+
+pub type Size = I32 & I32;
+
+pub type Field[T] = Size & Array[T];
+
+pub fn filled[T](size: Size, value: T) -> Field[T] {
+  let .(width, height) = size;
+  (size, a.array_make_filled(width * height, value));
+}
+
+pub fn extent[T]((size: Size, _: Array[T])) -> Size { size }
+
+pub fn inside((width: I32, height: I32), (x: I32, y: I32)) -> Bool {
+  (0 <= x) && (0 <= y) && (x <= (width - 1)) && (y <= (height - 1));
+}
+
+pub fn index((width: I32, _: I32), (x: I32, y: I32)) -> I32 { x + (width * y) }
+
+pub fn read[T]((size: Size, cells: Array[T]), point: Point) -> T {
+  a.array_get(cells, index(size, point));
+}
+
+pub fn write[T]((size: Size, cells: Array[T]), point: Point, value: T) {
+  a.array_set(cells, index(size, point), value);
+}
+
+rec(loop) fn sweep[T](size: Size, x: I32, y: I32, state: T, visit: (T & Point) -> T) -> T {
+  let .(width, height) = size;
+  if (height <= y) {
+    state;
+  } else if (width <= x) {
+    recur sweep(size, 0, y + 1, state, visit);
+  } else {
+    recur sweep(size, x + 1, y, visit(state, (x, y)), visit);
+  };
+}
+
+pub fn fold[T](size: Size, start: T, visit: (T & Point) -> T) -> T {
+  sweep(size, 0, 0, start, visit);
+}

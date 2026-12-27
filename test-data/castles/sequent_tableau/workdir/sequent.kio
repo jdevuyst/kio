@@ -1,0 +1,55 @@
+mod sequent;
+
+import formula { type Formula; fn evaluate; fn show; op _ ++ __ }
+import macros/control { fn not; macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/iter { fn loop }
+
+pub type Signed = Bool & Formula;
+
+pub rec type Sequent = { Entry: Signed & Sequent } | .;
+
+pub fn empty() -> Sequent { widen_sum(()) }
+
+pub fn push(item: Signed, rest: Sequent) -> Sequent { widen_sum(Entry.mk(item, rest)) }
+
+pub fn assume(f: Formula, rest: Sequent) -> Sequent { push((.t, f), rest) }
+
+pub fn deny(f: Formula, rest: Sequent) -> Sequent { push((.f, f), rest) }
+
+pub fn same(a: Bool, b: Bool) -> Bool {
+  if (a) { b } else { not(b) };
+}
+
+pub fn label((sign: Bool, f: Formula)) -> String {
+  let mark = if (sign) { "+"[String] } else { "-" };
+  mark ++ show(f);
+}
+
+rec(loop) fn side(items: Sequent, positive: Bool, prefix: String) -> String {
+  match (items) {
+    .(head: Entry) {
+      let .((sign, f), rest) = Entry.get(head);
+      if (same(sign, positive)) {
+        prefix ++ show(f) ++ recur(cont) side(rest, positive, ", ");
+      } else {
+        recur side(rest, positive, prefix);
+      };
+    };
+    .() { "" };
+  };
+}
+
+pub fn heading(items: Sequent) -> String { side(items, .t, "") ++ " |- " ++ side(items, .f, "") }
+
+pub rec(loop) fn refuted_by(items: Sequent, value: I32 -> Bool) -> Bool {
+  match (items) {
+    .(head: Entry) {
+      let .((sign, f), rest) = Entry.get(head);
+      if (same(sign, evaluate(f, value))) { recur refuted_by(rest, value) } else { .f };
+    };
+    .() { .t };
+  };
+}

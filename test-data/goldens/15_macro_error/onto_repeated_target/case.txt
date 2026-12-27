@@ -1,0 +1,1 @@
+One source occurrence cannot cover two distinct alternatives of the same type.

@@ -1,0 +1,128 @@
+mod cave/grid;
+
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type Bool; type I32 }
+import testapi/arith { op _ * _; op _ - _; op _ <= _; op __ + _ }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Cell = { Rock: . } | { Air: . } | { Grain: . } | { Salt: . } | { Fresh: . } | { Brine: . };
+
+pub type Cave = Array[Cell];
+
+pub type Point = I32 & I32;
+
+pub fn width() -> I32 { 13 }
+
+pub fn height() -> I32 { 9 }
+
+pub fn index((x: I32, y: I32)) -> I32 { (width() * y) + x }
+
+pub fn at(cave: Cave, p: Point) -> Cell { a.array_get(cave, index(p)) }
+
+pub fn put(cave: Cave, p: Point, cell: Cell) { a.array_set(cave, index(p), cell) }
+
+pub fn same(a: I32, b: I32) -> Bool { (a <= b) && (b <= a) }
+
+pub fn air() -> Cell { widen_sum(Air.mk()) }
+
+pub fn water() -> Cell { widen_sum(Fresh.mk()) }
+
+pub fn brine() -> Cell { widen_sum(Brine.mk()) }
+
+pub fn open(cell: Cell) -> Bool {
+  match (cell) {
+    .(_: Air) { .t };
+    .() { .f };
+  };
+}
+
+pub fn wet(cell: Cell) -> Bool {
+  match (cell) {
+    .(_: Fresh) { .t };
+    .(_: Brine) { .t };
+    .() { .f };
+  };
+}
+
+pub fn permeable(cell: Cell) -> Bool {
+  match (cell) {
+    .(_: Rock) { .f };
+    .(_: Salt) { .f };
+    .(_: Grain) { .f };
+    .() { .t };
+  };
+}
+
+type Patch = Cell & Point & Point;
+
+fn bedrock() -> Cell { widen_sum(Rock.mk()) }
+
+fn solid() -> Cave { a.array_make_filled(width() * height(), bedrock()) }
+
+rec(loop) fn paint(cave: Cave, patch: Patch, x: I32, y: I32) -> Cave {
+  let .(cell, (west, _), (east, floor)) = patch;
+  if (not(y <= floor)) {
+    cave;
+  } else if (x <= east) {
+    put(cave, (x, y), cell);
+    recur paint(cave, patch, x + 1, y);
+  } else {
+    recur paint(cave, patch, west, y + 1);
+  };
+}
+
+fn lay(cave: Cave, patch: Patch) -> Cave { let .(_, (x, y), _) = patch; paint(cave, patch, x, y) }
+
+op_var [] { foldl lay solid }
+
+fn grain(x: I32, y: I32) -> Patch { (widen_sum(Grain.mk()), (x, y), (x, y)) }
+
+fn pool(x: I32) -> Patch { (water(), (x, 7), (x, 7)) }
+
+pub fn excavate() -> Cave {
+  let salt = widen_sum(Salt.mk())[Cell];
+  [
+    , (air(), (1, 1), (11, 7))
+    , (bedrock(), (6, 2), (6, 5))
+    , (salt, (3, 4), (3, 6))
+    , (salt, (2, 6), (2, 6))
+    , (salt, (9, 4), (9, 6))
+    , (salt, (6, 6), (6, 6))
+    , (salt, (3, 7), (9, 7))
+    , grain(4, 1)
+    , grain(10, 1)
+    , grain(3, 2)
+    , grain(4, 2)
+    , grain(8, 2)
+    , grain(2, 3)
+    , grain(9, 3)
+    , grain(10, 3)
+    , grain(4, 6)
+    , grain(7, 6)
+    , pool(2)
+    , pool(10)
+    ];
+}
+
+pub type Visit[S] = (Cave & Point & Cell & S) -> S;
+
+rec(loop) fn scan[S](cave: Cave, visit: Visit[S], step: I32, x: I32, y: I32, state: S) -> S {
+  if (same(y, 0) || same(y, height() - 1)) {
+    state;
+  } else if (same(x, width() - 1)) {
+    recur scan(cave, visit, step, 1, y + step, state);
+  } else {
+    let p = (x, y);
+    let next = visit(cave, p, at(cave, p), state);
+    recur scan(cave, visit, step, x + 1, y, next);
+  };
+}
+
+pub fn downward[S](cave: Cave, start: S, visit: Visit[S]) -> S { scan(cave, visit, 1, 1, 1, start) }
+
+pub fn upward[S](cave: Cave, start: S, visit: Visit[S]) -> S {
+  scan(cave, visit, -1, 1, height() - 2, start);
+}

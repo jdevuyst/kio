@@ -1,6 +1,6 @@
 mod testapi/main;
 
-import macros/control { macro scope }
+import macros/sequence { macro scope }
 import testapi/io as io;
 
 pub fn main() {

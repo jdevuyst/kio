@@ -1,0 +1,34 @@
+mod timetable;
+
+import list/core { type List }
+import list/list as lists;
+import macros/control { op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn leq_i32 as leq }
+import testapi/text { fn string_eq as same }
+
+pub type Sailing = { Boat: String; Depart_from: String; Leaves: I32; Arrive_at: String; Docks: I32 };
+
+pub type Schedule = List[Sailing];
+
+pub type Request = { Origin: String; Destination: String; Ready: I32; Minimum_change: I32 };
+
+pub fn follows(newest_first: Schedule, next: Sailing) -> Bool {
+  let .(boat, pier, departure) = next.>select { Boat.get; Depart_from.get; Leaves.get };
+  let previous =
+    lists.find (
+      , .(leg) {
+          same(leg.>select { Boat.get }, boat);
+        }
+      , newest_first
+      );
+  match (previous) {
+    .(leg: Sailing) {
+      let .(at, arrival) = leg.>select { Arrive_at.get; Docks.get };
+      same(at, pier) && leq(arrival, departure);
+    };
+    .() { .t };
+  };
+}

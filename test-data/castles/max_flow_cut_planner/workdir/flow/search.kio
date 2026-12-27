@@ -81,8 +81,9 @@ rec(loop) fn walk (
 }
 
 pub fn augmenting_path(network: net.Network, residual: Array[I32], source: I32, sink: I32) ->
-  Array[I32] | .
-   {
+  | Array[I32]
+  | .
+  {
   let .(parent: Array[I32]) = ar.array_make_filled(network.>select { net.Vertices.get }, -1);
   let .(seen: Array[Bool]) = ar.array_make_filled(network.>select { net.Vertices.get }, .f);
   ar.array_set(seen, source, .t);

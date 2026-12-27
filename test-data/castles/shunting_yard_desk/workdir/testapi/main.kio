@@ -39,6 +39,8 @@ import testapi/io { fn print; fn read_ascii_line }
 import testapi/iter { fn loop }
 import testapi/text { fn string_eq }
 
+op _ ++ __ { impl cat }
+
 /// Expressions seen, expressions that produced a value, and the kind of every
 /// fault raised — the summary counts kinds off that log rather than carrying
 /// one counter per arm.
@@ -112,7 +114,7 @@ fn report_answer(a: Answer, t: Tally) -> Tally {
 /// was built: a parenthesis fault stops the conversion, and there is then no
 /// queue to echo.
 fn report_expr(index: I32, toks: List[Placed], t: Tally) -> Tally {
-  say(cat("expr ", cat(show_int(index), cat(": ", show_infix(toks)))));
+  say("expr " ++ show_int(index) ++ ": " ++ show_infix(toks));
   match (to_rpn(toks)) {
     (
       , .(q: Rpn) {
@@ -142,15 +144,15 @@ rec(loop) fn drive(index: I32, t: Tally) -> Tally {
 }
 
 fn report_kind(log: List[Fault_kind], kind: Fault_kind) {
-  say(cat("  ", cat(kind_name(kind), cat(": ", show_int(count_kind(log, kind))))));
+  say("  " ++ kind_name(kind) ++ ": " ++ show_int(count_kind(log, kind)));
 }
 
 fn summarize(t: Tally) {
   let seen = t.>select { Seen.get };
   let ok = t.>select { Ok_count.get };
   let log = t.>select { Faults.get };
-  let head = cat("summary: ", cat(show_int(seen), cat(" expressions, ", show_int(ok))));
-  say(cat(head, cat(" ok, ", cat(show_int(sub_i32(seen, ok)), " failed"))));
+  let head = "summary: " ++ show_int(seen) ++ " expressions, " ++ show_int(ok);
+  say(head ++ " ok, " ++ show_int(sub_i32(seen, ok)) ++ " failed");
   for_each(all_kinds(), .(kind: Fault_kind) { report_kind(log, kind) });
 }
 

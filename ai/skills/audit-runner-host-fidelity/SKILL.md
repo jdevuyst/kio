@@ -78,6 +78,10 @@ the per-backend contracts above and the independent fixed-host contract in
 
 **Read first:** the runner README, then the shipping-backend list from [`specs/backends/README.md`](../../../specs/backends/README.md) § Backend pages — read it at run time; do not hardcode. **Every shipping backend's runner is in scope**: one runner bin per backend under [`ci/infra/kio-test-runner-rs/src/bin/`](../../../ci/infra/kio-test-runner-rs/src/bin/) plus the shared helpers in `src/shared/`, checked against that backend's `specs/backends/<lang>.md` and `docs/hosts/<lang>.md`. Apply §§ 1–7 to each backend; Rust and JS are the worked examples threaded through the sections — the Rust driver is synthesized in [`build_driver`](../../../ci/infra/kio-test-runner-rs/src/bin/kio-test-runner-rust.rs), the JS host record in [`build_host_record_expression`](../../../ci/infra/kio-test-runner-rs/src/shared/js_exec.rs). For every other backend, locate the same two sites in its runner (the driver/host-construction synthesis and the host record/impl builder) and ask the same questions.
 
+Compare documented protocol variants with their complete registered types,
+functions and exports. Check the bridge modules and stdin requirements too.
+A variant can omit more functions than its name suggests.
+
 ## 1. Factory / entrypoint parity
 
 For a current package, the runner implements, provides, and selects live host

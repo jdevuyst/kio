@@ -1,0 +1,151 @@
+mod grid/check;
+
+import grid/ops { fn equal; op _ * _; op _ + _; op _ <= _ }
+import grid/puzzle { type Board; type Clue; type Clues; type Puzzle }
+import grid/search as search;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+type Bits = Array[Bool];
+
+type Image = Array[Bits];
+
+type Read = I32 -> Bool;
+
+pub type Result = I32 & Bool;
+
+fn ends_run(clue: Clue, run: I32, size: I32) -> Bool {
+  not(a.array_len(clue) <= run) && equal(a.array_get(clue, run), size);
+}
+
+// A virtual blank just past the edge closes the final run.
+rec(loop) fn scan(clue: Clue, read: Read, length: I32, pos: I32, run: I32, size: I32) -> Bool {
+  if (not(length <= pos) && read(pos)) {
+    recur scan(clue, read, length, pos + 1, run, size + 1);
+  } else if (size <= 0) {
+    if (length <= pos) {
+      equal(run, a.array_len(clue));
+    } else {
+      recur scan(clue, read, length, pos + 1, run, 0);
+    };
+  } else if (ends_run(clue, run, size)) {
+    recur scan(clue, read, length, pos + 1, run + 1, 0);
+  } else {
+    .f;
+  };
+}
+
+rec(loop) fn increment(bits: Bits, i: I32) -> Bool {
+  if (a.array_len(bits) <= i) {
+    .f;
+  } else {
+    let carry = a.array_get(bits, i);
+    a.array_set(bits, i, not(carry));
+    if (carry) { recur increment(bits, i + 1) } else { .t };
+  };
+}
+
+rec(loop) fn rows_for(clue: Clue, bits: Bits, rows: Image) -> Image {
+  let read = .(i: I32) { a.array_get(bits, i) };
+  if (scan(clue, read, a.array_len(bits), 0, 0, 0)) {
+    a.array_push(rows, a.array_clone(bits));
+  } else {
+    ();
+  };
+  if (increment(bits, 0)) { recur rows_for(clue, bits, rows) } else { rows };
+}
+
+rec(loop) fn alternatives(rows: Clues, width: I32, sets: Array[Image], i: I32) -> Array[Image] {
+  if (a.array_len(rows) <= i) {
+    sets;
+  } else {
+    let bits = a.array_make_filled[Bool](width, .f);
+    let options = rows_for(a.array_get(rows, i), bits, a.array_make_empty());
+    a.array_push(sets, options);
+    recur alternatives(rows, width, sets, i + 1);
+  };
+}
+
+rec(loop) fn columns_match(image: Image, cols: Clues, x: I32) -> Bool {
+  if (a.array_len(cols) <= x) {
+    .t;
+  } else {
+    let read = .(y: I32) { a.array_get(a.array_get(image, y), x) };
+    if (scan(a.array_get(cols, x), read, a.array_len(image), 0, 0, 0)) {
+      recur columns_match(image, cols, x + 1);
+    } else {
+      .f;
+    };
+  };
+}
+
+rec(loop) fn same_row(board: Board, row: Bits, base: I32, x: I32) -> Bool {
+  if (a.array_len(row) <= x) {
+    .t;
+  } else if (search.matches(a.array_get(board, base + x), a.array_get(row, x))) {
+    recur same_row(board, row, base, x + 1);
+  } else {
+    .f;
+  };
+}
+
+rec(loop) fn same_image(board: Board, image: Image, y: I32) -> Bool {
+  if (a.array_len(image) <= y) {
+    .t;
+  } else {
+    let row = a.array_get(image, y);
+    if (same_row(board, row, y * a.array_len(row), 0)) {
+      recur same_image(board, image, y + 1);
+    } else {
+      .f;
+    };
+  };
+}
+
+rec(loop) fn member(image: Image, solutions: search.Solutions, i: I32) -> Bool {
+  if (a.array_len(solutions) <= i) {
+    .f;
+  } else if (same_image(a.array_get(solutions, i), image, 0)) {
+    .t;
+  } else {
+    recur member(image, solutions, i + 1);
+  };
+}
+
+rec(loop) fn product (
+  , sets: Array[Image]
+  , cols: Clues
+  , image: Image
+  , solutions: search.Solutions
+  , y: I32
+  , i: I32
+  , result: Result
+  ) -> Result {
+  if (a.array_len(sets) <= y) {
+    if (columns_match(image, cols, 0)) {
+      let .(count, covered) = result;
+      (count + 1, covered && member(image, solutions, 0));
+    } else {
+      result;
+    };
+  } else {
+    let options = a.array_get(sets, y);
+    if (a.array_len(options) <= i) {
+      result;
+    } else {
+      a.array_set(image, y, a.array_get(options, i));
+      let next = recur(cont) product(sets, cols, image, solutions, y + 1, 0, result);
+      recur product(sets, cols, image, solutions, y, i + 1, next);
+    };
+  };
+}
+
+pub fn verify(puzzle: Puzzle, solutions: search.Solutions) -> Result {
+  let .(rows, cols) = puzzle;
+  let sets = alternatives(rows, a.array_len(cols), a.array_make_empty(), 0);
+  let image = a.array_make_filled[Bits](a.array_len(rows), a.array_make_empty());
+  let .(count, covered) = product(sets, cols, image, solutions, 0, 0, (0, .t));
+  (count, covered && equal(count, a.array_len(solutions)));
+}

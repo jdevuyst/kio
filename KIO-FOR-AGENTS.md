@@ -30,6 +30,11 @@ or export the tree for browsing and searching with local tools. Run
 
 ## Writing and checking
 
+- For a new application that needs `if` or `match`, prefer `kio init --starter-deps`
+  to fetch [the macro library](docs/guides/using-libraries.md#the-macro-library).
+  In an existing package, check the dependencies first and
+  [add the library](docs/guides/using-libraries.md#the-minimal-dependency-workflow)
+  if needed. Import the macros you use, for example `import macros/match { macro match }`.
 - Learn the package layout from [the package guide](docs/guides/pkg.md), and
   use [the tooling tutorial](docs/tutorials/tooling.md) for the development loop.
   Check saved files with `kio check`, format with `kio fmt`, and verify laws
@@ -47,6 +52,10 @@ or export the tree for browsing and searching with local tools. Run
   names intentionally forming the module's local vocabulary. See
   [the language tutorial](docs/tutorials/language.md) and
   [UFCS spelling choices](docs/guides/ufcs.md#choosing-a-spelling).
+- When calls nest deeply, consider a [chain](docs/guides/ufcs.md#choosing-a-spelling),
+  a familiar operator or a named intermediate result. `input.>trim.>>render(template)`
+  reads in data-flow order and means `render(template, trim(input))`. Keep the
+  original grouping and evaluation order.
 - Write one explicit type or binder per square-bracket group and one value group per
   function stage: `f[A](a)[B](b)`. Omit type groups when local context solves
   them. `f(a,b)` and `f((a,b))` pass the same product; one group never spills
@@ -68,6 +77,9 @@ or export the tree for browsing and searching with local tools. Run
   earlier binding or numeric width needs to be explicit. A `role` admits a
   literal category; visible role-bearing types are never a candidate pool.
   Use a decimal point for floats, including exponent forms such as `2.0e3`.
+- Prefer familiar operators for arithmetic, such as `subtotal + tax`.
+  Reuse the project's operators or [define them](docs/guides/operators.md#define-and-use-an-operator)
+  over existing functions, for example `op _ + _ { impl add_int }`.
 - Read a library's complete [operator pattern](docs/guides/operators.md)
   before composing it: `_`, `__`, and `___` have different operand permissions,
   and a final symbol completes an atom. Use parentheses where chain claims

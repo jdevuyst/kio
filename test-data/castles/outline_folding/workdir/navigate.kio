@@ -1,0 +1,95 @@
+mod navigate;
+
+import list/core { fn cons; fn uncons }
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import outline {
+  type Forest;
+  type Heading;
+  type Note;
+  type Number;
+  type Section;
+  type Title;
+  op _ ++ __;
+}
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn lt_i32 as lt }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as eq }
+
+type Action = { Set_fold: Bool } | { Jump: . };
+
+type { Hit: Forest & String & Heading & I32 }
+
+fn at_target(action: Action, folded: Bool, descendants: I32) -> Bool {
+  match (action) {
+    .(setting: Set_fold) { setting.>Set_fold.get && lt(0, descendants) };
+    .(_jump: Jump) { folded };
+  };
+}
+
+fn on_path(action: Action, folded: Bool) -> Bool {
+  match (action) {
+    .(_setting: Set_fold) { folded };
+    .(_jump: Jump) { .f };
+  };
+}
+
+rec(loop) fn locate(nodes: Forest, number: String, action: Action) -> Hit | . {
+  match (uncons(nodes)) {
+    .(section: Section, rest: Forest) {
+      let .(heading, folded, size, children) = section.>Section.get;
+      let .(key, title) = heading.>select { Number.get; Title.get };
+      if (eq(key, number)) {
+        let revised = Section.mk(heading, at_target(action, folded, size), size, children);
+        Hit.mk(cons(revised, rest), title, heading, size).>widen_sum;
+      } else match (recur(cont) locate(children, number, action)) {
+        .(hit: Hit) {
+          let .(below, trail, found, count) = hit.>Hit.get;
+          let revised = Section.mk(heading, on_path(action, folded), size, below);
+          Hit.mk(cons(revised, rest), title ++ " / " ++ trail, found, count).>widen_sum;
+        };
+        .() {
+          match (recur(cont) locate(rest, number, action)) {
+            .(hit: Hit) {
+              let .(siblings, trail, found, count) = hit.>Hit.get;
+              Hit.mk(cons(section, siblings), trail, found, count).>widen_sum;
+            };
+            .() { ().>widen_sum };
+          };
+        };
+      };
+    };
+    .() { ().>widen_sum };
+  };
+}
+
+fn perform(nodes: Forest, number: String, action: Action) -> Forest {
+  match (locate(nodes, number, action)) {
+    .(hit: Hit) {
+      let .(updated, trail, heading, count) = hit.>Hit.get;
+      print(number ++ " " ++ trail ++ "\n");
+      match (action) {
+        .(_jump: Jump) {
+          print("  " ++ heading.>select { Note.get } ++ "\n");
+        };
+        .(_setting: Set_fold) {
+          if (lt(count, 1)) { print("  No subsections.\n") } else { () };
+        };
+      };
+      updated;
+    };
+    .() { print("No such section " ++ number ++ ".\n"); nodes };
+  };
+}
+
+pub fn jump(nodes: Forest, number: String) -> Forest {
+  perform(nodes, number, Jump.mk(()).>widen_sum);
+}
+
+pub fn set_fold(nodes: Forest, number: String, folded: Bool) -> Forest {
+  perform(nodes, number, folded.>Set_fold.mk.>widen_sum);
+}

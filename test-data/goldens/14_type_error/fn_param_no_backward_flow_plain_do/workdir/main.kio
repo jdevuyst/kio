@@ -1,6 +1,6 @@
 mod main;
 
-import macros/control { macro scope }
+import macros/sequence { macro scope }
 
 fn caller() {
   scope {

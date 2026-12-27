@@ -1,0 +1,71 @@
+mod testapi/main;
+
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/row_macros { macro select }
+import station/check as check;
+import station/scalar { op _ + _; op _ <= _; op _ == _ }
+import station/sweep as sweep;
+import station/timetable as t;
+import testapi { type Array; type I32; type String }
+import testapi/array as a;
+import testapi/fmt { fn int_to_string as show }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+op _ ++ __ { impl text.string_concat }
+
+fn booking(start: I32, end: I32, platform: I32) -> String {
+  "[" ++ show(start) ++ "," ++ show(end) ++ ") P" ++ show(platform);
+}
+
+rec(loop) fn board (
+  , booked: t.Timetable
+  , revised: t.Timetable
+  , original: Array[I32]
+  , updated: Array[I32]
+  , i: I32
+  ) {
+  if (a.array_len(booked) <= i) {
+    ();
+  } else {
+    let .(service, start, end) = a.array_get(booked, i).>select {
+      t.Service.get;
+      t.Arrival.get;
+      t.Departure.get;
+    };
+    let later = a.array_get(revised, i).>select { t.Departure.get };
+    let before = a.array_get(original, i);
+    let after = a.array_get(updated, i);
+    print(service ++ " " ++ booking(start, end, before));
+    if (not(end == later)) {
+      print(" -> " ++ booking(start, later, after));
+    } else if (not(before == after)) {
+      print(" -> P" ++ show(after));
+    } else {
+      ();
+    };
+    print("\n");
+    recur board(booked, revised, original, updated, i + 1);
+  };
+}
+
+fn summary(label: String, stops: t.Timetable, used: I32, platforms: Array[I32]) {
+  let .(minute, needed, names) = check.peak(stops);
+  let optimal = (used == needed) && check.valid(stops, platforms, used);
+  print(label ++ " | " ++ show(used) ++ " platforms");
+  print(" | peak of " ++ show(needed) ++ " at +" ++ show(minute) ++ " (" ++ names ++ ")");
+  print(if (optimal) { " | verified\n" } else { " | failed\n" });
+}
+
+pub fn main() {
+  let booked = t.morning();
+  let revised = t.hold(booked, "North", 5);
+  let .(regular, original) = sweep.allocate(booked);
+  let .(extra, updated) = sweep.allocate(revised);
+  print("East Junction (minutes after 08:00)\n");
+  print("Arrows show changes when North departs five minutes late.\n");
+  board(booked, revised, original, updated, 0);
+  summary("Booked", booked, regular, original);
+  summary("Revised", revised, extra, updated);
+}

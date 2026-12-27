@@ -66,7 +66,10 @@ fn signature(d: dfa.Dfa, bs: Blocks, s: I32) -> Ints {
 /// One round. `bs` is the previous map and stays fixed throughout — the
 /// update is synchronous. Interning the distinct signatures both numbers the
 /// new blocks and counts them.
-rec(loop) fn relabel(d: dfa.Dfa, bs: Blocks, s: I32, seen: List[Ints], acc: Blocks) -> Blocks & I32 {
+rec(loop) fn relabel(d: dfa.Dfa, bs: Blocks, s: I32, seen: List[Ints], acc: Blocks) ->
+  & Blocks
+  & I32
+  {
   if (leq_i32(dfa.count(d), s)) {
     (reverse(acc), len(seen));
   } else {

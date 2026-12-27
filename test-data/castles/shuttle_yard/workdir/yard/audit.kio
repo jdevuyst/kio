@@ -1,0 +1,167 @@
+mod yard/audit;
+
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn mul_i32 }
+import testapi/fmt { fn int_to_string as show }
+import testapi/iter { fn loop }
+import yard/operations { op _ + __; op _ ++ __; op _ - _; op _ < _; op _ <= _; op _ == _ }
+import yard/timetable {
+  type Board;
+  type Deadline;
+  type East;
+  type Elm;
+  type Oak;
+  type Release;
+  type Roster;
+  type Sidings;
+  type Train;
+  type Weight;
+}
+
+pub type Certificate = { Passed: String } | { Rejected: String };
+
+fn legal(train: Train, (launch: I32, center: I32, exit: I32)) -> Bool {
+  let .(ready, due) = train.>select { Release.get; Deadline.get };
+  (ready <= launch) && ((launch + 2) < center) && ((center + 1) < exit) && ((exit + 2) <= due);
+}
+
+fn weighted_wait(train: Train, (launch: I32, center: I32, exit: I32)) -> I32 {
+  let .(ready, weight) = train.>select { Release.get; Weight.get };
+  let origin = launch - ready;
+  let first_stop = center - (launch + 3);
+  let second_stop = exit - (center + 2);
+  mul_i32(weight, origin + first_stop + second_stop);
+}
+
+type Footprint = Bool & Bool & Bool & Bool & Bool;
+
+fn occupy(t: I32, train: Train, (launch: I32, center: I32, exit: I32)) -> Footprint {
+  let inbound = (launch <= t) && (t < (launch + 2));
+  let waiting = ((launch + 2) <= t) && (t <= center);
+  let tunnel = t == center;
+  let cleared = (center < t) && (t <= exit);
+  let outbound = (exit <= t) && (t < (exit + 2));
+  if (train.>select { East.get }) {
+    (inbound, waiting, tunnel, cleared, outbound);
+  } else {
+    (outbound, cleared, tunnel, waiting, inbound);
+  };
+}
+
+fn bit(active: Bool) -> I32 {
+  if (active) { 1 } else { 0 };
+}
+
+type Cell = I32 & String;
+
+fn listed(id: String, present: Bool, previous: Bool) -> String {
+  if (present) {
+    if (previous) { "," ++ id } else { id };
+  } else {
+    "";
+  };
+}
+
+fn cell(a: Bool, b: Bool, c: Bool) -> Cell {
+  let count = bit(a) + bit(b) + bit(c);
+  let ids = listed("1", a, .f) ++ listed("2", b, a) ++ listed("3", c, a || b);
+  if (count == 0) { (0, "-") } else { (count, ids) };
+}
+
+fn meet(a: Train, b: Train, c: Train, x: Bool, y: Bool, z: Bool) -> Bool {
+  let right =
+    (x && a.>select { East.get }) || (y && b.>select { East.get }) || (z && c.>select { East.get });
+  let left =
+    (x && not(a.>select { East.get }))
+      || (y && not(b.>select { East.get }))
+      || (z && not(c.>select { East.get }));
+  right && left;
+}
+
+fn later(a: I32, b: I32) -> I32 {
+  if (a < b) { b } else { a };
+}
+
+fn ends((_: I32, _: I32, last: I32)) -> I32 { last + 2 }
+
+fn refused(tick: I32, resource: String, ids: String) -> Certificate {
+  widen_sum (
+    , Rejected.mk (
+        , "tick " ++ show(tick) ++ " " ++ resource ++ " over capacity (trains " ++ ids ++ ")"
+        )
+    );
+}
+
+rec(loop) fn replay(t: I32, stop: I32, roster: Roster, sidings: Sidings, board: Board, log: String) -> Certificate {
+  if (t == stop) {
+    widen_sum(Passed.mk(log));
+  } else {
+    let .(a, b, c) = roster;
+    let .(x, y, z) = board;
+    let .(oak, elm) = sidings.>select { Oak.get; Elm.get };
+    let .(w1, o1, c1, e1, y1) = occupy(t, a, x);
+    let .(w2, o2, c2, e2, y2) = occupy(t, b, y);
+    let .(w3, o3, c3, e3, y3) = occupy(t, c, z);
+    let .(nw, w) = cell(w1, w2, w3);
+    let .(no, o) = cell(o1, o2, o3);
+    let .(nc, m) = cell(c1, c2, c3);
+    let .(ne, e) = cell(e1, e2, e3);
+    let .(ny, end) = cell(y1, y2, y3);
+    if (1 < nw) {
+      refused(t, "West", w);
+    } else if (oak < no) {
+      refused(t, "Oak", o);
+    } else if (1 < nc) {
+      refused(t, "Center", m);
+    } else if (elm < ne) {
+      refused(t, "Elm", e);
+    } else if (1 < ny) {
+      refused(t, "East", end);
+    } else {
+      let .(note: String) = if (meet(a, b, c, o1, o2, o3)) {
+        " meet Oak";
+      } else if (meet(a, b, c, e1, e2, e3)) {
+        " meet Elm";
+      } else {
+        "";
+      };
+      let row = "    "
+                  ++ show(t)
+                  ++ " | "
+                  ++ w
+                  ++ " "
+                  ++ o
+                  ++ " "
+                  ++ m
+                  ++ " "
+                  ++ e
+                  ++ " "
+                  ++ end
+                  ++ note
+                  ++ "\n";
+      recur replay(t + 1, stop, roster, sidings, board, log ++ row);
+    };
+  };
+}
+
+pub fn validate(roster: Roster, sidings: Sidings, board: Board, points: I32, one_first: Bool) -> Certificate {
+  let .(a, b, c) = roster;
+  let .(x, y, z) = board;
+  let .(_, first, _) = x;
+  let .(_, second, _) = y;
+  let verified = weighted_wait(a, x) + weighted_wait(b, y) + weighted_wait(c, z);
+  let order = if (one_first) { first < second } else { second < first };
+  if (not(legal(a, x) && legal(b, y) && legal(c, z))) {
+    widen_sum(Rejected.mk("invalid train times"));
+  } else if (not(order)) {
+    widen_sum(Rejected.mk("wrong center order"));
+  } else if (not(points == verified)) {
+    widen_sum(Rejected.mk("cost mismatch"));
+  } else {
+    let stop = later(ends(x), later(ends(y), ends(z)));
+    replay(0, stop, roster, sidings, board, "    t | West Oak Center Elm East\n");
+  };
+}

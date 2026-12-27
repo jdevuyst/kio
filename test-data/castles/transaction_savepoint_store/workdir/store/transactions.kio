@@ -13,6 +13,8 @@ import testapi/fmt as fmt;
 import testapi/iter { fn loop }
 import testapi/text as text;
 
+op _ ++ __ { impl text.string_concat }
+
 pub type Savepoint = { Name: String; Saved: history.Snapshot };
 
 pub type State = {
@@ -46,8 +48,9 @@ pub fn rejected(state: State, message: String) -> Reply {
 }
 
 pub rec(loop) fn seek(name: String, points: cells.List[Savepoint]) ->
-  (Savepoint & cells.List[Savepoint]) | .
-   {
+  | (Savepoint & cells.List[Savepoint])
+  | .
+  {
   match (cells.uncons(points)) {
     .(point: Savepoint, rest: cells.List[Savepoint]) {
       if (text.string_eq(point.>select { Name.get }, name)) {
@@ -193,25 +196,13 @@ fn point_signature(point: Savepoint) -> String {
 
 pub fn signature(s: State) -> String {
   let .(mode: String) = if (s.>select { Active.get }) { "active" } else { "idle" };
-  text.string_concat (
-    , mode
-    , text.string_concat (
-        , text.string_concat("/", fmt.int_to_string(s.>select { Clock.get }))
-        , text.string_concat (
-            , text.string_concat("/", fmt.int_to_string(s.>select { Commits.get }))
-            , text.string_concat (
-                , text.string_concat("/base=", history.signature(s.>select { Committed.get }))
-                , text.string_concat (
-                    , text.string_concat("/work=", history.signature(s.>select { Working.get }))
-                    , text.string_concat (
-                        , "/points="
-                        , lists.to_string(point_signature, s.>select { Points.get })
-                        )
-                    )
-                )
-            )
-        )
-    );
+  mode
+    ++ ("/" ++ fmt.int_to_string(s.>select { Clock.get }))
+    ++ ("/" ++ fmt.int_to_string(s.>select { Commits.get }))
+    ++ ("/base=" ++ history.signature(s.>select { Committed.get }))
+    ++ ("/work=" ++ history.signature(s.>select { Working.get }))
+    ++ "/points="
+    ++ lists.to_string(point_signature, s.>select { Points.get });
 }
 
 pub fn point_names(s: State) -> String {

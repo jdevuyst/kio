@@ -1,0 +1,90 @@
+mod pulse/algebra;
+
+import list/core as list;
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import pulse/clock { type Clock; type Hits; fn compile; fn pulse }
+import pulse/math as math;
+import testapi { type Bool; type I32 }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as le; fn lt_i32 as lt }
+import testapi/iter { fn loop }
+
+type { Cursor: Clock & I32 & Hits }
+
+fn start(c: Clock) -> Cursor { let .(_period, hits) = Clock.get(c); Cursor.mk(c, 0, hits) }
+
+fn peek(cur: Cursor, limit: I32) -> I32 {
+  let .(_clock, base, hits) = Cursor.get(cur);
+  match (list.head(hits)) {
+    .(t: I32) { add(base, t) };
+    .() { limit };
+  };
+}
+
+fn advance(cur: Cursor) -> Cursor {
+  let .(c, base, hits) = Cursor.get(cur);
+  let rest = list.tail(hits);
+  match (list.head(rest)) {
+    .(_t: I32) { Cursor.mk(c, base, rest) };
+    .() { let .(stride, original) = Clock.get(c); Cursor.mk(c, add(base, stride), original) };
+  };
+}
+
+fn horizon(a: Clock, b: Clock) -> I32 {
+  let .(p, _xs) = Clock.get(a);
+  let .(q, _ys) = Clock.get(b);
+  math.lcm(p, q);
+}
+
+type Gate = (Bool & Bool) -> Bool;
+
+rec(loop) fn merge(gate: Gate, limit: I32, left: Cursor, right: Cursor, acc: Hits) -> Clock {
+  let x = peek(left, limit);
+  let y = peek(right, limit);
+  let t = if (lt(x, y)) { x } else { y };
+  if (le(limit, t)) {
+    compile(limit, acc);
+  } else {
+    let a = le(x, y);
+    let b = le(y, x);
+    let out = if (gate(a, b)) { list.cons(t, acc) } else { acc };
+    let next_a = if (a) { advance(left) } else { left };
+    let next_b = if (b) { advance(right) } else { right };
+    recur merge(gate, limit, next_a, next_b, out);
+  };
+}
+
+fn combine(gate: Gate, a: Clock, b: Clock) -> Clock {
+  merge(gate, horizon(a, b), start(a), start(b), list.nil[I32]);
+}
+
+pub fn union(a: Clock, b: Clock) -> Clock {
+  combine(.(x, y) { x || y }, a, b);
+}
+
+pub fn meet(a: Clock, b: Clock) -> Clock {
+  combine(.(x, y) { x && y }, a, b);
+}
+
+pub fn invert(c: Clock) -> Clock {
+  combine(.(_all, hit) { not(hit) }, pulse(1, 0), c);
+}
+
+pub type { Mismatch: I32 & Bool & Bool }
+
+rec(loop) fn compare(limit: I32, left: Cursor, right: Cursor) -> Mismatch | . {
+  let x = peek(left, limit);
+  let y = peek(right, limit);
+  if (le(limit, x) && le(limit, y)) {
+    widen_sum(());
+  } else if (lt(x, y)) {
+    widen_sum(Mismatch.mk(x, .t, .f));
+  } else if (lt(y, x)) {
+    widen_sum(Mismatch.mk(y, .f, .t));
+  } else {
+    recur compare(limit, advance(left), advance(right));
+  };
+}
+
+pub fn difference(a: Clock, b: Clock) -> Mismatch | . { compare(horizon(a, b), start(a), start(b)) }

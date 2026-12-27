@@ -1,0 +1,26 @@
+mod testapi/main;
+
+import archive as archive;
+
+pub fn main() {
+  let scan = archive.clerk();
+  scan("GHD-1a");
+  scan("Pa1/DH");
+  scan("Pb2/NR");
+  scan("GRN-2b");
+  scan("XHD-1a");
+  scan("G?Z/3!");
+  scan("GHR-1a");
+  scan("Pa1-DH");
+  scan("P#");
+  scan("Pa3/DH");
+  scan("Pa1/DR??");
+  scan("");
+  scan("G");
+  scan("Pa");
+  scan("GRN");
+  scan("GRD-");
+  scan("GHD-1");
+  scan("Pb2/N");
+  scan("GHN-2a");
+}

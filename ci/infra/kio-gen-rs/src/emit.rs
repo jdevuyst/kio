@@ -155,15 +155,13 @@ const MACRO_IMPORTS: &str = "\
 import algebraic_macros { macro iso; macro into; macro onto; macro align; macro ease; macro atom }
 import spine_macros { macro reorder_sum; macro reorder_prod; macro narrow_sum; macro narrow_prod; macro widen_sum; macro widen_prod; macro flatten_sum; macro flatten_prod; macro one_sum; macro one_prod; macro fit }
 import match { macro match }
-import control { type Bool; macro if; macro scope }
+import types { type Bool }
+import control { macro if }
+import sequence { macro scope }
 ";
 
-// The bundled `testapi` host-type module. Declares only the
-// passthrough role types the bundled macro modules import
-// (`String` / `I32` / `Int`); deliberately omits the role-less opaque
-// `host type Token;` of the POC `testapi` so the generated program's
-// host boundary stays free of associated types the `empty`-tier runner
-// host cannot define.
+// The surface runner supplies these four roles, including when a
+// generated program does not exercise the control probe.
 const GENERATED_TESTAPI_KIO: &str = "\
 mod testapi;
 
@@ -190,8 +188,6 @@ pub(crate) fn add_macro_support_files(
     for (path, content) in &sources.common {
         add(path, content);
     }
-    // Bridge only the roles needed by the imported macros. The POC also
-    // exposes opaque host types that the generated host does not supply.
     add("workdir/testapi.kio", GENERATED_TESTAPI_KIO);
 }
 
@@ -533,16 +529,11 @@ equiv kio_gen_bounded_chain_slots { @ 1[I32] <+> 2[I32] # !? 3[I32] $; 1[I32] }\
     } else {
         String::new()
     };
-    // The package's `bridge { … }` block selects the modules whose
-    // `host` items form the package boundary. The generated root module
-    // `prog` always declares host items (the base role types). In
-    // surface mode the bundled `testapi` support module also declares
-    // host items and is reachable from `prog` through the macro
-    // imports, so the bridge-completeness check requires bridging it
-    // too. The control module supplies the surface program's Boolean type.
+    // Surface programs use the fixed testapi fixture. Conditionals use
+    // the distinct Boolean provider declared in types.
     let mut bridge_roots = vec!["prog"];
     if prog.surface_mode {
-        bridge_roots.extend(["testapi", "control"]);
+        bridge_roots.extend(["testapi", "types"]);
     }
     if let Some(probe) = &prog.control_probe {
         bridge_roots.push("testapi/io");
@@ -621,7 +612,7 @@ import __intrinsics__;
         }
     }
     if let Some(probe) = &prog.control_probe {
-        files.extend(crate::control_render::files(probe, sources));
+        files.extend(crate::control_render::files(probe));
     }
     files
 }
@@ -840,8 +831,8 @@ build {
 "#
         );
         assert_eq!(
-            bridge_glob_block(["prog", "testapi", "control"]),
-            "bridge {\n  prog;\n  testapi;\n  control\n}\n"
+            bridge_glob_block(["prog", "testapi", "types"]),
+            "bridge {\n  prog;\n  testapi;\n  types\n}\n"
         );
         assert_eq!(bridge_glob_block(["prog"]), "bridge {\n  prog\n}\n");
     }
@@ -894,7 +885,9 @@ build {
             "import algebraic_macros { macro iso; macro into; macro onto; macro align; macro ease; macro atom }",
             "import spine_macros { macro reorder_sum; macro reorder_prod; macro narrow_sum; macro narrow_prod; macro widen_sum; macro widen_prod; macro flatten_sum; macro flatten_prod; macro one_sum; macro one_prod; macro fit }",
             "import match { macro match }",
-            "import control { type Bool; macro if; macro scope }",
+            "import types { type Bool }",
+            "import control { macro if }",
+            "import sequence { macro scope }",
             "import kio_gen_macros { macro generated }",
         ] {
             assert_eq!(root.matches(import).count(), 1, "{import}");

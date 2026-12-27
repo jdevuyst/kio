@@ -164,9 +164,13 @@ Do these in order. Steps 1–3 are mandatory reading before you touch any
    source { path "<rel>/macros.pkg.kio"; }
    ```
 
-   then import the re-rooted modules using the declarations shown in the
-   current macro guides, and add `macros/testapi;` to the
-   castle's `bridge` for the role types the macros reach. The
+   then import the re-rooted modules as shown in the
+   [library guide](../../../docs/guides/using-libraries.md#the-macro-library).
+   Match the bridge to the selected runner protocol and the host declarations
+   reached through imports, including transitive dependencies. Using a macro
+   alone does not require `macros/testapi`. For conditionals, bridge
+   `macros/types` or rehost it to the same Boolean provider the program uses.
+   Check each dependency's own path to that provider. The
    dependency `path` must be relative from the castle package root;
    never write an absolute path, a home-directory path, a temp path, a
    local `file://` URL, or a sibling-worktree path into any checked-in

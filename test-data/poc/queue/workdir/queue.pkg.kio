@@ -53,7 +53,7 @@ build {
 bridge {
   core;
   queue;
-  macros/control;
+  macros/types;
   macros/testapi;
   list/core;
   list/macros/testapi;

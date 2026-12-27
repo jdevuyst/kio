@@ -1,0 +1,1 @@
+Adapting a function with ease or fit must call the provider once for a product result. Both projected fields come from that single call.

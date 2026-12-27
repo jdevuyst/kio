@@ -1,0 +1,74 @@
+mod track/input;
+
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn leq_i32; fn lt_i32 }
+import testapi/fmt { fn string_to_int }
+import testapi/io { fn read_ascii_line }
+import testapi/text { fn string_concat; fn string_eq }
+
+pub type Edit = { Shift: I32 } | { Cue: String & I32 & I32 } | { Invalid: String } | .;
+
+fn invalid(reason: String) -> Edit { Invalid.mk(reason).>widen_sum }
+
+fn read_shift() -> Edit {
+  match (read_ascii_line()) {
+    .(line: String) {
+      match (string_to_int(line)) {
+        .(ms: I32) {
+          if (lt_i32(ms, -86400000) || lt_i32(86400000, ms)) {
+            invalid("shift exceeds one day");
+          } else {
+            Shift.mk(ms).>widen_sum;
+          };
+        };
+        .() { invalid(string_concat("bad shift ", line)) };
+      };
+    };
+    .() { invalid("EOF before shift value") };
+  };
+}
+
+fn validate(caption: String, start: I32, end: I32) -> Edit {
+  if (string_eq(caption, "")) {
+    invalid("empty caption");
+  } else if (lt_i32(start, 0) || lt_i32(86400000, end) || leq_i32(end, start)) {
+    invalid(string_concat("invalid interval for ", caption));
+  } else {
+    Cue.mk(caption, start, end).>widen_sum;
+  };
+}
+
+fn parse_cue(first: String, last: String, text: String) -> Edit {
+  match ((string_to_int(first), string_to_int(last), text)) {
+    validate;
+    .(caption: String) { invalid(string_concat("bad timestamp for ", caption)) };
+  };
+}
+
+fn read_cue() -> Edit {
+  let first = read_ascii_line();
+  let last = read_ascii_line();
+  let text = read_ascii_line();
+  match ((first, last, text)) {
+    parse_cue;
+    .() { invalid("EOF inside cue") };
+  };
+}
+
+pub fn next() -> Edit {
+  match (read_ascii_line()) {
+    .(tag: String) {
+      if (string_eq(tag, "cue")) {
+        read_cue();
+      } else if (string_eq(tag, "shift")) {
+        read_shift();
+      } else {
+        invalid(string_concat("unknown command ", tag));
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}

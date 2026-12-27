@@ -1,0 +1,120 @@
+mod cave/flood;
+
+import cave/grid as g;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro record; macro select; macro with }
+import testapi { type Array; type Bool; type I32 }
+import testapi/arith { op _ - _; op _ <= _; op __ + _ }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Arrival = g.Point & I32;
+
+type Search = { Queue: Array[Arrival]; Seen: Array[Bool]; Count: I32 };
+
+type Channel = { Pass: g.Cell -> Bool; Rise: Bool };
+
+fn empty(cave: g.Cave, source: g.Point) -> Search {
+  let size = a.array_len(cave);
+  record {
+    Queue.mk(a.array_make_filled(size, (source, 0)));
+    Seen.mk(a.array_make_filled(size, .f));
+    Count.mk(0);
+  };
+}
+
+fn offer(cave: g.Cave, channel: Channel, s: Search, p: g.Point, distance: I32) -> Search {
+  let seen = s.>select { Seen.get };
+  let index = g.index(p);
+  let accepts = channel.>select { Pass.get };
+  if (not(a.array_get(seen, index)) && accepts(g.at(cave, p))) {
+    let .(queue, count) = s.>select { Queue.get; Count.get };
+    a.array_set(seen, index, .t);
+    a.array_set(queue, count, (p, distance));
+    s.>with { Count.mk(count + 1) };
+  } else {
+    s;
+  };
+}
+
+rec(loop) fn explore(cave: g.Cave, channel: Channel, s: Search, head: I32) -> Search {
+  let .(queue, count) = s.>select { Queue.get; Count.get };
+  if (count <= head) {
+    s;
+  } else {
+    let .((x, y), distance) = a.array_get(queue, head);
+    let next = distance + 1;
+    let down = offer(cave, channel, s, (x, y + 1), next);
+    let left = offer(cave, channel, down, (x - 1, y), next);
+    let right = offer(cave, channel, left, (x + 1, y), next);
+    let expanded = if (channel.>select { Rise.get }) {
+      offer(cave, channel, right, (x, y - 1), next);
+    } else {
+      right;
+    };
+    recur explore(cave, channel, expanded, head + 1);
+  };
+}
+
+fn flood(cave: g.Cave, source: g.Point, channel: Channel) -> Search {
+  let seed = offer(cave, channel, empty(cave, source), source, 0);
+  explore(cave, channel, seed, 0);
+}
+
+fn prefer(candidate: Arrival, best: Arrival) -> Bool {
+  let .((x, y), steps) = candidate;
+  let .((bx, by), length) = best;
+  if (not(g.same(y, by))) {
+    by <= y;
+  } else if (not(g.same(steps, length))) {
+    steps <= length;
+  } else {
+    x <= bx;
+  };
+}
+
+rec(loop) fn lowest(cave: g.Cave, queue: Array[Arrival], n: I32, best: Arrival) -> Arrival {
+  if (n <= 0) {
+    best;
+  } else {
+    let candidate = a.array_get(queue, n - 1);
+    let .(pos, _) = candidate;
+    let next = if (g.open(g.at(cave, pos)) && prefer(candidate, best)) { candidate } else { best };
+    recur lowest(cave, queue, n - 1, next);
+  };
+}
+
+pub fn inject(cave: g.Cave, port: I32) -> Arrival {
+  let source = (port, 1[I32]);
+  let reached = flood(cave, source, (Pass.mk(g.permeable), Rise.mk(.f)));
+  let .(queue, n) = reached.>select { Queue.get; Count.get };
+  // The sweep clears row 1 before the first injection. Both inlets stay
+  // open throughout the sixteen turns, so the source is a valid candidate.
+  let chosen = lowest(cave, queue, n, (source, 0));
+  let .(p, _) = chosen;
+  g.put(cave, p, g.water());
+  chosen;
+}
+
+pub type Loss = I32 & I32;
+
+rec(loop) fn pump(cave: g.Cave, queue: Array[Arrival], n: I32, fresh: I32, brine: I32) -> Loss {
+  if (n <= 0) {
+    (fresh, brine);
+  } else {
+    let .(p, _) = a.array_get(queue, n - 1);
+    let wet = g.at(cave, p);
+    g.put(cave, p, g.air());
+    match (wet) {
+      .(_: g.Brine) { recur pump(cave, queue, n - 1, fresh, brine + 1) };
+      .() { recur pump(cave, queue, n - 1, fresh + 1, brine) };
+    };
+  };
+}
+
+pub fn drain(cave: g.Cave, port: I32) -> Loss {
+  let pool = flood(cave, (port, 6), (Pass.mk(g.wet), Rise.mk(.t)));
+  let .(queue, n) = pool.>select { Queue.get; Count.get };
+  pump(cave, queue, n, 0, 0);
+}

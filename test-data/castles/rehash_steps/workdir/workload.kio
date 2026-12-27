@@ -1,0 +1,115 @@
+mod workload;
+
+import index/math { op _ * _; op _ + __; op _ - _; op _ < _; op _ == _ }
+import index/request { type Request; fn put; fn read; fn remove; fn replace }
+import macros/control { macro if }
+import testapi { type Array; type I32 }
+import testapi/array { fn array_make_empty as empty; fn array_push as push }
+import testapi/iter { fn loop }
+
+pub type Batch = Array[Request];
+
+pub fn limit() -> I32 { 64 }
+
+rec(loop) fn scar(batch: Batch, i: I32) {
+  if (i == 8) {
+    push(batch, read(9));
+    push(batch, replace(6, 0, 1));
+    push(batch, remove(4));
+  } else {
+    push(batch, put(i, i));
+    push(batch, remove(i));
+    recur scar(batch, i + 1);
+  };
+}
+
+pub fn all_holes() -> Batch { let b = empty[Request](); scar(b, 0); b }
+
+pub fn wrap() -> Batch {
+  let b = empty[Request]();
+  push(b, put(6, 106));
+  push(b, put(14, 114));
+  push(b, put(22, 122));
+  push(b, put(30, 130));
+  push(b, put(38, 138));
+  push(b, remove(14));
+  push(b, put(30, 330));
+  push(b, read(38));
+  push(b, put(46, 146));
+  push(b, put(54, 154));
+  b;
+}
+
+pub fn cross() -> Batch {
+  let b = empty[Request]();
+  push(b, replace(22, 122, -22));
+  push(b, replace(22, 122, 88));
+  push(b, replace(6, 106, 606));
+  push(b, remove(46));
+  push(b, put(46, 446));
+  push(b, remove(22));
+  push(b, read(6));
+  push(b, put(22, 222));
+  b;
+}
+
+rec(loop) fn column(batch: Batch, key: I32) {
+  if (key < 0) { () } else { push(batch, put(key, 1000 + key)); recur column(batch, key - 8) };
+}
+
+pub fn burst() -> Batch {
+  let b = empty[Request]();
+  column(b, 63);
+  column(b, 61);
+  column(b, 59);
+  column(b, 57);
+  b;
+}
+
+rec(loop) fn splice(batch: Batch, key: I32) {
+  if (key < limit()) {
+    let value = 0 - key;
+    push(batch, remove(key));
+    push(batch, read(key));
+    push(batch, put(key - 3, key));
+    push(batch, replace(key, 1000 + key, 0));
+    push(batch, put(key, value));
+    push(batch, replace(key, value, 777 + key));
+    recur splice(batch, key + 8);
+  } else {
+    ();
+  };
+}
+
+pub fn churn() -> Batch { let b = empty[Request](); splice(b, 7); b }
+
+rec(loop) fn fill(batch: Batch, key: I32) {
+  if (key < limit()) {
+    push(batch, put(key + 2, key * 5));
+    push(batch, read(key + 7));
+    push(batch, put(key, key * 10));
+    recur fill(batch, key + 8);
+  } else {
+    ();
+  };
+}
+
+pub fn overtake() -> Batch { let b = empty[Request](); fill(b, 0); b }
+
+rec(loop) fn thin(batch: Batch, key: I32) {
+  if (key < limit()) {
+    push(batch, remove(key));
+    push(batch, remove(key));
+    recur thin(batch, key + 3);
+  } else {
+    ();
+  };
+}
+
+pub fn trim() -> Batch { let b = empty[Request](); thin(b, 0); b }
+
+rec(loop) fn sweep(batch: Batch, key: I32) {
+  if (key < limit()) { push(batch, read(key)); recur sweep(batch, key + 1) } else { () };
+}
+
+pub fn survey() -> Batch { let b = empty[Request](); sweep(b, 0); b }

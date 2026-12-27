@@ -1,0 +1,115 @@
+mod polynomial;
+
+import arithmetic { fn power; op _ * _; op _ + _; op _ ++ __; op _ - _; op _ < _; op _ == _ }
+import expression as e;
+import list/core { type List; fn cons; fn nil; fn singleton; fn uncons }
+import list/list as lists;
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import testapi { type Bool; type I32; type String }
+import testapi/fmt { fn int_to_string as decimal }
+import testapi/iter { fn loop }
+
+// A term (c, i, j) represents c * x^i * y^j. Keep only nonzero coefficients in descending lexicographic order.
+pub type Term = I32 & I32 & I32;
+
+pub type Poly = List[Term];
+
+fn constant(c: I32) -> Poly {
+  if (c == 0) { nil[Term] } else { singleton((c, 0, 0)) };
+}
+
+rec(loop) fn insert(terms: Poly, term: Term) -> Poly {
+  match (uncons(terms)) {
+    .(head: Term, tail: Poly) {
+      let .(a, i, j) = term;
+      let .(b, p, q) = head;
+      if ((p < i) || ((i == p) && (q < j))) {
+        cons(term, terms);
+      } else if ((i == p) && (j == q)) {
+        let c = a + b;
+        if (c == 0) { tail } else { cons((c, i, j), tail) };
+      } else {
+        cons(head, recur(cont) insert(tail, term));
+      };
+    };
+    .() { singleton(term) };
+  };
+}
+
+fn plus(left: Poly, right: Poly) -> Poly { lists.foldl(insert, left, right) }
+
+fn negate((c: I32, i: I32, j: I32)) -> Term { (0 - c, i, j) }
+
+fn minus(left: Poly, right: Poly) -> Poly { plus(left, lists.map(negate, right)) }
+
+fn times(left: Poly, right: Poly) -> Poly {
+  lists.foldl (
+    , .(acc: Poly, a: Term) {
+        let .(c, i, j) = a;
+        lists.foldl (
+          , .(terms: Poly, b: Term) { let .(d, p, q) = b; insert(terms, (c * d, i + p, j + q)) }
+          , acc
+          , right
+          );
+      }
+    , nil[Term]
+    , left
+    );
+}
+
+rec(loop) fn raise(base: Poly, n: I32) -> Poly {
+  if (n == 0) { constant(1) } else { times(base, recur(cont) raise(base, n - 1)) };
+}
+
+pub fn expand(tree: e.Expr) -> Poly {
+  e.fold[Poly] (
+    , tree
+    , (singleton((1, 1, 0)), singleton((1, 0, 1)), constant, plus, minus, times, raise)
+    );
+}
+
+pub fn equal(left: Poly, right: Poly) -> Bool { lists.null(minus(left, right)) }
+
+pub fn value(terms: Poly, x: I32, y: I32) -> I32 {
+  lists.foldl (
+    , .(sum: I32, term: Term) { let .(c, i, j) = term; sum + ((c * power(x, i)) * power(y, j)) }
+    , 0
+    , terms
+    );
+}
+
+fn variable(name: String, degree: I32) -> String {
+  if (degree == 0) { "" } else if (degree == 1) { name } else { name ++ "^" ++ decimal(degree) };
+}
+
+fn magnitude(c: I32, i: I32, j: I32) -> String {
+  let scale = if (c < 0) { 0 - c } else { c };
+  if ((i == 0) && (j == 0)) {
+    decimal(scale);
+  } else {
+    let digits = if (scale == 1) { ""[String] } else { decimal(scale) };
+    digits ++ variable("x", i) ++ variable("y", j);
+  };
+}
+
+fn sign(first: Bool, c: I32) -> String {
+  if (first) {
+    if (c < 0) { "-" } else { "" };
+  } else if (c < 0) {
+    " - ";
+  } else {
+    " + ";
+  };
+}
+
+type Line = Bool & String;
+
+fn append_term((first: Bool, text: String), (c: I32, i: I32, j: I32)) -> Line {
+  (.f, text ++ sign(first, c) ++ magnitude(c, i, j));
+}
+
+pub fn show(terms: Poly) -> String {
+  let .(empty, text) = lists.foldl(append_term, (.t, ""), terms);
+  if (empty) { "0" } else { text };
+}

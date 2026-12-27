@@ -1,0 +1,64 @@
+mod pulse/render;
+
+import list/core as list;
+import macros/control { macro if }
+import macros/match { macro match }
+import pulse/algebra { type Mismatch }
+import pulse/clock { type Clock }
+import pulse/cover { type Class; type Cover; fn disjoint }
+import pulse/laws { type Collision; type Verdict }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add; fn div_i32 as div }
+import testapi/fmt { fn int_to_string as decimal }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+pub op _ ++ __ { impl text.string_concat }
+
+rec(loop) fn describe(parts: Cover, period: I32, count: I32, labels: String) -> I32 & String {
+  match (list.uncons(parts)) {
+    .(part: Class, more: Cover) {
+      let .(phase, stride) = Class.get(part);
+      let label = decimal(phase) ++ "/" ++ decimal(stride);
+      let next = if (text.string_eq(labels, "")) { label } else { labels ++ " " ++ label };
+      recur describe(more, period, add(count, div(period, stride)), next);
+    };
+    .() { (count, labels) };
+  };
+}
+
+pub fn definition(name: String, formula: String, c: Clock) {
+  let .(period, _hits) = Clock.get(c);
+  let .(count, labels) = describe(disjoint(c), period, 0, "");
+  let cover = if (text.string_eq(labels, "")) { "silence"[String] } else { labels };
+  print (
+    , name
+        ++ " = "
+        ++ formula
+        ++ " | period "
+        ++ decimal(period)
+        ++ " | hits "
+        ++ decimal(count)
+        ++ " | "
+        ++ cover
+        ++ "\n"
+    );
+}
+
+fn sound(hit: Bool) -> String {
+  if (hit) { "hit" } else { "rest" };
+}
+
+fn outcome(v: Verdict) -> String {
+  match (v) {
+    .(m: Mismatch) {
+      let .(t, x, y) = Mismatch.get(m);
+      "tick " ++ decimal(t) ++ " (" ++ sound(x) ++ " vs " ++ sound(y) ++ ")";
+    };
+    .(c: Collision) { "tick " ++ decimal(Collision.get(c)) ++ " (double hit)" };
+    .() { "ok" };
+  };
+}
+
+pub fn check(label: String, v: Verdict) { print("? " ++ label ++ " -> " ++ outcome(v) ++ "\n") }

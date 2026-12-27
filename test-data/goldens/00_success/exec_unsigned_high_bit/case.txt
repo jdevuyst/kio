@@ -1,0 +1,4 @@
+Unsigned arithmetic must agree with formatting a literal of the same value
+when the high bit is set. Neither the U64 multiplication nor the U128
+addition overflows. Treating the result as signed would negate the leading
+bit's contribution at exactly those two widths.

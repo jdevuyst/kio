@@ -26,7 +26,7 @@ import library/option {
   op _ ||? _;
   op __ ?> _;
 }
-import list/core { type List; fn cons; fn nil }
+import list/core { type List; fn nil }
 import list/list { op_var [] as [* *] }
 import testapi { type Bool; type I32; type String }
 import testapi/arith { fn add; fn leq_i32; fn mul }
@@ -61,9 +61,7 @@ fn inc(n: I32) -> I32 { add(n, 1) }
 
 fn dbl(n: I32) -> I32 { mul(n, 2) }
 
-fn opt_list() -> List[Option[I32]] {
-  cons(some(1), cons(none[_], cons(some(2), cons(none[_], cons(some(3), nil[_])))));
-}
+fn opt_list() -> List[Option[I32]] { [* some(1), none[_], some(2), none[_], some(3) *] }
 
 fn int_list() -> List[I32] { [* 1, 2, 3, 4 *] }
 

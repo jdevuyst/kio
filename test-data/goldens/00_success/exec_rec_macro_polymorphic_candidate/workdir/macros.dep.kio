@@ -4,4 +4,4 @@ source {
   path "../../../../poc/macros/workdir/macros.pkg.kio";
 }
 
-rehost macros/control to testapi;
+rehost macros/types to testapi;

@@ -1,0 +1,1 @@
+Two choices underneath two wrappers still give two derivations. The error must distinguish ambiguity from a missing rule.

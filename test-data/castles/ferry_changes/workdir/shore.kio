@@ -1,0 +1,47 @@
+mod shore;
+
+import journey as j;
+import list/core as cells;
+import list/list as lists;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn leq_i32 as leq }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as same }
+
+pub type Frontier = cells.List[j.Journey];
+
+fn covers(a: j.Journey, b: j.Journey) -> Bool {
+  same(j.pier(a), j.pier(b)) && leq(j.arrival(a), j.arrival(b)) && leq(j.changes(a), j.changes(b));
+}
+
+rec(loop) fn insert(original: Frontier, earlier: Frontier, rest: Frontier, fresh: j.Journey) -> Frontier {
+  match (cells.uncons(rest)) {
+    .(next: j.Journey, later: Frontier) {
+      if (covers(next, fresh)) {
+        original;
+      } else if (leq(j.arrival(next), j.arrival(fresh))) {
+        let keep = if (covers(fresh, next)) { earlier } else { cells.cons(next, earlier) };
+        recur insert(original, keep, later, fresh);
+      } else {
+        let survivors = lists.filter(.(old) { not(covers(fresh, old)) }, rest);
+        lists.append(lists.reverse(earlier), cells.cons(fresh, survivors));
+      };
+    };
+    .() { lists.reverse(cells.cons(fresh, earlier)) };
+  };
+}
+
+pub fn offer(ashore: Frontier, fresh: j.Journey) -> Frontier {
+  insert(ashore, cells.nil[_], ashore, fresh);
+}
+
+pub fn at(ashore: Frontier, pier: String) -> Frontier {
+  lists.filter(.(arrival) { same(j.pier(arrival), pier) }, ashore);
+}
+
+pub fn transfer(ashore: Frontier, pier: String, cutoff: I32) -> j.Journey | . {
+  // At one pier, later undominated arrivals have strictly fewer changes.
+  lists.last(lists.filter(.(route) { leq(j.arrival(route), cutoff) }, at(ashore, pier)));
+}

@@ -1,0 +1,17 @@
+mod testapi/main;
+
+import macros/match { macro match }
+import testapi/iter { fn loop }
+import track/input as input;
+import track/timeline as timeline;
+
+rec(loop) fn stream(track: timeline.Track) {
+  match (input.next()) {
+    .(edit: input.Shift) { recur stream(timeline.shift(track, input.Shift.get(edit))) };
+    .(edit: input.Cue) { recur stream(timeline.cue(track, input.Cue.get(edit))) };
+    .(edit: input.Invalid) { recur stream(timeline.skip(track, input.Invalid.get(edit))) };
+    .() { timeline.finish(track) };
+  };
+}
+
+pub fn main() { stream(timeline.empty()) }

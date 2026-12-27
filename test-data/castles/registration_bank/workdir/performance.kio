@@ -1,0 +1,79 @@
+mod performance;
+
+import console as c;
+import drawknobs as d;
+import macros/control { fn not; macro if }
+import optics/optics as o;
+import testapi { type Bool; type I32; type String }
+import testapi/fmt { fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/text { fn string_concat as append }
+import valves as v;
+
+pub type Take = c.Console & v.Totals;
+
+pub fn start() -> Take {
+  print (
+    , "Two manuals | F flute 60-96, R reed 60-84 | + open, - close, ~ stay open "
+      "with new claims\n"
+    );
+  (c.start(), (0, 0, 0));
+}
+
+fn perform(take: Take, label: String, next: c.Console) -> Take {
+  let .(current, totals) = take;
+  print(label);
+  (next, v.listen(current, next, totals));
+}
+
+fn toggle(take: Take, label: String, control: o.Lens[c.Console][Bool]) -> Take {
+  let .(desk, _) = take;
+  let status = if (o.view(control, desk)) { " off"[String] } else { " on" };
+  perform(take, append(label, status), o.over(control, not, desk));
+}
+
+fn stop_name(manual: d.Manual, stop: d.Stop) -> String {
+  d.name(manual).>append(" ").>append(d.feet(stop));
+}
+
+pub fn stop(take: Take, manual: d.Manual, draw: d.Stop) -> Take {
+  let focus = o.compose_lens(c.live(), d.knob(manual, draw));
+  toggle(take, stop_name(manual, draw), focus);
+}
+
+pub fn couple(take: Take) -> Take {
+  toggle(take, "Swell to Great", o.compose_lens(c.live(), d.coupler()));
+}
+
+pub fn latch(take: Take, manual: d.Manual) -> Take {
+  toggle(take, append(d.name(manual), " latch"), c.latch(manual));
+}
+
+fn play(take: Take, manual: d.Manual, note: I32, down: Bool) -> Take {
+  let .(desk, _) = take;
+  let action = if (down) { " down "[String] } else { " up " };
+  let label = d.name(manual).>append(action).>append(number(note));
+  perform(take, label, o.set(c.key(manual, note), down, desk));
+}
+
+pub fn down(take: Take, manual: d.Manual, note: I32) -> Take { play(take, manual, note, .t) }
+
+pub fn up(take: Take, manual: d.Manual, note: I32) -> Take { play(take, manual, note, .f) }
+
+pub fn store(take: Take, p: c.Piston) -> Take {
+  let .(desk, _) = take;
+  perform(take, append("Store ", c.name(p)), c.store(desk, p));
+}
+
+pub fn revise(take: Take, p: c.Piston, manual: d.Manual, draw: d.Stop) -> Take {
+  let .(desk, _) = take;
+  let label = append("Edit ", c.name(p)).>append(" / toggle ").>append(stop_name(manual, draw));
+  perform(take, label, c.revise(desk, p, d.knob(manual, draw)));
+}
+
+pub fn recall(take: Take, p: c.Piston) -> Take {
+  let .(desk, _) = take;
+  perform(take, append("Recall ", c.name(p)), c.recall(desk, p));
+}
+
+pub fn finish(take: Take) { let .(_, totals) = take; v.report(totals) }

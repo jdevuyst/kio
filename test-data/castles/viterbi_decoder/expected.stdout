@@ -1,0 +1,13 @@
+Railway A-B-C-D | w/m/e sensors, - silent, < at A, > at D
+(empty) -> (empty)  penalty=0  optimal=1  legal=1  verified=true
+- -> A  penalty=0  optimal=2  legal=3  verified=true
+w -> A  penalty=0  optimal=1  legal=3  verified=true
+wm -> AB  penalty=1  optimal=2  legal=8  verified=true
+we -> BC  penalty=3  optimal=1  legal=6  verified=true
+wwee -> ABCC  penalty=5  optimal=4  legal=33  verified=true
+<--> -> ABCD  penalty=3  optimal=1  legal=1  verified=true
+<----> -> AAABCD  penalty=3  optimal=10  legal=13  verified=true
+<w-m-e>--m-< -> AAABCDDCBBAA  penalty=9  optimal=36  legal=494  verified=true
+> -> impossible  legal=0  verified=true
+<-> -> impossible  legal=0  verified=true
+wme>w< -> impossible  legal=0  verified=true

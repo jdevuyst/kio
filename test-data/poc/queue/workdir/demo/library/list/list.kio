@@ -12,13 +12,15 @@ import library/list/core {
   fn singleton;
   fn uncons;
 }
-import library/list/macros/control { type Bool as Control_bool; macro if }
+import library/list/macros/control { macro if }
 import library/list/macros/match { macro match }
 import library/list/macros/spine_macros { macro widen_sum }
+import library/list/macros/types { type Bool as Library_bool }
 import list/core { type List }
 import queue_host as _rehost_hbhfgfhfgffpgigphdhe;
 
-pub type Bool = Control_bool;
+/// Boolean values shared with the control library.
+pub type Bool = Library_bool;
 
 pub type I32 = _rehost_hbhfgfhfgffpgigphdhe.I32;
 

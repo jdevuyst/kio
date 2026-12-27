@@ -1,0 +1,78 @@
+mod proofs;
+
+import dict/dict as d;
+import directory { fn name }
+import edition as e;
+import folio { type Leaf; type Table; fn compare; op _ ++ __ }
+import inspection as inspect;
+import list/list as l;
+import macros/control { macro if }
+import macros/match { macro match }
+import pagination as p;
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32; fn leq_i32 }
+import testapi/fmt { fn bool_to_string; fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+
+fn place(proof: p.Proof, id: I32) -> String {
+  match (p.locate(proof, id)) {
+    .(page: I32) { "p" ++ number(page) };
+    .() { "missing" };
+  };
+}
+
+fn line(proof: p.Proof, names: Table[String], page: I32) -> String {
+  match (p.read(proof, page)) {
+    .(item: Leaf) {
+      let .(id, title, topics, links) = Leaf.get(item);
+      let tags = l.to_string(.(topic) { name(names, topic) }, topics);
+      let see = l.to_string(.(ref) { "@" ++ number(ref) ++ "=" ++ place(proof, ref) }, links);
+      "@" ++ number(id) ++ " " ++ title ++ " " ++ tags ++ " see " ++ see;
+    };
+    .() { "missing" };
+  };
+}
+
+rec(loop) fn page_list(proof: p.Proof, names: Table[String], page: I32, total: I32) {
+  print("  p" ++ number(page) ++ " " ++ line(proof, names, page) ++ "\n");
+  if (leq_i32(page, total)) { recur page_list(proof, names, add_i32(page, 1), total) } else { () };
+}
+
+pub fn show(label: String, proof: p.Proof, names: Table[String]) {
+  let total = l.length(e.order(p.edition(proof)));
+  print("\n" ++ label ++ " | " ++ number(total) ++ " pages\n");
+  page_list(proof, names, 1, total);
+  print (
+    , "  missing links "
+        ++ number(inspect.broken_links(proof))
+        ++ " | index consistent "
+        ++ bool_to_string(inspect.consistent(proof))
+        ++ "\n"
+    );
+}
+
+pub fn concordance(first: p.Proof, second: p.Proof) {
+  let before = e.pages(p.edition(first));
+  let after = e.pages(p.edition(second));
+  let retained = d.intersection(compare, before, after);
+  print("\nLeaf concordance | A | B | " ++ number(d.size(retained)) ++ " retained\n");
+  d.fold_asc (
+    , d.union(compare, before, after)
+    , ()
+    , .(_, id, item) {
+        let .(_, title, _, _) = Leaf.get(item);
+        print (
+          , "  @"
+              ++ number(id)
+              ++ " "
+              ++ title
+              ++ " | "
+              ++ place(first, id)
+              ++ " | "
+              ++ place(second, id)
+              ++ "\n"
+          );
+      }
+    );
+}

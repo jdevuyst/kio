@@ -1,0 +1,115 @@
+mod testapi/main;
+
+import fenwick as tree;
+import macros/control { macro if }
+import macros/match { macro match }
+import testapi { type I32; type String }
+import testapi/arith as math;
+import testapi/fmt { fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+
+op _ + _ { impl math.add_i32 }
+
+op _ - _ { impl math.sub_i32 }
+
+op _ <= _ { impl math.leq_i32 }
+
+op __ ++ _ { impl string_concat }
+
+lit bins = 13;
+
+lit interval = 5;
+
+fn adjust(index: tree.Index, bin: I32, delta: I32) {
+  print(" (" ++ number(bin) ++ "," ++ number(delta) ++ ")");
+  if (tree.change(index, bin, delta)) { () } else { print("!") };
+}
+
+fn address(place: tree.Location) -> String {
+  let .(bin, offset) = tree.Location.get(place);
+  number(bin) ++ "." ++ number(offset);
+}
+
+rec(loop) fn prefixes(index: tree.Index, through: I32) {
+  if (through <= bins) {
+    print(" " ++ number(tree.rank(index, through)));
+    recur prefixes(index, through + 1);
+  } else {
+    print("\n");
+  };
+}
+
+rec(loop) fn positions(index: tree.Index, ordinal: I32, last: I32) {
+  if (ordinal <= last) {
+    match (tree.locate(index, ordinal)) {
+      .(place: tree.Location) { print(" " ++ address(place)) };
+      .(_absent: .) { print(" -") };
+    };
+    recur positions(index, ordinal + 1, last);
+  } else {
+    print("\n");
+  };
+}
+
+fn report(index: tree.Index) {
+  let past = tree.rank(index, bins) + 1;
+  print("  rank[0.." ++ number(bins) ++ "]");
+  prefixes(index, 0);
+  print("  select[0.." ++ number(past) ++ "]");
+  positions(index, 0, past);
+}
+
+rec(loop) fn wrap(ordinal: I32, size: I32) -> I32 {
+  if (ordinal <= size) { ordinal } else { recur wrap(ordinal - size, size) };
+}
+
+rec(loop) fn collect(index: tree.Index, start: I32) {
+  let size = tree.rank(index, bins);
+  if (size <= 0) {
+    print("\n");
+  } else {
+    let ordinal = wrap((start + interval) - 1, size);
+    match (tree.locate(index, ordinal)) {
+      .(place: tree.Location) {
+        let .(bin, _offset) = tree.Location.get(place);
+        print(" " ++ number(ordinal) ++ "=" ++ address(place));
+        if (tree.change(index, bin, -1)) {
+          recur collect(index, ordinal);
+        } else {
+          print(" refused\n");
+        };
+      };
+      .(_absent: .) { print(" missing\n") };
+    };
+  };
+}
+
+pub fn main() {
+  let index = tree.create(bins);
+  print("Mail run, bins 1.." ++ number(bins) ++ "\n");
+  print("Arrivals (bin,delta)");
+  adjust(index, 13, 2);
+  adjust(index, 5, 2);
+  adjust(index, 1, 3);
+  adjust(index, 8, 1);
+  adjust(index, 4, 2);
+  adjust(index, 10, 4);
+  print("\n");
+  report(index);
+  print("Corrections (! rejected)");
+  adjust(index, 5, -2);
+  adjust(index, 8, 3);
+  adjust(index, 1, -3);
+  adjust(index, 6, 1);
+  adjust(index, 10, -5);
+  adjust(index, 0, 1);
+  adjust(index, 14, 1);
+  adjust(index, 13, -1);
+  print("\n");
+  report(index);
+  print("Pickup every " ++ number(interval) ++ " letters (rank=bin.offset)\n ");
+  collect(index, 1);
+  report(index);
+}

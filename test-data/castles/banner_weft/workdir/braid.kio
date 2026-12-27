@@ -1,0 +1,34 @@
+mod braid;
+
+import testapi { type String }
+import testapi/text as text;
+
+pub type Lanes = String & String & String;
+
+pub type { Frame: Lanes & Lanes { mk; get } }
+
+fn column(s: String) -> Lanes {
+  (text.string_slice(s, 0, 1), text.string_slice(s, 1, 2), text.string_slice(s, 2, 3));
+}
+
+fn reverse((a: String, b: String, c: String)) -> Lanes { (c, b, a) }
+
+pub fn pair(down: String, up: String) -> Frame { Frame.mk(column(down), reverse(column(up))) }
+
+op _ + __ { impl text.string_concat }
+
+fn append((a: String, b: String, c: String), (x: String, y: String, z: String)) -> Lanes {
+  (a + x, b + y, c + z);
+}
+
+pub fn print_on(rows: Lanes, frame: Frame) -> Lanes {
+  let .(left, right) = Frame.get(frame);
+  append(append(rows, left), right);
+}
+
+fn join((top: String, middle: String, bottom: String)) -> String { top + middle + bottom }
+
+pub fn punch(frame: Frame) -> String {
+  let .(left, right) = Frame.get(frame);
+  "[" + join(left) + join(reverse(right)) + "]";
+}

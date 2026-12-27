@@ -1,0 +1,5 @@
+mod testapi/fmt;
+
+import testapi { type F64; type String }
+
+host fn f64_to_string(value: F64) -> String;

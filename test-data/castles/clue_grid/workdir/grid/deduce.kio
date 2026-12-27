@@ -1,0 +1,133 @@
+mod grid/deduce;
+
+import grid/ops { fn same; op _ + _; op _ <= _ }
+import grid/patterns { type Catalogue; type Domain; type Pattern }
+import grid/puzzle as p;
+import macros/control { fn not; macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type State = p.Board & Catalogue;
+
+pub type Notice = I32 & p.Line & I32 & p.Board;
+
+pub type Observer = Notice -> .;
+
+pub type Status = { Conflict: p.Line } | { Stable: . };
+
+fn permits(cell: p.Cell, bit: Bool) -> Bool {
+  match (cell) {
+    .(fixed: Bool) { same(fixed, bit) };
+    .(_: .) { .t };
+  };
+}
+
+rec(loop) fn fits(puzzle: p.Puzzle, which: p.Line, board: p.Board, pattern: Pattern, i: I32) -> Bool {
+  if (a.array_len(pattern) <= i) {
+    .t;
+  } else {
+    let cell = a.array_get(board, p.address(puzzle, which, i));
+    if (permits(cell, a.array_get(pattern, i))) {
+      recur fits(puzzle, which, board, pattern, i + 1);
+    } else {
+      .f;
+    };
+  };
+}
+
+rec(loop) fn filter (
+  , puzzle: p.Puzzle
+  , which: p.Line
+  , board: p.Board
+  , src: Domain
+  , dst: Domain
+  , i: I32
+  ) -> Domain {
+  if (a.array_len(src) <= i) {
+    dst;
+  } else {
+    let pattern = a.array_get(src, i);
+    if (fits(puzzle, which, board, pattern, 0)) { a.array_push(dst, pattern) } else { () };
+    recur filter(puzzle, which, board, src, dst, i + 1);
+  };
+}
+
+rec(loop) fn unanimous(domain: Domain, offset: I32, bit: Bool, i: I32) -> Bool {
+  if (a.array_len(domain) <= i) {
+    .t;
+  } else if (same(a.array_get(a.array_get(domain, i), offset), bit)) {
+    recur unanimous(domain, offset, bit, i + 1);
+  } else {
+    .f;
+  };
+}
+
+fn resolve(board: p.Board, index: I32, domain: Domain, offset: I32) -> I32 {
+  match (a.array_get(board, index)) {
+    .(_: Bool) { 0 };
+    .(_: .) {
+      let bit = a.array_get(a.array_get(domain, 0), offset);
+      if (unanimous(domain, offset, bit, 1)) {
+        a.array_set(board, index, widen_sum(bit));
+        1;
+      } else {
+        0;
+      };
+    };
+  };
+}
+
+rec(loop) fn commit (
+  , puzzle: p.Puzzle
+  , which: p.Line
+  , board: p.Board
+  , domain: Domain
+  , offset: I32
+  , changes: I32
+  ) -> I32 {
+  if (p.length(puzzle, which) <= offset) {
+    changes;
+  } else {
+    let index = p.address(puzzle, which, offset);
+    let delta = resolve(board, index, domain, offset);
+    recur commit(puzzle, which, board, domain, offset + 1, changes + delta);
+  };
+}
+
+rec(loop) fn sweep (
+  , puzzle: p.Puzzle
+  , state: State
+  , emit: Observer
+  , pass: I32
+  , index: I32
+  , progress: I32
+  ) -> Status {
+  let .(board, book) = state;
+  if (a.array_len(book) <= index) {
+    if (progress <= 0) {
+      widen_sum(Stable.mk(()));
+    } else {
+      recur sweep(puzzle, state, emit, pass + 1, 0, 0);
+    };
+  } else {
+    let which = p.line(puzzle, index);
+    let src = a.array_get(book, index);
+    let domain = filter(puzzle, which, board, src, a.array_make_empty(), 0);
+    let count = a.array_len(domain);
+    if (count <= 0) {
+      widen_sum(Conflict.mk(which));
+    } else {
+      a.array_set(book, index, domain);
+      let changes = commit(puzzle, which, board, domain, 0, 0);
+      if (not(changes <= 0)) { emit(pass, which, count, board) } else { () };
+      recur sweep(puzzle, state, emit, pass, index + 1, progress + changes);
+    };
+  };
+}
+
+pub fn settle(puzzle: p.Puzzle, state: State, emit: Observer) -> Status {
+  sweep(puzzle, state, emit, 1, 0, 0);
+}

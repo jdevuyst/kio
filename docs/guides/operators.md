@@ -11,7 +11,8 @@ bridge {
 
 mod kiodoc;
 
-import macros/control {type Bool; macro if; macro and; op_macro _ && .__; op_macro _ || .__}
+import macros/types { type Bool }
+import macros/control { macro if; macro and; op_macro _ && .__; op_macro _ || .__ }
 
 host type Int role(i32);
 host fn add(a: Int, b: Int) -> Int;
@@ -100,8 +101,9 @@ The [specification](../../specs/language.md#operators) gives the full rule.
 The macro library defines `&&` and `||` as operator spellings of `and`
 and `or`. [Add the library](using-libraries.md#the-minimal-dependency-workflow)
 and run `kio dep fetch` at the package root. Use
-`import macros/control {type Bool; macro and; op_macro _ && .__; op_macro _ || .__}`.
-[Include `macros/control` in the bridge](../tutorials/language.md#conditionals)
+`import macros/types {type Bool}` and
+`import macros/control {macro and; op_macro _ && .__; op_macro _ || .__}`.
+[Include `macros/types` in the bridge](../tutorials/language.md#conditionals)
 and use its `Bool` for the values and predicates below.
 
 ```kio {@module}

@@ -282,13 +282,14 @@ deeper ordinary chains inside an explicit outer block can use it too.
 
 In the first example the receiver supplies the outer condition. In the
 second it supplies the inner one. Both return `value`. For a bridged module,
-[include `macros/control` in the bridge](../tutorials/language.md#conditionals)
+[include `macros/types` in the bridge](../tutorials/language.md#conditionals)
 so the host can supply `Bool`.
 
 ```kio
 mod nested_block_splices;
 
-import macros/control { type Bool; macro if }
+import macros/control { macro if }
+import macros/types { type Bool }
 
 fn outer_splice[A](value: A) -> A {
   if {

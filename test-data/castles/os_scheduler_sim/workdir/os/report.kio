@@ -87,34 +87,31 @@ rec(loop) fn process_rows(pcb: proc.Pcb, pid: I32) {
   if (leq_i32(config.proc_count(), pid)) {
     ();
   } else {
-    line (
-      , text.cat4 (
-          , text.cat4 (
-              , pid_cell(pid)
-              , text.cat("  ", text.pad_num(proc.arrive_at(pcb, pid), 6))
-              , text.cat("  ", text.pad_num(proc.finish_at(pcb, pid), 6))
-              , text.cat("  ", text.pad_num(proc.turnaround_at(pcb, pid), 4))
-              )
-          , text.cat4 (
-              , "  "
-              , text.pad_num(proc.wait_ticks_at(pcb, pid), 4)
-              , "  "
-              , text.pad_num(proc.cpu_ticks_at(pcb, pid), 3)
-              )
-          , text.cat4 (
-              , "  "
-              , text.pad_num(proc.block_ticks_at(pcb, pid), 5)
-              , "  "
-              , text.pad_num(proc.switches_at(pcb, pid), 6)
-              )
-          , text.cat4 (
-              , "  "
-              , text.pad_num(proc.faults_at(pcb, pid), 5)
-              , "  "
-              , text.pad_num(proc.hits_at(pcb, pid), 3)
-              )
-          )
+    let timeline = text.cat4 (
+      , pid_cell(pid)
+      , text.cat("  ", text.pad_num(proc.arrive_at(pcb, pid), 6))
+      , text.cat("  ", text.pad_num(proc.finish_at(pcb, pid), 6))
+      , text.cat("  ", text.pad_num(proc.turnaround_at(pcb, pid), 4))
       );
+    let wait_cpu = text.cat4 (
+      , "  "
+      , text.pad_num(proc.wait_ticks_at(pcb, pid), 4)
+      , "  "
+      , text.pad_num(proc.cpu_ticks_at(pcb, pid), 3)
+      );
+    let blocks_switches = text.cat4 (
+      , "  "
+      , text.pad_num(proc.block_ticks_at(pcb, pid), 5)
+      , "  "
+      , text.pad_num(proc.switches_at(pcb, pid), 6)
+      );
+    let faults_hits = text.cat4 (
+      , "  "
+      , text.pad_num(proc.faults_at(pcb, pid), 5)
+      , "  "
+      , text.pad_num(proc.hits_at(pcb, pid), 3)
+      );
+    line(text.cat4(timeline, wait_cpu, blocks_switches, faults_hits));
     recur process_rows(pcb, add_i32(pid, 1));
   };
 }

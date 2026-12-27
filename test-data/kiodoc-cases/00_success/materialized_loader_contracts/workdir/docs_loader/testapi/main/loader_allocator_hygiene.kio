@@ -21,6 +21,8 @@ import docs_loader/macros/match { macro match }
 import docs_loader/testapi { type String }
 import docs_loader/testapi/text { fn string_concat; fn string_eq }
 
+op _ ++ __ { impl string_concat }
+
 fn probe_image() -> Sources {
   cons (
     , (
@@ -1661,31 +1663,16 @@ fn value_binding_origin_report() -> String {
       , separate_value_type_namespaces_image()
       , "loader mixed the value and type identifier namespaces"[String]
       );
-  string_concat (
-    , ordinary_conflict
-    , string_concat (
-        , ordinary_repeat
-        , string_concat (
-            , local_ordinary
-            , string_concat (
-                , host_conflict
-                , string_concat (
-                    , host_repeat
-                    , string_concat (
-                        , local_host
-                        , string_concat (
-                            , alias_conflict
-                            , string_concat (
-                                , alias_repeat
-                                , string_concat(local_alias, separate_namespaces)
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
-    );
+  ordinary_conflict
+    ++ ordinary_repeat
+    ++ local_ordinary
+    ++ host_conflict
+    ++ host_repeat
+    ++ local_host
+    ++ alias_conflict
+    ++ alias_repeat
+    ++ local_alias
+    ++ separate_namespaces;
 }
 
 fn remaining_type_binding_origin_report() -> String {

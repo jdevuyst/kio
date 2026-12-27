@@ -1,0 +1,39 @@
+mod walk;
+
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import testapi { type Array; type Bool; type I32 }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as le }
+import testapi/array { fn array_make_empty as empty; fn array_push as push }
+import testapi/iter { fn loop }
+
+pub fn less(a: I32, b: I32) -> Bool { not(le(b, a)) }
+
+pub fn same(a: I32, b: I32) -> Bool { le(a, b) && le(b, a) }
+
+rec(loop) fn visit(i: I32, stop: I32, action: I32 -> .) {
+  if (less(i, stop)) { action(i); recur visit(add(i, 1), stop, action) } else { () };
+}
+
+pub fn indices(n: I32, action: I32 -> .) { visit(0, n, action) }
+
+pub fn tabulate[A](n: I32, value: I32 -> A) -> Array[A] {
+  let result = empty[A]();
+  indices(n, .(i) { push(result, value(i)) });
+  result;
+}
+
+rec(loop) fn seek(i: I32, stop: I32, accept: I32 -> Bool) -> I32 {
+  if (less(i, stop) && not(accept(i))) { recur seek(add(i, 1), stop, accept) } else { i };
+}
+
+pub fn first(n: I32, accept: I32 -> Bool) -> I32 { seek(0, n, accept) }
+
+pub fn every(n: I32, accept: I32 -> Bool) -> Bool {
+  same(n, first(n, .(i) { not(accept(i)) }));
+}
+
+rec(loop) fn accumulate(n: I32, term: I32 -> I32, i: I32, sum: I32) -> I32 {
+  if (less(i, n)) { recur accumulate(n, term, add(i, 1), add(sum, term(i))) } else { sum };
+}
+
+pub fn total(n: I32, term: I32 -> I32) -> I32 { accumulate(n, term, 0, 0) }

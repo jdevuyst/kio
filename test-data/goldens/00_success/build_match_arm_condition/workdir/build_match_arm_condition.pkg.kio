@@ -45,7 +45,7 @@ build {
 }
 
 bridge {
-  macros/control;
+  macros/types;
   api;
   macros/testapi;
 }

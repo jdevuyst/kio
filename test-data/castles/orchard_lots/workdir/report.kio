@@ -1,0 +1,74 @@
+mod report;
+
+import frontier as f;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import numbers { op _ + _; op _ < _; op _ == _ }
+import orchard as o;
+import plans as p;
+import replay as r;
+import testapi { type Array; type I32; type String }
+import testapi/array { fn array_get as get; fn array_len as len }
+import testapi/fmt { fn bool_to_string as truth; fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+op _ ++ __ { impl text.string_concat }
+
+fn name(lots: Array[o.Lot], i: I32) -> String {
+  get(lots, i).>select { o.Name.get };
+}
+
+rec(loop) fn route(lots: Array[o.Lot], jobs: Array[o.Work], i: I32) {
+  if (i < len(lots)) {
+    match (get(jobs, i)) {
+      .(_rest: o.Fallow) { () };
+      .(_graft: o.Graft) { print(" " ++ name(lots, i) ++ "-G") };
+      .(_pipe: o.Pipe) { print(" " ++ name(lots, i) ++ "-P") };
+    };
+    recur route(lots, jobs, i + 1);
+  } else {
+    print("\n");
+  };
+}
+
+rec(loop) fn frequencies(lots: Array[o.Lot], counts: r.Counts, i: I32) {
+  if (i < len(lots)) {
+    let .(grafts, pipes) = get(counts, i);
+    if (0 < (grafts + pipes)) {
+      print(" " ++ name(lots, i) ++ "=" ++ number(grafts) ++ "/" ++ number(pipes));
+    } else {
+      ();
+    };
+    recur frequencies(lots, counts, i + 1);
+  } else {
+    print("\n");
+  };
+}
+
+fn outcome(lots: Array[o.Lot], offers: p.Offers, review: r.Review) {
+  let .(crates, count, _menu) = p.Offers.get(offers);
+  let .(ok, pick, counts) = review;
+  let .(days, jobs) = pick.>select { r.Days.get; r.Jobs.get };
+  print (
+    , " crates=" ++ number(crates) ++ " plans=" ++ number(count) ++ " replay=" ++ truth(ok) ++ "\n"
+    );
+  print("  crew " ++ number(days) ++ "d");
+  if (days == 0) { print(" idle") } else { () };
+  route(lots, jobs, 0);
+  print("  G/P");
+  if ((days == 0) && (count == 1)) { print(" none\n") } else { frequencies(lots, counts, 0) };
+}
+
+pub fn season(label: String, lots: Array[o.Lot], rules: Array[o.Rule], maximum: I32) -> I32 -> . {
+  let row = f.solve(lots, rules, maximum);
+  .(limit) {
+    print(label ++ " limit=" ++ number(limit) ++ "d");
+    match (get(row, limit)) {
+      .(offers: p.Offers) { outcome(lots, offers, r.review(lots, rules, limit, offers)) };
+      .() { print(" infeasible\n") };
+    };
+  };
+}

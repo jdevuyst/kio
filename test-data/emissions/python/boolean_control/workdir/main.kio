@@ -1,13 +1,7 @@
 mod main;
 
-import macros/control {
-  type Bool;
-  fn not;
-  macro and;
-  macro or;
-  op_macro _ && .__;
-  op_macro _ || .__;
-}
+import macros/control { fn not; macro and; macro or; op_macro _ && .__; op_macro _ || .__ }
+import macros/types { type Bool }
 
 host fn condition() -> Bool;
 

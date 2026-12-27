@@ -1,0 +1,91 @@
+mod itinerary;
+
+import journey as j;
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import scan as scan;
+import testapi { type I32; type String }
+import testapi/arith { fn div_i32 as div; fn lt_i32 as lt; fn mod_i32 as rem; fn sub_i32 as sub }
+import testapi/fmt { fn int_to_string as number }
+import testapi/io { fn print }
+import testapi/text as text;
+import timetable as t;
+
+op _ ++ __ { impl text.string_concat }
+
+fn padded(n: I32) -> String {
+  if (lt(n, 10)) { "0" ++ number(n) } else { number(n) };
+}
+
+fn clock(minute: I32) -> String { padded(div(minute, 60)) ++ ":" ++ padded(rem(minute, 60)) }
+
+fn duration(minutes: I32) -> String { number(minutes) ++ "m" }
+
+fn instruction(action: j.Action, minimum: I32) -> String {
+  match (action) {
+    .(board: j.Board) { "board after " ++ duration(j.Board.get(board)) };
+    .(stay: j.Stay) { "stay aboard " ++ duration(j.Stay.get(stay)) };
+    .(change: j.Change) {
+      let wait = j.Change.get(change);
+      "change in " ++ duration(wait) ++ " (" ++ duration(sub(wait, minimum)) ++ " spare)";
+    };
+  };
+}
+
+fn describe(step: j.Step, minimum: I32) -> String {
+  let .(leg, action) = step;
+  let .(boat, from, depart, to, arrival) =
+    leg.>select { t.Boat.get; t.Depart_from.get; t.Leaves.get; t.Arrive_at.get; t.Docks.get };
+  "    "
+    ++ instruction(action, minimum)
+    ++ " | "
+    ++ boat
+    ++ " | "
+    ++ from
+    ++ " "
+    ++ clock(depart)
+    ++ " -> "
+    ++ to
+    ++ " "
+    ++ clock(arrival)
+    ++ "\n";
+}
+
+fn route(ride: j.Journey, ready: I32, minimum: I32) -> String {
+  let header =
+    "  arrive "
+      ++ clock(j.arrival(ride))
+      ++ " | changes "
+      ++ number(j.changes(ride))
+      ++ " | elapsed "
+      ++ duration(sub(j.arrival(ride), ready))
+      ++ "\n";
+  lists.foldl(.(lines, step) { lines ++ describe(step, minimum) }, header, j.steps(ride));
+}
+
+pub fn show(table: t.Schedule, request: t.Request) {
+  let .(from, to, ready, minimum) =
+    request.>select { t.Origin.get; t.Destination.get; t.Ready.get; t.Minimum_change.get };
+  print (
+    , from
+        ++ " -> "
+        ++ to
+        ++ " | ready "
+        ++ clock(ready)
+        ++ " | minimum change "
+        ++ duration(minimum)
+        ++ "\n"
+    );
+  if (text.string_eq(from, to)) {
+    print("  already there\n");
+  } else {
+    let options = scan.journeys(table, request);
+    if (lists.null(options)) {
+      print("  no journey\n");
+    } else {
+      lists.foldl(.(_unit, ride) { print(route(ride, ready, minimum)) }, (), options);
+    };
+  };
+}

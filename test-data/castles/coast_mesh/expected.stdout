@@ -1,0 +1,18 @@
+tide 1   13x8   land=53 islands=1 lakes=2
+  island1/sea  (1,1) EEEEEEENNNEESSEEEENNNNWWSWNENNNWWWWSEEESWSSWWNNNWWWWWNWWSSSSSSSS  perimeter=64 area=75 turn=4
+  island1/lake1  (2,2) NNNNNEEEEESSSSSWWNNNWWSSESWW  perimeter=28 area=-20 turn=-4
+  island1/lake2  (11,3) NEESWW  perimeter=6 area=-2 turn=-4
+  total perimeter=98 area=53 euler=-1 verified=true
+tide 2   13x8   land=50 islands=3 lakes=2
+  island1/sea  (1,1) EEEEEEENNNNNNNWWWWWNWWSSSSSSSS  perimeter=30 area=51 turn=4
+  island1/lake1  (2,2) NNNNNEEEEESSSSSWWWWW  perimeter=20 area=-25 turn=-4
+  island2/sea  (10,2) EEEENNNNWWSWNENNNWWWWSEEESWSSSSS  perimeter=32 area=22 turn=4
+  island3/lake1  (3,3) EENNWWSS  perimeter=8 area=4 turn=4
+  island2/lake2  (11,3) NEESWW  perimeter=6 area=-2 turn=-4
+  total perimeter=96 area=50 euler=1 verified=true
+tide 3   13x8   land=47 islands=3 lakes=1
+  island1/sea  (1,1) EEENWWNNNNNEEEEESSSSSWWSEEENNNNNNNWWWWWNWWSSSSSSSS  perimeter=50 area=25 turn=4
+  island2/sea  (10,2) EEEENNNNWWSWNENNNWWWSEESWSSSSS  perimeter=30 area=21 turn=4
+  island3/sea  (3,3) ENENWWSS  perimeter=8 area=3 turn=4
+  island2/lake1  (11,3) NEESWW  perimeter=6 area=-2 turn=-4
+  total perimeter=94 area=47 euler=2 verified=true

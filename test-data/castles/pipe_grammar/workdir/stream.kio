@@ -1,0 +1,99 @@
+mod stream;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import syntax as s;
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32 }
+import testapi/io { fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq }
+
+pub type Token =
+  | { Word: String }
+  | { Infix: s.Link }
+  | { Left: . }
+  | { Right: . }
+  | { Bang: . }
+  | { Weight: . }
+  | { Break: . }
+  | { Blank: . }
+  | { Eof: . }
+  ;
+
+fn classify(word: String) -> Token {
+  if (string_eq(word, "|")) {
+    Infix.mk(s.Pipe.mk(()).>widen_sum).>widen_sum;
+  } else if (string_eq(word, "&&")) {
+    Infix.mk(s.Then.mk(()).>widen_sum).>widen_sum;
+  } else if (string_eq(word, "||")) {
+    Infix.mk(s.Fallback.mk(()).>widen_sum).>widen_sum;
+  } else if (string_eq(word, "(")) {
+    Left.mk(()).>widen_sum;
+  } else if (string_eq(word, ")")) {
+    Right.mk(()).>widen_sum;
+  } else if (string_eq(word, "!")) {
+    Bang.mk(()).>widen_sum;
+  } else if (string_eq(word, "@")) {
+    Weight.mk(()).>widen_sum;
+  } else if (string_eq(word, ";")) {
+    Break.mk(()).>widen_sum;
+  } else if (string_eq(word, "")) {
+    Blank.mk(()).>widen_sum;
+  } else {
+    Word.mk(word).>widen_sum;
+  };
+}
+
+pub fn spelling(token: Token) -> String {
+  match (token) {
+    .(w: Word) { Word.get(w) };
+    .(i: Infix) { s.symbol(Infix.get(i)) };
+    .(_l: Left) { "(" };
+    .(_r: Right) { ")" };
+    .(_b: Bang) { "!" };
+    .(_w: Weight) { "@" };
+    .(_separator: Break) { ";" };
+    .(_blank: Blank) { "<blank>" };
+    .(_e: Eof) { "<end>" };
+  };
+}
+
+pub type Cursor = I32 & Token;
+
+pub fn read(line: I32) -> Cursor {
+  match (read_ascii_line()) {
+    .(word: String) { (line, classify(word)) };
+    .() { (line, Eof.mk(()).>widen_sum) };
+  };
+}
+
+pub fn line(cursor: Cursor) -> I32 { let .(number, _) = cursor; number }
+
+pub fn token(cursor: Cursor) -> Token { let .(_, current) = cursor; current }
+
+pub fn next(cursor: Cursor) -> Cursor { read(add_i32(line(cursor), 1)) }
+
+pub fn at_end(cursor: Cursor) -> Bool {
+  match (token(cursor)) {
+    .(_e: Eof) { .t };
+    .() { .f };
+  };
+}
+
+pub fn boundary(cursor: Cursor) -> Bool {
+  match (token(cursor)) {
+    .(_e: Eof) { .t };
+    .(_b: Break) { .t };
+    .() { .f };
+  };
+}
+
+pub rec(loop) fn recover(cursor: Cursor) -> Cursor {
+  match (token(cursor)) {
+    .(_e: Eof) { cursor };
+    .(_b: Break) { next(cursor) };
+    .() { recur recover(next(cursor)) };
+  };
+}

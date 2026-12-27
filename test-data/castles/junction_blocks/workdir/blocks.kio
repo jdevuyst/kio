@@ -1,0 +1,163 @@
+mod blocks;
+
+import macros/control { fn not; macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import network as net;
+import numbers { fn least; op _ + _; op _ < _; op _ <= _; op _ == _ }
+import testapi { type Array; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_pop_back as pop;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+pub type Block = { Lines: Array[I32]; Sites: Array[I32] };
+
+type { Frame: I32 & I32 & I32 }
+
+type Search = {
+  First: Array[I32];
+  Low: Array[I32];
+  Open: Array[I32];
+  Stamp: Array[I32];
+  Closed: Array[Block];
+};
+
+fn include(site: I32, sites: Array[I32], stamp: Array[I32], id: I32) {
+  if (get(stamp, site) == id) { () } else { set(stamp, site, id); push(sites, site) };
+}
+
+rec(loop) fn extract (
+  , graph: net.Graph
+  , open: Array[I32]
+  , bottom: I32
+  , lines: Array[I32]
+  , sites: Array[I32]
+  , stamp: Array[I32]
+  , id: I32
+  ) {
+  match (pop(open)) {
+    .(edge: I32) {
+      let .(a, b) = net.endpoints(graph, edge);
+      push(lines, edge);
+      include(a, sites, stamp, id);
+      include(b, sites, stamp, id);
+      if (edge == bottom) {
+        ();
+      } else {
+        recur extract(graph, open, bottom, lines, sites, stamp, id);
+      };
+    };
+    .() { () };
+  };
+}
+
+fn finish(graph: net.Graph, search: Search, site: I32, incoming: I32) {
+  let parent = net.other(graph, incoming, site);
+  let .(first, low) = search.>select { First.get; Low.get };
+  let reach = get(low, site);
+  set(low, parent, least(get(low, parent), reach));
+  if (get(first, parent) <= reach) {
+    let .(open, stamp, closed) = search.>select { Open.get; Stamp.get; Closed.get };
+    let lines = empty[I32]();
+    let sites = empty[I32]();
+    extract(graph, open, incoming, lines, sites, stamp, len(closed));
+    push(closed, (lines.>Lines.mk, sites.>Sites.mk));
+  } else {
+    ();
+  };
+}
+
+fn enter(search: Search, stack: Array[Frame], site: I32, edge: I32, time: I32) {
+  let .(first, low) = search.>select { First.get; Low.get };
+  set(first, site, time);
+  set(low, site, time);
+  push(stack, Frame.mk(site, edge, 0));
+}
+
+fn examine(graph: net.Graph, search: Search, stack: Array[Frame], site: I32, edge: I32, time: I32) -> I32 {
+  let .(first, low, open) = search.>select { First.get; Low.get; Open.get };
+  let next = net.other(graph, edge, site);
+  let seen = get(first, next);
+  if (seen < 0) {
+    push(open, edge);
+    enter(search, stack, next, edge, time);
+    time + 1;
+  } else {
+    if (seen < get(first, site)) {
+      push(open, edge);
+      set(low, site, least(get(low, site), seen));
+    } else {
+      ();
+    };
+    time;
+  };
+}
+
+rec(loop) fn walk(graph: net.Graph, search: Search, stack: Array[Frame], time: I32) -> I32 {
+  match (pop(stack)) {
+    .(frame: Frame) {
+      let .(site, incoming, cursor) = frame.>Frame.get;
+      let links = net.at(graph, site);
+      if (cursor < len(links)) {
+        push(stack, Frame.mk(site, incoming, cursor + 1));
+        let edge = get(links, cursor);
+        // A different pipe to the parent is a back edge.
+        let clock = if (edge == incoming) {
+          time;
+        } else {
+          examine(graph, search, stack, site, edge, time);
+        };
+        recur walk(graph, search, stack, clock);
+      } else {
+        if (incoming < 0) { () } else { finish(graph, search, site, incoming) };
+        recur walk(graph, search, stack, time);
+      };
+    };
+    .() { time };
+  };
+}
+
+rec(loop) fn components(graph: net.Graph, search: Search, root: I32, time: I32) {
+  if (root < net.size(graph)) {
+    let first = search.>select { First.get };
+    let clock = if (not(get(first, root) < 0)) {
+      time;
+    } else {
+      let stack = empty[Frame]();
+      enter(search, stack, root, -1, time);
+      if (len(net.at(graph, root)) == 0) {
+        let sites = filled(1, root);
+        let blocks = search.>select { Closed.get };
+        push(blocks, (Lines.mk(empty()), sites.>Sites.mk));
+      } else {
+        ();
+      };
+      walk(graph, search, stack, time + 1);
+    };
+    recur components(graph, search, root + 1, clock);
+  } else {
+    ();
+  };
+}
+
+pub fn partition(graph: net.Graph) -> Array[Block] {
+  let n = net.size(graph);
+  let closed = empty[Block]();
+  let search =
+    (
+      , First.mk(filled(n, -1))
+      , Low.mk(filled(n, -1))
+      , Open.mk(empty())
+      , Stamp.mk(filled(n, -1))
+      , closed.>Closed.mk
+      );
+  components(graph, search, 0, 0);
+  closed;
+}

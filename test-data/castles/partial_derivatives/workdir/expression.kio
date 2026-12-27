@@ -1,0 +1,67 @@
+mod expression;
+
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32 }
+import testapi/iter { fn loop }
+
+pub rec type Expr =
+  | { X: . }
+  | { Y: . }
+  | { Number: I32 }
+  | { Plus: Expr & Expr }
+  | { Minus: Expr & Expr }
+  | { Times: Expr & Expr }
+  | { Power: Expr & I32 }
+  ;
+
+pub fn x() -> Expr { widen_sum(X.mk(()))[Expr] }
+
+pub fn y() -> Expr { widen_sum(Y.mk(()))[Expr] }
+
+pub fn number(n: I32) -> Expr { widen_sum(Number.mk(n))[Expr] }
+
+pub fn plus(u: Expr, v: Expr) -> Expr { widen_sum(Plus.mk(u, v))[Expr] }
+
+pub fn minus(u: Expr, v: Expr) -> Expr { widen_sum(Minus.mk(u, v))[Expr] }
+
+pub fn times(u: Expr, v: Expr) -> Expr { widen_sum(Times.mk(u, v))[Expr] }
+
+pub fn power(u: Expr, n: I32) -> Expr { widen_sum(Power.mk(u, n))[Expr] }
+
+pub op _ + _ { impl plus }
+
+pub op _ - _ { impl minus }
+
+pub op _ * _ { impl times }
+
+pub op _ ^ _ { impl power }
+
+pub type Binary[A] = (A & A) -> A;
+
+pub type Algebra[A] = A & A & (I32 -> A) & Binary[A] & Binary[A] & Binary[A] & ((A & I32) -> A);
+
+pub rec(loop) fn fold[A](tree: Expr, algebra: Algebra[A]) -> A {
+  let .(vx, vy, literal, add, subtract, multiply, raise) = algebra;
+  match (tree) {
+    .(_: X) { vx };
+    .(_: Y) { vy };
+    .(c: Number) { literal(Number.get(c)) };
+    .(sum: Plus) {
+      let .(u, v) = Plus.get(sum);
+      add(recur(cont) fold(u, algebra), recur(cont) fold(v, algebra));
+    };
+    .(difference: Minus) {
+      let .(u, v) = Minus.get(difference);
+      subtract(recur(cont) fold(u, algebra), recur(cont) fold(v, algebra));
+    };
+    .(product: Times) {
+      let .(u, v) = Times.get(product);
+      multiply(recur(cont) fold(u, algebra), recur(cont) fold(v, algebra));
+    };
+    .(power_node: Power) {
+      let .(u, n) = Power.get(power_node);
+      raise(recur(cont) fold(u, algebra), n);
+    };
+  };
+}

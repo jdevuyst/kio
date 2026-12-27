@@ -1,0 +1,47 @@
+mod planning;
+
+import catalog as c;
+import dict/dict as d;
+import explosion as e;
+import inventory as inv;
+import list/core { type List }
+import list/list as lists;
+import numbers { op _ + __ }
+import report as report;
+import result/result as r;
+import sourcing as s;
+import testapi { type I32 }
+
+type Ledger = e.State & s.Invoice & I32;
+
+type Proposal = e.State & s.Invoice;
+
+fn reprice(state: e.State) -> r.Result[Proposal][c.Failure] {
+  let .(_, orders) = state;
+  r.map(.(invoice: s.Invoice) { (state, invoice) }, s.quote(orders));
+}
+
+fn process(catalog: c.Catalog, ledger: Ledger, order: c.Order) -> Ledger {
+  let .(state, previous, count) = ledger;
+  let proposal = r.bind(e.apply(catalog, order, state), reprice);
+  r.fold (
+    , .(revised: e.State, invoice: s.Invoice) {
+        report.accepted(order, previous, invoice);
+        (revised, invoice, count + 1);
+      }
+    , .(problem: c.Failure) { report.rejected(order, problem); ledger }
+    , proposal
+    );
+}
+
+pub fn run(catalog: c.Catalog, stock: inv.Stock, orders: List[c.Order]) {
+  let .(start: Ledger) = ((inv.open(stock), d.empty[_][_]), s.blank(), 0);
+  let .((book, _), bill, count) =
+    lists.foldl (
+      , .(ledger: Ledger, order: c.Order) { process(catalog, ledger, order) }
+      , start
+      , orders
+      );
+  report.movements(book, count);
+  report.invoice(bill);
+}

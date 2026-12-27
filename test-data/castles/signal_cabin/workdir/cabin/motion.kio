@@ -1,0 +1,160 @@
+mod cabin/motion;
+
+import cabin/frame { op __ ++ _ }
+import cabin/route as r;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/arith as a;
+import testapi/fmt { fn int_to_string }
+
+pub type Phase =
+  | { Ready: . }
+  | { Wind: I32 }
+  | { Unwind: I32 }
+  | { Enter: r.Section }
+  | { Across: r.Section & r.Section }
+  | { Leave: r.Section }
+  | { Dry: r.Section & I32 }
+  | { Home: . }
+  ;
+
+pub type Train = { Engine: String; Outward: r.Card; Inward: r.Card; Returning: Bool; Motion: Phase };
+
+fn idle() -> Motion { Motion.mk(widen_sum(Ready.mk(()))) }
+
+pub fn roster(engine: String, first: r.Card, last: r.Card) -> Train {
+  (Engine.mk(engine), Outward.mk(first), Inward.mk(last), Returning.mk(.f), idle());
+}
+
+pub fn card(train: Train) -> r.Card {
+  if (train.>select { Returning.get }) {
+    train.>select { Inward.get };
+  } else {
+    train.>select { Outward.get };
+  };
+}
+
+pub fn score(train: Train) -> I32 {
+  match (train.>select { Motion.get }) {
+    .(_home: Home) { 2 };
+    .() {
+      if (train.>select { Returning.get }) { 1 } else { 0 };
+    };
+  };
+}
+
+pub fn wind(train: Train) -> Train {
+  let beats = card(train).>select { r.Approach.get };
+  train.>with { Motion.mk(widen_sum(Wind.mk(beats))) };
+}
+
+pub fn cancel(train: Train) -> Train {
+  let beats = card(train).>select { r.Drying.get };
+  train.>with { Motion.mk(widen_sum(Unwind.mk(beats))) };
+}
+
+pub fn held(train: Train) -> r.Section | . {
+  let path = card(train).>select { r.Path.get };
+  match (train.>select { Motion.get }) {
+    .(_wind: Wind) { widen_sum(path) };
+    .(_unwind: Unwind) { widen_sum(path) };
+    .(coming: Enter) { widen_sum(coming.>Enter.get) };
+    .(rolling: Across) { let .(wagon, _) = rolling.>Across.get; widen_sum(wagon) };
+    .(leaving: Leave) { widen_sum(leaving.>Leave.get) };
+    .(dry: Dry) { let .(end, _) = dry.>Dry.get; widen_sum(end) };
+    .() { widen_sum(()) };
+  };
+}
+
+fn follow(head: r.Section) -> Motion {
+  match (r.next(head)) {
+    .(ahead: r.Section) { Motion.mk(widen_sum(Across.mk(head, ahead))) };
+    .() { Motion.mk(widen_sum(Leave.mk(head))) };
+  };
+}
+
+fn tick(phase: Phase, current: r.Card) -> Motion {
+  match (phase) {
+    .(spring: Wind) {
+      let beats = spring.>Wind.get;
+      if (a.lt_i32(1, beats)) {
+        Motion.mk(widen_sum(Wind.mk(a.sub_i32(beats, 1))));
+      } else {
+        Motion.mk(widen_sum(Enter.mk(current.>select { r.Path.get })));
+      };
+    };
+    .(release: Unwind) {
+      let beats = release.>Unwind.get;
+      if (a.lt_i32(1, beats)) {
+        Motion.mk(widen_sum(Unwind.mk(a.sub_i32(beats, 1))));
+      } else {
+        idle();
+      };
+    };
+    .(coming: Enter) { follow(coming.>Enter.get) };
+    .(rolling: Across) { let .(_, head) = rolling.>Across.get; follow(head) };
+    .(leaving: Leave) {
+      let wait = current.>select { r.Drying.get };
+      Motion.mk(widen_sum(Dry.mk(leaving.>Leave.get, wait)));
+    };
+    .(dry: Dry) {
+      let .(end, beats) = dry.>Dry.get;
+      if (a.lt_i32(1, beats)) {
+        Motion.mk(widen_sum(Dry.mk(end, a.sub_i32(beats, 1))));
+      } else {
+        Motion.mk(widen_sum(Home.mk(())));
+      };
+    };
+    .() { Motion.mk(phase) };
+  };
+}
+
+pub fn advance(train: Train) -> Train {
+  let next = tick(train.>select { Motion.get }, card(train));
+  match (next.>Motion.get) {
+    .(_home: Home) {
+      if (train.>select { Returning.get }) {
+        train.>with { next };
+      } else {
+        train.>with { Returning.mk(.t); idle() };
+      };
+    };
+    .() {
+      train.>with { next };
+    };
+  };
+}
+
+fn position(phase: Phase) -> String {
+  match (phase) {
+    .(_ready: Ready) { "ready" };
+    .(spring: Wind) { "wind " ++ int_to_string(spring.>Wind.get) };
+    .(release: Unwind) { "unwind " ++ int_to_string(release.>Unwind.get) };
+    .(coming: Enter) { "->" ++ r.label(coming.>Enter.get) };
+    .(rolling: Across) {
+      let .(wagon, head) = rolling.>Across.get;
+      r.label(wagon) ++ ">" ++ r.label(head);
+    };
+    .(leaving: Leave) { r.label(leaving.>Leave.get) ++ ">-" };
+    .(dry: Dry) {
+      let .(end, beats) = dry.>Dry.get;
+      "dry " ++ r.label(end) ++ " " ++ int_to_string(beats);
+    };
+    .(_home: Home) { "home" };
+  };
+}
+
+pub fn display(train: Train) -> String {
+  let .(engine, phase) = train.>select { Engine.get; Motion.get };
+  let status =
+    match (phase) {
+      .(_home: Home) { position(phase) };
+      .() {
+        card(train).>select { r.Title.get } ++ " " ++ position(phase);
+      };
+    };
+  engine ++ " " ++ status;
+}

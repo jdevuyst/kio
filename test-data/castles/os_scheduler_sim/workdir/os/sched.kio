@@ -269,5 +269,8 @@ rec(loop) fn tick_loop (
 /// Run to completion. Yields the ticks the run took and the ticks on which no
 /// process was runnable.
 pub fn simulate(pcb: proc.Pcb, mem: memory.Mem, q: queue.Queues, programs: Array[Array[Phase]]) ->
-  I32 & I32
-   { tick_loop(pcb, mem, q, programs, 0, 0, config.nothing(), 0, 0) }
+  & I32
+  & I32
+  {
+  tick_loop(pcb, mem, q, programs, 0, 0, config.nothing(), 0, 0);
+}

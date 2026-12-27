@@ -1,0 +1,86 @@
+Window railway | home by 23
+@0 up - | Amber sun ready | Blue moon ready
+snow -> blocked - finish sun first
+sun -> blocked - gate needs pin up
+lamp -> blocked - needs pin up
+?sun -> move pin bolt lamp
+pin -> up
+oak -> blocked - needs pin down
+bolt -> up
+lamp -> up
+sun -> Amber winding 2
+@1 up pin bolt lamp | Amber sun wind 1 | Blue moon ready
+sun -> cancelled, unwind 2
+moon -> blocked - Amber holds star
+lamp -> blocked - Amber holds star
+@2 up pin bolt lamp | Amber sun unwind 1 | Blue moon ready
+sun -> blocked - Amber sun unwind 1
+@3 up pin bolt lamp | Amber sun ready | Blue moon ready
+?moon -> move lamp bolt fir bolt lamp
+sun -> Amber winding 2
+sunny -> blocked - unknown command
+0 -> blocked - beats must be 1 to 9
+@4 up pin bolt lamp | Amber sun wind 1 | Blue moon ready
+@5 up pin bolt lamp | Amber sun ->gate | Blue moon ready
+sun -> blocked - Amber sun ->gate
+moon -> blocked - Amber holds star
+@6 up pin bolt lamp | Amber sun gate>star | Blue moon ready
+moon -> blocked - Amber holds star
+@7 up pin bolt lamp | Amber sun star>inlet | Blue moon ready
+?moon -> blocked - Amber holds star
+@8 up pin bolt lamp | Amber sun inlet>sky | Blue moon ready
+moon -> blocked - pine needs fir up
+?moon -> move lamp bolt fir bolt lamp
+lamp -> down
+bolt -> down
+fir -> up
+bolt -> up
+lamp -> up
+moon -> Blue winding 1
+@9 up fir pin bolt lamp | Amber sun sky>pier | Blue moon ->pine
+bolt -> blocked - Blue holds pine
+@10 up fir pin bolt lamp | Amber sun pier>- | Blue moon pine>star
+@11 up fir pin bolt lamp | Amber sun dry pier 2 | Blue moon star>barn
+lamp -> blocked - Blue holds star
+@12 up fir pin bolt lamp | Amber sun dry pier 1 | Blue moon barn>mill
+?snow -> blocked - finish sun first
+@13 up fir pin bolt lamp | Amber snow ready | Blue moon mill>-
+sun -> blocked - trip complete
+?snow -> move lamp pin oak pin lift
+lamp -> down
+pin -> down
+oak -> up
+pin -> up
+lift -> up
+?snow -> ready
+snow -> Amber winding 2
+?moss -> blocked - finish moon first
+@14 up oak fir pin bolt lift | Amber snow wind 1 | Blue moon dry mill 1
+@15 up oak fir pin bolt lift | Amber snow ->pier | Blue moss ready
+?moss -> move bolt fir bolt lamp
+bolt -> down
+fir -> down
+bolt -> up
+lamp -> up
+moss -> Blue winding 1
+@16 up oak pin bolt lamp lift | Amber snow pier>inlet | Blue moss ->mill
+@17 up oak pin bolt lamp lift | Amber snow inlet>hill | Blue moss mill>barn
+lift -> blocked - Amber holds hill
+@18 up oak pin bolt lamp lift | Amber snow hill>gate | Blue moss barn>star
+lift -> blocked - Amber holds hill
+lamp -> blocked - Blue holds star
+@19 up oak pin bolt lamp lift | Amber snow gate>- | Blue moss star>pine
+@20 up oak pin bolt lamp lift | Amber snow dry gate 1 | Blue moss pine>-
+lamp -> down
+lift -> down
+pin -> blocked - Amber holds gate
+@21 up oak pin bolt | Amber home | Blue moss dry pine 2
+pin -> down
+oak -> down
+bolt -> blocked - Blue holds pine
+@22 up bolt | Amber home | Blue moss dry pine 1
+bolt -> blocked - Blue holds pine
+@23 up bolt | Amber home | Blue home
+bolt -> down
+@23 up - | Amber home | Blue home
+Curtain @23 | trips 4/4 | win

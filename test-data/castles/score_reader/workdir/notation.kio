@@ -1,0 +1,54 @@
+mod notation;
+
+import list/core { type List }
+import list/list as lists;
+import list/list { op_var [] }
+import macros/match { macro match }
+import testapi { type I32; type String }
+import testapi/arith as arithmetic;
+import testapi/fmt { fn int_to_string as decimal }
+import testapi/text as text;
+
+pub op _ ++ __ { impl text.string_concat }
+
+pub op _ + _ { impl arithmetic.add_i32 }
+
+pub op _ - _ { impl arithmetic.sub_i32 }
+
+pub op _ * _ { impl arithmetic.mul_i32 }
+
+pub op _ < _ { impl arithmetic.lt_i32 }
+
+pub op _ <= _ { impl arithmetic.leq_i32 }
+
+pub type { Problem: String }
+
+pub fn at(line: I32, message: String) -> Problem {
+  Problem.mk("line " ++ decimal(line) ++ " - " ++ message);
+}
+
+pub type Command =
+  | { Note: I32 & I32 }
+  | { Rest: I32 }
+  | { Hold: I32 }
+  | { Bar: . }
+  | { Tempo: I32 }
+  | { Repeat: I32 }
+  | { Shift: I32 }
+  | { End: . }
+  ;
+
+pub type Instruction = I32 & Command;
+
+pub type Tape = List[Instruction];
+
+fn chromatic() -> List[String] { ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] }
+
+pub fn pitch_class(name: String) -> I32 | . { lists.index_of(text.string_eq, name, chromatic()) }
+
+pub fn pitch_name(key: I32) -> String {
+  match (lists.at(arithmetic.mod_i32(key, 12), chromatic())) {
+    .(letter: String) { letter ++ decimal(arithmetic.div_i32(key, 12) - 1) };
+    .() { "MIDI " ++ decimal(key) };
+  };
+}

@@ -1,0 +1,8 @@
+dep dict;
+
+source {
+  path "../../../poc/dict/workdir/dict.pkg.kio";
+}
+
+rehost dict/dict to bindings;
+rehost dict/macros/types to testapi;

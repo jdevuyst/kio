@@ -1,0 +1,31 @@
+mod portrait;
+
+import macros/control { op_macro _ && .__ }
+import macros/row_macros { macro select }
+import math { op _ <= _ }
+import raster as r;
+import testapi { type Array; type Bool }
+import testapi/array { fn array_make_empty as empty; fn array_push as push }
+
+fn append[T](values: Array[T], value: T) -> Array[T] { push(values, value); values }
+
+op_var [] { foldl append empty }
+
+pub fn expose() -> r.Raster {
+  r.develop (
+    , [
+        , [8, 4, 5, 6, 6, 5, 3, 4, 1]
+        , [1, 4, 6, 7, 7, 7, 4, 3, 7]
+        , [4, 4, 6, 9, 7, 9, 4, 6, 2]
+        , [3, 5, 7, 7, 7, 7, 5, 6, 1]
+        , [6, 6, 7, 9, 9, 9, 6, 6, 5]
+        , [8, 3, 4, 5, 6, 7, 8, 8, 9]
+        , [2, 4, 6, 8, 9, 1, 3, 5, 7]
+        ]
+    );
+}
+
+pub fn protected(pixel: r.Pixel) -> Bool {
+  let .(x, y) = pixel.>select { r.Origin.get };
+  (3 <= x) && (x <= 5) && (2 <= y) && (y <= 4);
+}

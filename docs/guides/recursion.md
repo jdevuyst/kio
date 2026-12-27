@@ -24,7 +24,8 @@ bridge {
 
 mod kiodoc;
 
-import macros/control {type Bool; macro if}
+import macros/types { type Bool }
+import macros/control { macro if }
 
 host type I32 role(i32);
 host type String role(str);
@@ -40,8 +41,8 @@ __INSERT_CODE_HERE__
 
 For the conditionals below, [add the macro library](using-libraries.md#the-minimal-dependency-workflow)
 and run `kio dep fetch` in your package directory. Use
-`import macros/control {type Bool; macro if}` and
-[include `macros/control` in the bridge](../tutorials/language.md#conditionals).
+`import macros/types {type Bool}` and `import macros/control {macro if}` and
+[include `macros/types` in the bridge](../tutorials/language.md#conditionals).
 If your package already defines `Bool`, you can
 [use your own provider](using-libraries.md#the-macro-library).
 

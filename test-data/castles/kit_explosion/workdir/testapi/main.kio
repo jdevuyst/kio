@@ -1,0 +1,6 @@
+mod testapi/main;
+
+import planning as plan;
+import workshop as shop;
+
+pub fn main() { plan.run(shop.parts(), shop.stock(), shop.orders()) }

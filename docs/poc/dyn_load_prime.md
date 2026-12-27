@@ -474,12 +474,12 @@ runtime-value laws — every `un_value . v<arm>` recovers the arm it built:
 ```text
 equiv un_closure(e: Env, t: Term) {
   un_value(vclosure(e, t));
-  widen_sum(V_closure.mk(  (e, t)))[Value_shape]
+  widen_sum(V_closure.mk((e, t)))[Value_shape];
 }
 
 equiv un_product(a: Value, b: Value) {
   un_value(vproduct(a, b));
-  widen_sum(V_product.mk(  (a, b)))[Value_shape]
+  widen_sum(V_product.mk((a, b)))[Value_shape];
 }
 ```
 
@@ -488,7 +488,7 @@ and the `Side` selector laws pin the two-way branch:
 ```text
 equiv side_left[A](l: A, r: A) {
   side_select(l, r, s_left());
-  l
+  l;
 }
 ```
 

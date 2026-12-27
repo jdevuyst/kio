@@ -1,0 +1,113 @@
+mod parser;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import stream as t;
+import syntax as s;
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32; fn lt_i32 }
+import testapi/fmt { fn string_to_int }
+import testapi/iter { fn loop }
+
+pub type Result = { Parsed: s.Expr & t.Cursor } | { Problem: t.Cursor & String };
+
+fn accept(expr: s.Expr, rest: t.Cursor) -> Result { Parsed.mk(expr, rest).>widen_sum }
+
+fn reject(at: t.Cursor, reason: String) -> Result { Problem.mk(at, reason).>widen_sum }
+
+fn weighted(name: String, count: t.Cursor) -> Result {
+  match (t.token(count)) {
+    .(w: t.Word) {
+      match (string_to_int(t.Word.get(w))) {
+        .(n: I32) {
+          if (lt_i32(n, 1)) {
+            reject(count, "worker count must be positive");
+          } else if (lt_i32(999, n)) {
+            reject(count, "worker count above 999");
+          } else {
+            accept(s.stage(name, n), t.next(count));
+          };
+        };
+        .() { reject(count, "expected worker count") };
+      };
+    };
+    .() { reject(count, "expected worker count") };
+  };
+}
+
+fn named(name: String, rest: t.Cursor) -> Result {
+  match (t.token(rest)) {
+    .(_w: t.Weight) { weighted(name, t.next(rest)) };
+    .() { accept(s.stage(name, 1), rest) };
+  };
+}
+
+fn close_group(result: Result) -> Result {
+  match (result) {
+    .(inner: Parsed) {
+      let .(expr, rest) = Parsed.get(inner);
+      match (t.token(rest)) {
+        .(_r: t.Right) { accept(expr, t.next(rest)) };
+        .() { reject(rest, "expected closing parenthesis") };
+      };
+    };
+    .(problem: Problem) { problem.>widen_sum };
+  };
+}
+
+fn inverted(result: Result) -> Result {
+  match (result) {
+    .(inner: Parsed) { let .(expr, rest) = Parsed.get(inner); accept(s.invert(expr), rest) };
+    .(problem: Problem) { problem.>widen_sum };
+  };
+}
+
+rec(loop) {
+  fn primary(at: t.Cursor) -> Result {
+    match (t.token(at)) {
+      .(w: t.Word) { named(t.Word.get(w), t.next(at)) };
+      .(_l: t.Left) { close_group(recur(cont) expression(t.next(at), 1)) };
+      .(_b: t.Bang) { inverted(recur(cont) primary(t.next(at))) };
+      .() { reject(at, "expected stage") };
+    };
+  };
+  fn expression(at: t.Cursor, minimum: I32) -> Result {
+    match (recur(cont) primary(at)) {
+      .(head: Parsed) { let .(expr, rest) = Parsed.get(head); recur extend(expr, rest, minimum) };
+      .(problem: Problem) { problem.>widen_sum };
+    };
+  };
+  fn extend(left: s.Expr, at: t.Cursor, minimum: I32) -> Result {
+    match (t.token(at)) {
+      .(op: t.Infix) {
+        let link = t.Infix.get(op);
+        let rank = s.precedence(link);
+        if (lt_i32(rank, minimum)) {
+          accept(left, at);
+        } else match (recur(cont) expression(t.next(at), add_i32(rank, 1))) {
+          .(head: Parsed) {
+            let .(right, rest) = Parsed.get(head);
+            recur extend(s.combine(left, link, right), rest, minimum);
+          };
+          .(problem: Problem) { problem.>widen_sum };
+        };
+      };
+      .() { accept(left, at) };
+    };
+  };
+}
+
+pub fn statement(at: t.Cursor) -> Result {
+  match (expression(at, 1)) {
+    .(parsed: Parsed) {
+      let .(_, rest) = Parsed.get(parsed);
+      if (t.boundary(rest)) {
+        parsed.>widen_sum;
+      } else {
+        reject(rest, "expected operator or statement end");
+      };
+    };
+    .(problem: Problem) { problem.>widen_sum };
+  };
+}

@@ -18,6 +18,8 @@ import testapi/io { fn print }
 import testapi/iter { fn loop }
 import testapi/text { fn string_concat }
 
+op _ ++ __ { impl string_concat }
+
 fn readings() -> Array[I32] {
   let values = array_make_empty[I32](());
   array_push(values, 72);
@@ -59,24 +61,16 @@ rec(loop) fn mark (
   };
 }
 
-fn cat2(a: String, b: String) -> String { string_concat(a, b) }
-
-fn cat3(a: String, b: String, c: String) -> String { cat2(a, cat2(b, c)) }
-
 fn row(reads: Array[I32], limits: Array[I32], flags: Array[Bool], index: I32) -> String {
-  cat3 (
-    , "sensor "
-    , int_to_string(index)
-    , cat3 (
-        , " reading="
-        , int_to_string(array_get(reads, index))
-        , cat3 (
-            , " threshold="
-            , int_to_string(array_get(limits, index))
-            , cat3(" pass=", bool_to_string(array_get(flags, index)), "\n")
-            )
-        )
-    );
+  "sensor "
+    ++ int_to_string(index)
+    ++ " reading="
+    ++ int_to_string(array_get(reads, index))
+    ++ " threshold="
+    ++ int_to_string(array_get(limits, index))
+    ++ " pass="
+    ++ bool_to_string(array_get(flags, index))
+    ++ "\n";
 }
 
 pub fn main() {
@@ -87,18 +81,18 @@ pub fn main() {
   let swapped = array_clone(flags);
   array_swap(swapped, 0, 4);
   print("sensor quorum array\n");
-  print(cat3("sensors=", int_to_string(array_len(reads)), "\n"));
-  print(cat3("pass-count=", int_to_string(count), "\n"));
+  print("sensors=" ++ int_to_string(array_len(reads)) ++ "\n");
+  print("pass-count=" ++ int_to_string(count) ++ "\n");
   print(row(reads, limits, flags, 0));
   print(row(reads, limits, flags, 1));
   print(row(reads, limits, flags, 2));
   print(row(reads, limits, flags, 3));
   print(row(reads, limits, flags, 4));
   print (
-    , cat3 (
-        , "swap-check first="
-        , bool_to_string(array_get(swapped, 0))
-        , cat3(" middle=", bool_to_string(array_get(swapped, 2)), "\n")
-        )
+    , "swap-check first="
+        ++ bool_to_string(array_get(swapped, 0))
+        ++ " middle="
+        ++ bool_to_string(array_get(swapped, 2))
+        ++ "\n"
     );
 }

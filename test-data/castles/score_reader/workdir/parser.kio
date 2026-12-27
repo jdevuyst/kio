@@ -1,0 +1,134 @@
+mod parser;
+
+import list/core as cells;
+import list/list as lists;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import notation as n;
+import notation { op _ * _; op _ + _; op _ ++ __; op _ < _ }
+import testapi { type I32; type String }
+import testapi/fmt { fn int_to_string as decimal; fn string_to_int }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as is }
+
+pub type Lines = cells.List[String];
+
+type Number = (I32 & Lines) | n.Problem;
+
+type Step = (n.Command & Lines) | n.Problem;
+
+fn number(line: I32, lines: Lines, name: String, low: I32, high: I32) -> Number {
+  match (cells.uncons(lines)) {
+    .(token: String, tail: Lines) {
+      match (string_to_int(token)) {
+        .(value: I32) {
+          if ((value < low) || (high < value)) {
+            widen_sum(n.at(line, name ++ " must be in " ++ decimal(low) ++ ".." ++ decimal(high)));
+          } else {
+            widen_sum(value, tail);
+          };
+        };
+        .() {
+          widen_sum(n.at(line, "expected integer for " ++ name ++ ", found '" ++ token ++ "'"));
+        };
+      };
+    };
+    .() { widen_sum(n.at(line, "missing " ++ name)) };
+  };
+}
+
+fn command(value: n.Command, tail: Lines) -> Step { widen_sum(value, tail) }
+
+fn argument(line: I32, lines: Lines, name: String, low: I32, high: I32, make: I32 -> n.Command) -> Step {
+  match (number(line, lines, name, low, high)) {
+    .(value: I32, tail: Lines) { command(make(value), tail) };
+    .(error: n.Problem) { widen_sum(error) };
+  };
+}
+
+fn note(line: I32, lines: Lines, token: String) -> Step {
+  match (n.pitch_class(token)) {
+    .(pitch: I32) {
+      match (number(line + 1, lines, "octave", -1, 9)) {
+        .(octave: I32, tail: Lines) {
+          let key = ((octave + 1) * 12) + pitch;
+          if (127 < key) {
+            widen_sum(n.at(line, "note above G9"));
+          } else {
+            argument (
+              , line + 2
+              , tail
+              , "note length"
+              , 1
+              , 24
+              , .(ticks) { widen_sum(n.Note.mk(key, ticks)) }
+              );
+          };
+        };
+        .(error: n.Problem) { widen_sum(error) };
+      };
+    };
+    .() { widen_sum(n.at(line, "unknown pitch or command '" ++ token ++ "'")) };
+  };
+}
+
+fn read_command(line: I32, token: String, tail: Lines) -> Step {
+  let next = line + 1;
+  if (is(token, "bar")) {
+    command(widen_sum(n.Bar.mk(())), tail);
+  } else if (is(token, "end")) {
+    command(widen_sum(n.End.mk(())), tail);
+  } else if (is(token, "rest")) {
+    argument(next, tail, "rest length", 1, 24, .(duration) { widen_sum(n.Rest.mk(duration)) });
+  } else if (is(token, "hold")) {
+    argument(next, tail, "hold length", 1, 24, .(duration) { widen_sum(n.Hold.mk(duration)) });
+  } else if (is(token, "repeat")) {
+    argument(next, tail, "repeat count", 2, 16, .(times) { widen_sum(n.Repeat.mk(times)) });
+  } else if (is(token, "shift")) {
+    argument(next, tail, "semitones", -24, 24, .(delta) { widen_sum(n.Shift.mk(delta)) });
+  } else if (is(token, "tempo")) {
+    argument (
+      , next
+      , tail
+      , "quarter notes per minute"
+      , 30
+      , 240
+      , .(rate) { widen_sum(n.Tempo.mk(rate)) }
+      );
+  } else {
+    note(line, tail, token);
+  };
+}
+
+fn width(cmd: n.Command) -> I32 {
+  match (cmd) {
+    .(_note: n.Note) { 3 };
+    .(_bar: n.Bar) { 1 };
+    .(_end: n.End) { 1 };
+    .() { 2 };
+  };
+}
+
+pub type Score = I32 & n.Tape;
+
+rec(loop) fn read_body(beats: I32, line: I32, lines: Lines, tape: n.Tape) -> Score | n.Problem {
+  match (cells.uncons(lines)) {
+    .(token: String, remaining: Lines) {
+      match (read_command(line, token, remaining)) {
+        .(cmd: n.Command, tail: Lines) {
+          recur read_body(beats, line + width(cmd), tail, cells.cons((line, cmd), tape));
+        };
+        .(issue: n.Problem) { widen_sum(issue) };
+      };
+    };
+    .() { widen_sum(beats, lists.reverse(tape)) };
+  };
+}
+
+pub fn parse(lines: Lines) -> Score | n.Problem {
+  match (number(2, lines, "beats per bar", 2, 6)) {
+    .(beats: I32, tail: Lines) { read_body(beats, 3, tail, cells.nil[_]) };
+    .(issue: n.Problem) { widen_sum(issue) };
+  };
+}

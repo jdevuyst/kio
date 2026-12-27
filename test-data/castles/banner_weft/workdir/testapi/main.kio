@@ -1,0 +1,58 @@
+mod testapi/main;
+
+import braid as braid;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import scanner as scanner;
+import testapi { type I32; type String }
+import testapi/fmt as fmt;
+import testapi/io as io;
+import testapi/text as text;
+
+op _ + __ { impl text.string_concat }
+
+type Proof = braid.Lanes & String & String;
+
+fn stamp(proof: Proof, offset: I32, event: scanner.Event) -> Proof {
+  let .(rows, tape, trace) = proof;
+  let entry = trace + " @" + fmt.int_to_string(offset) + " ";
+  match (event) {
+    .(record: scanner.Record) {
+      let frame = scanner.Record.get(record);
+      (braid.print_on(rows, frame), tape + braid.punch(frame), entry + "ok");
+    };
+    .(damage: scanner.Damage) { (rows, tape, entry + scanner.Damage.get(damage)) };
+  };
+}
+
+fn render(wire: String, odd: I32, even: I32) -> String & String {
+  let .(proof, rest) = scanner.read(stamp, (("", "", ""), "", ""), wire, odd, even);
+  let .((top, middle, bottom), tape, trace) = proof;
+  let report =
+    "frames" + trace + "\nbanner " + top + " / " + middle + " / " + bottom + "\ncopy " + tape;
+  if (text.string_eq(rest, "")) { (report, tape) } else { (report + "\nunread " + rest, tape) };
+}
+
+fn replay(tape: String, _offset: I32, event: scanner.Event) -> String {
+  match (event) {
+    .(record: scanner.Record) { tape + braid.punch(scanner.Record.get(record)) };
+    .(_damage: scanner.Damage) { tape + "!" };
+  };
+}
+
+fn report(wire: String) {
+  let .(proof, clean) = render(wire, 8, 8);
+  let .(serial, _) = render(wire, 1, 1);
+  let .(staggered, _) = render(wire, 3, 4);
+  let .(copy, rest) = scanner.read(replay, ""[String], clean, 2, 5);
+  let stable = text.string_eq(rest, "") && text.string_eq(clean, copy);
+  io.print("tape " + wire + "\n" + proof + "\n");
+  io.print("1-byte " + fmt.bool_to_string(text.string_eq(proof, serial)));
+  io.print("  3+4 " + fmt.bool_to_string(text.string_eq(proof, staggered)));
+  io.print("  replay " + fmt.bool_to_string(stable) + "\n");
+}
+
+pub fn main() {
+  report("[BSACIE][AGTINC][OAVELN]");
+  report("..[x][BLONIR][ABCDEF?xx[NO[IGLIHD][GTNESE][CUT");
+}

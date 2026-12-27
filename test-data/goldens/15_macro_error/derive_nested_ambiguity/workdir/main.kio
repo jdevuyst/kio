@@ -1,0 +1,15 @@
+mod main;
+
+import macros/derive { macro derive }
+
+type { Box[A]: A { mk; get } }
+
+type { Base: . { mk; get } }
+
+fn a() -> Base { Base.mk(()) }
+
+fn b() -> Base { Base.mk(()) }
+
+fn wrap[A](v: A) -> Box[A] { Box.mk(v) }
+
+pub fn chosen() { Base.get(Box.get(Box.get(derive((a, b, wrap))[Box[Box[Base]]]))) }

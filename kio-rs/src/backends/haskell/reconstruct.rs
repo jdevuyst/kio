@@ -554,7 +554,7 @@ mod tests {
             .filter(|line| !line.trim_start().starts_with("///"))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("host type Bool role(bool);", "import testapi {type Bool}");
+            .replace("import types { type Bool }", "import testapi {type Bool}");
         let package = routed_package(&[
             ("control.kio", &control),
             ("testapi.kio", "mod testapi; host type Bool role(bool);"),

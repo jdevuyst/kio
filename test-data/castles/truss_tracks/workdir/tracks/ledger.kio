@@ -1,0 +1,99 @@
+mod tracks/ledger;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type I32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+import tracks/bed as b;
+import tracks/math { op _ + __; op _ - _; op _ < _; op _ == _ }
+import tracks/profile as p;
+import tracks/transfers as t;
+
+pub type Branch = b.Plan & I32 & I32;
+
+pub type Quote = { Offer: I32 & I32 & I32 & Array[Branch] } | .;
+
+pub type Layer = Array[Quote];
+
+pub type Book = Array[Layer];
+
+fn start(total: I32, price: I32, branch: Branch) -> Quote {
+  let .(_pieces, _dest, count) = branch;
+  let winners = empty[Branch]();
+  push(winners, branch);
+  widen_sum(Offer.mk(total, price, count, winners));
+}
+
+fn consider(old: Quote, more: I32, trial: I32, branch: Branch) -> Quote {
+  match (old) {
+    .(offer: Offer) {
+      let .(total, price, count, winners) = offer.>Offer.get;
+      if (trial < price) {
+        start(total + more, trial, branch);
+      } else if (trial == price) {
+        let .(_pieces, _dest, ties) = branch;
+        push(winners, branch);
+        widen_sum(Offer.mk(total + more, price, count + ties, winners));
+      } else {
+        widen_sum(Offer.mk(total + more, price, count, winners));
+      };
+    };
+    .() { start(more, trial, branch) };
+  };
+}
+
+rec(loop) fn compare(options: t.Options, i: I32, tail: Layer, best: Quote) -> Quote {
+  if (i == len(options)) {
+    best;
+  } else {
+    let .(pieces, dest, charge) = get(options, i);
+    let next = match (get(tail, dest)) {
+      .(offer: Offer) {
+        let .(total, price, count, _later) = offer.>Offer.get;
+        consider(best, total, price + charge, (pieces, dest, count));
+      };
+      .() { best };
+    };
+    recur compare(options, i + 1, tail, next);
+  };
+}
+
+rec(loop) fn tabulate(bed: b.Bed, col: I32, faces: Array[p.Face], tail: Layer, layer: Layer) -> Layer {
+  let i = len(layer);
+  if (i == len(faces)) {
+    layer;
+  } else {
+    let options = t.moves(bed, col, get(faces, i));
+    push(layer, compare(options, 0, tail, widen_sum(())));
+    recur tabulate(bed, col, faces, tail, layer);
+  };
+}
+
+rec(loop) fn price_columns(bed: b.Bed, col: I32, faces: Array[p.Face], book: Book) -> Book {
+  if (col < 0) {
+    book;
+  } else {
+    let layer = tabulate(bed, col, faces, get(book, col + 1), empty());
+    set(book, col, layer);
+    recur price_columns(bed, col - 1, faces, book);
+  };
+}
+
+pub fn solve(bed: b.Bed) -> Book {
+  let faces = p.catalog();
+  let last = filled(len(faces), widen_sum(())[Quote]);
+  set(last, 0, widen_sum(Offer.mk(1, 0, 1, empty())));
+  let book = filled(b.width(bed) + 1, last);
+  price_columns(bed, b.width(bed) - 1, faces, book);
+}
+
+pub fn root(book: Book) -> Quote { get(book, 0).>get(0) }

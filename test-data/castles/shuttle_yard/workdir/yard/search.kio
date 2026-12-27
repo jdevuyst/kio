@@ -1,0 +1,116 @@
+mod yard/search;
+
+import list/core { type List; fn cons; fn singleton; fn uncons }
+import list/list { fn foldr; fn length; fn null }
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32 }
+import testapi/iter { fn loop }
+import yard/constraints { type Rules; type Schedule; fn initial; fn propagate }
+import yard/occupancy { fn branch }
+import yard/operations { op _ + __; op _ < _; op _ == _ }
+import yard/timetable {
+  type Board;
+  type Roster;
+  type Sidings;
+  fn earliest;
+  fn meets_deadlines;
+  fn precedes;
+  fn score;
+}
+
+pub type Best = { Offer: I32 & Board } | .;
+
+pub type Report = { Pairs: I32; Triples: I32; Cycles: I32; Late: I32; Clear: I32; Winner: Best };
+
+pub fn preferred(candidate: Offer, previous: Offer) -> Bool {
+  let .(points, board) = Offer.get(candidate);
+  let .(cost, old) = Offer.get(previous);
+  (points < cost) || ((points == cost) && precedes(board, old));
+}
+
+fn better(roster: Roster, board: Board, best: Best) -> Best {
+  let offer = Offer.mk(score(roster, board), board);
+  match (best) {
+    .(old: Offer) {
+      if (preferred(offer, old)) { widen_sum(offer) } else { best };
+    };
+    .() { widen_sum(offer) };
+  };
+}
+
+fn split(report: Report, alternatives: Rules) -> Report {
+  if (length(alternatives) == 2) {
+    report.>with {
+      Pairs.mk(report.>select { Pairs.get } + 1);
+    };
+  } else {
+    report.>with {
+      Triples.mk(report.>select { Triples.get } + 1);
+    };
+  };
+}
+
+type Agenda = List[Rules];
+
+fn expand(rules: Rules, alternatives: Rules, rest: Agenda) -> Agenda {
+  foldr(.(edge, tail) { cons(cons(edge, rules), tail) }, rest, alternatives);
+}
+
+fn examine (
+  , roster: Roster
+  , sidings: Sidings
+  , seed: Board
+  , rules: Rules
+  , rest: Agenda
+  , report: Report
+  ) -> Agenda & Report {
+  match (propagate(seed, rules)) {
+    .(solution: Schedule) {
+      let board = Schedule.get(solution);
+      if (not(meets_deadlines(roster, board))) {
+        let .(updated: Report) = report.>with {
+          Late.mk(report.>select { Late.get } + 1);
+        };
+        (rest, updated);
+      } else {
+        let alternatives = branch(roster, sidings, board);
+        if (null(alternatives)) {
+          let best = better(roster, board, report.>select { Winner.get });
+          let .(updated: Report) = report.>with {
+            Clear.mk(report.>select { Clear.get } + 1);
+            Winner.mk(best);
+          };
+          (rest, updated);
+        } else {
+          (expand(rules, alternatives, rest), split(report, alternatives));
+        };
+      };
+    };
+    .() {
+      let .(updated: Report) =
+        report.>with {
+          Cycles.mk(report.>select { Cycles.get } + 1);
+        };
+      (rest, updated);
+    };
+  };
+}
+
+rec(loop) fn explore(roster: Roster, sidings: Sidings, seed: Board, pending: Agenda, report: Report) -> Report {
+  match (uncons(pending)) {
+    .(rules: Rules, rest: Agenda) {
+      let .(next, progress) = examine(roster, sidings, seed, rules, rest, report);
+      recur explore(roster, sidings, seed, next, progress);
+    };
+    .() { report };
+  };
+}
+
+pub fn solve(roster: Roster, sidings: Sidings, one_first: Bool) -> Report {
+  let start =
+    (Pairs.mk(0), Triples.mk(0), Cycles.mk(0), Late.mk(0), Clear.mk(0), Winner.mk(widen_sum(())));
+  explore(roster, sidings, earliest(roster), singleton(initial(one_first)), start);
+}

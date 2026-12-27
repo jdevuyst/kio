@@ -12,48 +12,30 @@ import testapi/io as io;
 import testapi/iter { fn loop }
 import testapi/text as text;
 
+op _ ++ __ { impl text.string_concat }
+
 fn count_text(c: model.Counts) -> String {
-  text.string_concat (
-    , "pass="
-    , text.string_concat (
-        , fmt.int_to_string(c.>select { model.Passed.get })
-        , text.string_concat (
-            , " fail="
-            , text.string_concat (
-                , fmt.int_to_string(c.>select { model.Failed.get })
-                , text.string_concat(" skip=", fmt.int_to_string(c.>select { model.Skipped.get }))
-                )
-            )
-        )
-    );
+  "pass="
+    ++ fmt.int_to_string(c.>select { model.Passed.get })
+    ++ " fail="
+    ++ fmt.int_to_string(c.>select { model.Failed.get })
+    ++ " skip="
+    ++ fmt.int_to_string(c.>select { model.Skipped.get });
 }
 
 fn failure_lines(path: String, failures: cells.List[model.Case]) {
   lists.foldl (
     , .(_unit: ., test: model.Case) {
         io.print (
-          , text.string_concat (
-              , "FAIL "
-              , text.string_concat (
-                  , path
-                  , text.string_concat (
-                      , "/"
-                      , text.string_concat (
-                          , test.>select { model.Name.get }
-                          , text.string_concat (
-                              , " x"
-                              , text.string_concat (
-                                  , fmt.int_to_string(test.>select { model.Count.get })
-                                  , text.string_concat (
-                                      , ": "
-                                      , text.string_concat(test.>select { model.Message.get }, "\n")
-                                      )
-                                  )
-                              )
-                          )
-                      )
-                  )
-              )
+          , "FAIL "
+              ++ path
+              ++ "/"
+              ++ test.>select { model.Name.get }
+              ++ " x"
+              ++ fmt.int_to_string(test.>select { model.Count.get })
+              ++ ": "
+              ++ test.>select { model.Message.get }
+              ++ "\n"
           );
       }
     , ()

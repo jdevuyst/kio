@@ -70,7 +70,7 @@ fn item_step(dp: Array[I32], ws: Array[I32], vs: Array[I32], i: I32) -> I32 | . 
   if (leq_i32(i, sub_i32(item_count(), 1))) {
     let w = array_get(ws, i);
     let v = array_get(vs, i);
-    let _ = loop[I32][.](.(c: I32) { dp_step(dp, w, v, c) }, cap());
+    loop[I32][.](.(c: I32) { dp_step(dp, w, v, c) }, cap());
     widen_sum(add_i32(i, 1));
   } else {
     widen_sum(());
@@ -83,7 +83,7 @@ pub fn main() {
   let dp = array_make_filled(add_i32(cap(), 1), 0[I32]);
   let ws = weights();
   let vs = values();
-  let _ = loop[I32][.](.(i: I32) { item_step(dp, ws, vs, i) }, 0);
+  loop[I32][.](.(i: I32) { item_step(dp, ws, vs, i) }, 0);
   print(int_to_string(array_get(dp, cap())));
   print("\n");
 }

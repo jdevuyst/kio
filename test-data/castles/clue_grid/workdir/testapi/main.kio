@@ -1,0 +1,15 @@
+mod testapi/main;
+
+import grid/gallery as gallery;
+import grid/report as report;
+import testapi/io { fn print }
+
+pub fn main() {
+  report.show("Iris", gallery.iris());
+  print("\n");
+  report.show("Fault line", gallery.fault_line());
+  print("\n");
+  report.show("Four ways", gallery.four_ways());
+  print("\n");
+  report.show("Broken weave", gallery.broken_weave());
+}

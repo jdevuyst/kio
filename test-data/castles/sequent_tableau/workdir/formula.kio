@@ -1,0 +1,69 @@
+mod formula;
+
+import macros/control { fn not; macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/fmt { fn int_to_string }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+
+pub op _ ++ __ { impl string_concat }
+
+pub rec type Formula =
+  | { Atom: I32 }
+  | { Negation: Formula }
+  | { Conjunction: Formula & Formula }
+  | { Disjunction: Formula & Formula }
+  | { Implication: Formula & Formula }
+  ;
+
+pub fn atom(n: I32) -> Formula { widen_sum(Atom.mk(n)) }
+
+pub fn neg(p: Formula) -> Formula { widen_sum(Negation.mk(p)) }
+
+pub fn both(p: Formula, q: Formula) -> Formula { widen_sum(Conjunction.mk(p, q)) }
+
+pub fn either(p: Formula, q: Formula) -> Formula { widen_sum(Disjunction.mk(p, q)) }
+
+pub fn implies(p: Formula, q: Formula) -> Formula { widen_sum(Implication.mk(p, q)) }
+
+pub fn name(n: I32) -> String { "p" ++ int_to_string(n) }
+
+pub rec(loop) fn show(formula: Formula) -> String {
+  match (formula) {
+    .(a: Atom) { name(Atom.get(a)) };
+    .(n: Negation) { "~" ++ recur(cont) show(Negation.get(n)) };
+    .(c: Conjunction) {
+      let .(p, q) = Conjunction.get(c);
+      "(" ++ recur(cont) show(p) ++ " & " ++ recur(cont) show(q) ++ ")";
+    };
+    .(d: Disjunction) {
+      let .(p, q) = Disjunction.get(d);
+      "(" ++ recur(cont) show(p) ++ " | " ++ recur(cont) show(q) ++ ")";
+    };
+    .(i: Implication) {
+      let .(p, q) = Implication.get(i);
+      "(" ++ recur(cont) show(p) ++ " -> " ++ recur(cont) show(q) ++ ")";
+    };
+  };
+}
+
+pub rec(loop) fn evaluate(formula: Formula, value: I32 -> Bool) -> Bool {
+  match (formula) {
+    .(a: Atom) { value(Atom.get(a)) };
+    .(n: Negation) { not(recur(cont) evaluate(Negation.get(n), value)) };
+    .(c: Conjunction) {
+      let .(p, q) = Conjunction.get(c);
+      if (recur(cont) evaluate(p, value)) { recur evaluate(q, value) } else { .f };
+    };
+    .(d: Disjunction) {
+      let .(p, q) = Disjunction.get(d);
+      if (recur(cont) evaluate(p, value)) { .t } else { recur evaluate(q, value) };
+    };
+    .(i: Implication) {
+      let .(p, q) = Implication.get(i);
+      if (recur(cont) evaluate(p, value)) { recur evaluate(q, value) } else { .t };
+    };
+  };
+}

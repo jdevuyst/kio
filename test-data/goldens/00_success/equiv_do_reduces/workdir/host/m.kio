@@ -1,7 +1,7 @@
 mod host/m;
 
 import host { fn foo }
-import macros/control { macro scope }
+import macros/sequence { macro scope }
 
 equiv do_single_expression_reduces() {
   scope { foo() };

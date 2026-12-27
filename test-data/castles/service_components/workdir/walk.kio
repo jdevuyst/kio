@@ -1,0 +1,26 @@
+mod walk;
+
+import macros/control { macro if }
+import testapi { type Array; type Bool; type I32 }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq; fn sub_i32 as sub }
+import testapi/array { fn array_get as get; fn array_len as len }
+import testapi/iter { fn loop }
+
+pub fn same(a: I32, b: I32) -> Bool {
+  if (leq(a, b)) { leq(b, a) } else { .f };
+}
+
+pub fn next(i: I32) -> I32 { add(i, 1) }
+
+pub fn previous(i: I32) -> I32 { sub(i, 1) }
+
+rec(loop) fn visit[T](items: Array[T], i: I32, action: (I32 & T) -> .) {
+  if (leq(len(items), i)) {
+    ();
+  } else {
+    action(i, get(items, i));
+    recur visit(items, next(i), action);
+  };
+}
+
+pub fn each[T](items: Array[T], action: (I32 & T) -> .) { visit(items, 0, action) }

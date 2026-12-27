@@ -1,0 +1,124 @@
+mod paper;
+
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32; fn leq_i32 }
+import testapi/fmt { fn int_to_string; fn string_to_int }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as cat; fn string_eq }
+
+pub type Cursor = I32 & List[String];
+
+pub type { Mistake: I32 & String }
+
+pub type Scan[A] = { Read[A]: A & Cursor } | Mistake;
+
+pub type { Parser[A]: Cursor -> Scan[A] }
+
+pub fn start(lines: List[String]) -> Cursor { (2, lines) }
+
+pub fn run[A](p: Parser[A], at: Cursor) -> Scan[A] { Parser.get(p)(at) }
+
+pub fn done[A](value: A, at: Cursor) -> Scan[A] { Read.mk(value, at).>widen_sum }
+
+pub fn fail[A](at: Cursor, message: String) -> Scan[A] {
+  let .(n, _) = at;
+  Mistake.mk(n, message).>widen_sum;
+}
+
+pub fn bind[A][B](p: Parser[A], next: A -> Parser[B]) -> Parser[B] {
+  Parser.mk (
+    , .(at) {
+        match (run(p, at)) {
+          .(r: Read[A]) { let .(value, rest) = Read.get(r); run(next(value), rest) };
+          .(m: Mistake) { m.>widen_sum };
+        };
+      }
+    );
+}
+
+pub fn accept[A](value: A) -> Parser[A] {
+  Parser.mk(.(at) { done(value, at) });
+}
+
+pub fn field(label: String) -> Parser[String] {
+  Parser.mk (
+    , .(at) {
+        let .(n, lines) = at;
+        match (uncons(lines)) {
+          .(s: String, rest: List[String]) { done(s, (add_i32(n, 1), rest)) };
+          .() { fail(at, cat("expected ", label)) };
+        };
+      }
+    );
+}
+
+pub fn number(label: String) -> Parser[I32] {
+  Parser.mk (
+    , .(at) {
+        match (run(field(label), at)) {
+          .(r: Read[String]) {
+            let .(s, rest) = Read.get(r);
+            match (string_to_int(s)) {
+              .(n: I32) { done(n, rest) };
+              .() { fail(at, cat(cat("invalid ", label), cat(" = ", s))) };
+            };
+          };
+          .(m: Mistake) { m.>widen_sum };
+        };
+      }
+    );
+}
+
+pub fn budget() -> Parser[I32] {
+  Parser.mk (
+    , .(at) {
+        match (run(number("budget"), at)) {
+          .(r: Read[I32]) {
+            let .(n, _) = Read.get(r);
+            if (leq_i32(1, n)) {
+              if (leq_i32(n, 100)) {
+                r.>widen_sum;
+              } else {
+                fail(at, cat("budget over 100 = ", int_to_string(n)));
+              };
+            } else {
+              fail(at, "budget must be positive");
+            };
+          };
+          .(m: Mistake) { m.>widen_sum };
+        };
+      }
+    );
+}
+
+rec(loop) fn gather[A](tag: String, stop: String, item: Parser[A], at: Cursor, rev: List[A]) -> Scan[List[A]] {
+  let expected = cat(tag, cat(" or ", stop));
+  match (run(field(expected), at)) {
+    .(m: Mistake) { m.>widen_sum };
+    .(r: Read[String]) {
+      let .(key, rest) = Read.get(r);
+      if (string_eq(key, stop)) {
+        done(lists.reverse(rev), rest);
+      } else if (string_eq(key, tag)) {
+        match (run(item, rest)) {
+          .(row: Read[A]) {
+            let .(entry, tail) = Read.get(row);
+            recur gather(tag, stop, item, tail, cons(entry, rev));
+          };
+          .(m: Mistake) { m.>widen_sum };
+        };
+      } else {
+        fail(at, cat("expected ", cat(expected, cat(", got ", key))));
+      };
+    };
+  };
+}
+
+pub fn series[A](tag: String, stop: String, item: Parser[A]) -> Parser[List[A]] {
+  Parser.mk(.(at) { gather(tag, stop, item, at, nil[A]) });
+}

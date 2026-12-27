@@ -34,6 +34,8 @@ import testapi { type String }
 import testapi/fmt { fn bool_to_string; fn int_to_string }
 import testapi/text { fn string_concat }
 
+op _ ++ __ { impl string_concat }
+
 fn cat3(a: String, b: String, c: String) -> String { string_concat(a, string_concat(b, c)) }
 
 fn cat4(a: String, b: String, c: String, d: String) -> String { string_concat(a, cat3(b, c, d)) }
@@ -56,31 +58,16 @@ fn token_line (
   , index: String
   , token: Token_kind & Token_text & Token_start & Token_stop & Token_depth
   ) -> String {
-  string_concat (
-    , index
-    , string_concat (
-        , " "
-        , string_concat (
-            , token.>select { Token_kind.get }
-            , string_concat (
-                , " span="
-                , string_concat (
-                    , span_text(token)
-                    , string_concat (
-                        , " depth="
-                        , string_concat (
-                            , int_to_string(token.>select { Token_depth.get })
-                            , string_concat (
-                                , " text="
-                                , string_concat(token.>select { Token_text.get }, "\n")
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
-    );
+  index
+    ++ " "
+    ++ token.>select { Token_kind.get }
+    ++ " span="
+    ++ span_text(token)
+    ++ " depth="
+    ++ int_to_string(token.>select { Token_depth.get })
+    ++ " text="
+    ++ token.>select { Token_text.get }
+    ++ "\n";
 }
 
 fn header (
@@ -105,36 +92,14 @@ fn header (
     & Max_depth
     & Binding_count
   ) -> String {
-  string_concat (
-    , "expression_formatter: v1\n"
-    , string_concat (
-        , cat3("source: ", stream.>select { Source_text.get }, "\n")
-        , string_concat (
-            , cat3("normalized: ", state.>select { Normalized_expr.get }, "\n")
-            , string_concat (
-                , cat3("shape: ", state.>select { Shape_name.get }, "\n")
-                , string_concat (
-                    , cat3("valid: ", bool_to_string(state.>select { Valid_shape.get }), "\n")
-                    , string_concat (
-                        , cat3("tokens: ", int_to_string(state.>select { Token_count.get }), "\n")
-                        , string_concat (
-                            , cat3 (
-                                , "max-depth: "
-                                , int_to_string(state.>select { Max_depth.get })
-                                , "\n"
-                                )
-                            , cat3 (
-                                , "bindings: "
-                                , int_to_string(state.>select { Binding_count.get })
-                                , "\n"
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
-    );
+  "expression_formatter: v1\n"
+    ++ cat3("source: ", stream.>select { Source_text.get }, "\n")
+    ++ cat3("normalized: ", state.>select { Normalized_expr.get }, "\n")
+    ++ cat3("shape: ", state.>select { Shape_name.get }, "\n")
+    ++ cat3("valid: ", bool_to_string(state.>select { Valid_shape.get }), "\n")
+    ++ cat3("tokens: ", int_to_string(state.>select { Token_count.get }), "\n")
+    ++ cat3("max-depth: ", int_to_string(state.>select { Max_depth.get }), "\n")
+    ++ cat3("bindings: ", int_to_string(state.>select { Binding_count.get }), "\n");
 }
 
 fn token_table (
@@ -149,34 +114,16 @@ fn token_table (
     & Literal_token
     & Close_token
   ) -> String {
-  string_concat (
-    , "token-table:\n"
-    , string_concat (
-        , token_line("  01", stream.>select { Binding_token.get })
-        , string_concat (
-            , token_line("  02", stream.>select { Eq_token.get })
-            , string_concat (
-                , token_line("  03", stream.>select { Left_token.get })
-                , string_concat (
-                    , token_line("  04", stream.>select { Add_token.get })
-                    , string_concat (
-                        , token_line("  05", stream.>select { Open_token.get })
-                        , string_concat (
-                            , token_line("  06", stream.>select { Group_token.get })
-                            , string_concat (
-                                , token_line("  07", stream.>select { Mul_token.get })
-                                , string_concat (
-                                    , token_line("  08", stream.>select { Literal_token.get })
-                                    , token_line("  09", stream.>select { Close_token.get })
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
-    );
+  "token-table:\n"
+    ++ token_line("  01", stream.>select { Binding_token.get })
+    ++ token_line("  02", stream.>select { Eq_token.get })
+    ++ token_line("  03", stream.>select { Left_token.get })
+    ++ token_line("  04", stream.>select { Add_token.get })
+    ++ token_line("  05", stream.>select { Open_token.get })
+    ++ token_line("  06", stream.>select { Group_token.get })
+    ++ token_line("  07", stream.>select { Mul_token.get })
+    ++ token_line("  08", stream.>select { Literal_token.get })
+    ++ token_line("  09", stream.>select { Close_token.get });
 }
 
 pub fn render_report() -> String {

@@ -1260,8 +1260,11 @@ pure fn function_mapper (
                             , ct
                             , target
                             , .(arg_packet: __Checked_term__) -> __Checked_term__ {
-                                ret_mapper (
+                                __term_let__ (
+                                  , ct
+                                  , source_ret
                                   , __term_call__(ct, source, fn_value, param_mapper(arg_packet))
+                                  , ret_mapper
                                   );
                               }
                             );

@@ -1,0 +1,17 @@
+mod testapi/main;
+
+import list/core { fn nil; fn uncons }
+import macros/match { macro match }
+import reading as input;
+import rehearsal as show;
+import testapi { type String }
+import testapi/iter { fn loop }
+
+rec(loop) fn run(block: input.Lines) {
+  match (uncons(block)) {
+    .(title: String, rows: input.Lines) { show.run(title, rows); recur run(input.block(nil[_])) };
+    .() { () };
+  };
+}
+
+pub fn main() { run(input.block(nil[_])) }

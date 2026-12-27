@@ -1,0 +1,1 @@
+Specializing a constructor in the result head gives a second derivation alongside the direct rule.

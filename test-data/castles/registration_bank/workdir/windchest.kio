@@ -1,0 +1,65 @@
+mod windchest;
+
+import console as c;
+import drawknobs as d;
+import macros/control { macro if }
+import macros/match { macro match }
+import optics/optics as o;
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add; fn mul_i32 as mul; fn sub_i32 as sub }
+
+pub type Rank = { Flute: . } | { Reed: . };
+
+pub type Demand = I32 & I32;
+
+pub type Survey = I32 -> Demand;
+
+pub fn letter(rank: Rank) -> String {
+  match (rank) {
+    .(_f: Flute) { "F" };
+    .(_r: Reed) { "R" };
+  };
+}
+
+pub fn top(rank: Rank) -> I32 {
+  match (rank) {
+    .(_f: Flute) { 96 };
+    .(_r: Reed) { 84 };
+  };
+}
+
+fn called(enabled: Bool, key: c.Keyboard, note: I32) -> I32 {
+  if (enabled) {
+    if (key(note)) { 1 } else { 0 };
+  } else {
+    0;
+  };
+}
+
+fn routes(stops: d.Stops, direct: c.Keyboard, linked: c.Keyboard) -> Survey {
+  let .(unison, octave) = stops;
+  .(pitch) {
+    let low = sub(pitch, 12);
+    let direct8 = called(unison, direct, pitch);
+    let direct4 = called(octave, direct, low);
+    let linked8 = called(unison, linked, pitch);
+    let linked4 = called(octave, linked, low);
+    let claims = add(add(direct8, direct4), add(linked8, linked4));
+    let owners = add(add(direct8, mul(2, direct4)), add(mul(4, linked8), mul(8, linked4)));
+    (claims, owners);
+  };
+}
+
+pub fn survey(rank: Rank, desk: c.Console) -> Survey {
+  let settings = o.view(c.live(), desk);
+  let lower = o.view(c.keyboard(d.great()), desk);
+  let upper = o.view(c.keyboard(d.swell()), desk);
+  let idle = .(_note: I32) { .f[Bool] };
+  match (rank) {
+    .(_f: Flute) { routes(o.view(d.division(d.great()), settings), lower, idle) };
+    .(_r: Reed) {
+      let coupled = if (o.view(d.coupler(), settings)) { lower } else { idle };
+      routes(o.view(d.division(d.swell()), settings), upper, coupled);
+    };
+  };
+}

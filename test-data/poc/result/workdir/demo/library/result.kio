@@ -2,9 +2,11 @@
 mod library/result;
 
 import __comptime__;
-import library/macros/control { type Bool as Control_bool; fn checked_sum_dispatch; macro if }
+import library/macros/control { macro if }
+import library/macros/macro_util { fn checked_sum_dispatch }
 import library/macros/match { macro match }
 import library/macros/spine_macros { macro widen_sum }
+import library/macros/types { type Bool as Library_bool }
 
 // `Result[T][E]` is exactly the structural sum `T | E` — success on the
 // left, error on the right (Rust's convention). There is no nominal
@@ -21,7 +23,7 @@ import library/macros/spine_macros { macro widen_sum }
 pub type Result[T][E] = T | E;
 
 /// Boolean values shared with the control library.
-pub type Bool = Control_bool;
+pub type Bool = Library_bool;
 
 /// Returns true.
 pub fn yes() -> Bool { .t }

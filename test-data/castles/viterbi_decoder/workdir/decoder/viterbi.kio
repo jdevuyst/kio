@@ -1,0 +1,124 @@
+mod decoder/viterbi;
+
+import decoder/math { op _ - _; op _ < _; op _ <= _; op _ == _; op __ + _ }
+import decoder/model as m;
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type I32 }
+import testapi/array {
+  fn array_get as at;
+  fn array_len as length;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+
+pub type Result = { Route: Array[I32] & I32 & I32 } | { Impossible: . } | { Broken_link: I32 };
+
+type Choice = (I32 & I32 & I32) | .;
+
+type Row = Array[Choice];
+
+type Trellis = Array[Row];
+
+fn compete(best: Choice, cost: I32, ways: I32, state: I32) -> Choice {
+  match (best) {
+    .(least: I32, count: I32, first: I32) {
+      if (cost < least) {
+        widen_sum((cost, ways, state));
+      } else if (cost == least) {
+        widen_sum((least, count + ways, first));
+      } else {
+        best;
+      };
+    };
+    .() { widen_sum((cost, ways, state)) };
+  };
+}
+
+fn consider(best: Choice, previous: Choice, state: I32, penalty: I32) -> Choice {
+  if (penalty < 0) {
+    best;
+  } else match (previous) {
+    .(cost: I32, ways: I32, _parent: I32) { compete(best, cost + penalty, ways, state) };
+    .() { best };
+  };
+}
+
+rec(loop) fn minimum(row: Row, edge: I32 -> I32, state: I32, best: Choice) -> Choice {
+  if (length(row) <= state) {
+    best;
+  } else {
+    let next = consider(best, at(row, state), state, edge(state));
+    recur minimum(row, edge, state + 1, next);
+  };
+}
+
+fn score(model: m.Model, history: Trellis, state: I32, reading: I32) -> Choice {
+  let emission = m.emission(model, state, reading);
+  if (emission < 0) {
+    widen_sum(());
+  } else if (length(history) == 0) {
+    let start = m.initial(model, state);
+    if (start < 0) { widen_sum(()) } else { widen_sum((start + emission, 1[I32], state)) };
+  } else {
+    let previous = at(history, length(history) - 1);
+    let edge = .(origin: I32) { m.travel(model, origin, state) };
+    match (minimum(previous, edge, 0, widen_sum(()))) {
+      .(cost: I32, ways: I32, parent: I32) { widen_sum((cost + emission, ways, parent)) };
+      .() { widen_sum(()) };
+    };
+  };
+}
+
+rec(loop) fn extend(model: m.Model, history: Trellis, reading: I32, row: Row) {
+  let state = length(row);
+  if (state < m.states(model)) {
+    push(row, score(model, history, state, reading));
+    recur extend(model, history, reading, row);
+  } else {
+    push(history, row);
+  };
+}
+
+rec(loop) fn forward(model: m.Model, readings: Array[I32], history: Trellis) {
+  let time = length(history);
+  if (time < length(readings)) {
+    extend(model, history, at(readings, time), empty());
+    recur forward(model, readings, history);
+  } else {
+    ();
+  };
+}
+
+rec(loop) fn trace(history: Trellis, time: I32, state: I32, route: Array[I32], cost: I32, ways: I32) -> Result {
+  set(route, time, state);
+  if (time == 0) {
+    Route.mk(route, cost, ways).>widen_sum;
+  } else match (at(history, time).>at(state)) {
+    .(_cost: I32, _ways: I32, parent: I32) {
+      recur trace(history, time - 1, parent, route, cost, ways);
+    };
+    .() { Broken_link.mk(time).>widen_sum };
+  };
+}
+
+pub fn decode(model: m.Model, readings: Array[I32]) -> Result {
+  let size = length(readings);
+  if (size == 0) {
+    Route.mk(empty(), 0, 1).>widen_sum;
+  } else {
+    let history = empty[Row]();
+    forward(model, readings, history);
+    let last = size - 1;
+    match (minimum(at(history, last), .(_state) { 0 }, 0, widen_sum(()))) {
+      .(cost: I32, ways: I32, state: I32) {
+        trace(history, last, state, filled(size, 0), cost, ways);
+      };
+      .() { Impossible.mk(()).>widen_sum };
+    };
+  };
+}

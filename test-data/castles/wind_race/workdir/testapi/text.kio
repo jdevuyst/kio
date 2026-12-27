@@ -1,0 +1,5 @@
+mod testapi/text;
+
+import testapi { type String }
+
+host fn string_concat(left: String, right: String) -> String;

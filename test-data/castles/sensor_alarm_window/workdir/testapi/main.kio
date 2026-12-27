@@ -13,22 +13,14 @@ fn both(left: Bool, right: Bool) -> Bool {
 }
 
 fn all_layouts_ok() -> Bool {
-  both (
-    , scanner.has_expected_layout(fixtures.line0800())
-    , both (
-        , scanner.has_expected_layout(fixtures.line0805())
-        , both (
-            , scanner.has_expected_layout(fixtures.line0810())
-            , both (
-                , scanner.has_expected_layout(fixtures.line0815())
-                , both (
-                    , scanner.has_expected_layout(fixtures.line0820())
-                    , scanner.has_expected_layout(fixtures.line0825())
-                    )
-                )
-            )
-        )
-    );
+  let at0800 = scanner.has_expected_layout(fixtures.line0800());
+  let at0805 = scanner.has_expected_layout(fixtures.line0805());
+  let at0810 = scanner.has_expected_layout(fixtures.line0810());
+  let at0815 = scanner.has_expected_layout(fixtures.line0815());
+  let at0820 = scanner.has_expected_layout(fixtures.line0820());
+  let at0825 = scanner.has_expected_layout(fixtures.line0825());
+  let last_three = both(at0815, both(at0820, at0825));
+  both(at0800, both(at0805, both(at0810, last_three)));
 }
 
 fn print_north_window(north_first: scanner.Reading, north_second: scanner.Reading) {

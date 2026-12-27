@@ -1,0 +1,147 @@
+mod console;
+
+import drawknobs as d;
+import macros/control { fn not; macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import optics/optics as o;
+import testapi { type Bool; type I32; type String }
+import testapi/arith as a;
+
+pub type Piston = { Verse: . } | { Chorus: . };
+
+pub fn verse() -> Piston { widen_sum(Verse.mk(())) }
+
+pub fn chorus() -> Piston { widen_sum(Chorus.mk(())) }
+
+pub fn name(p: Piston) -> String {
+  match (p) {
+    .(_v: Verse) { "verse" };
+    .(_c: Chorus) { "chorus" };
+  };
+}
+
+type Slot = d.Registration | .;
+
+type Bank = Slot & Slot;
+
+pub type Keyboard = I32 -> Bool;
+
+pub type Console = {
+  Live: d.Registration { mk; get };
+  Keys: d.Manuals[Keyboard] { mk; get };
+  Latches: d.Manuals[Bool] { mk; get };
+  Pistons: Bank { mk; get };
+};
+
+pub fn start() -> Console {
+  let released = .(_pitch: I32) { .f[Bool] };
+  let empty = widen_sum(())[Slot];
+  (Live.mk(d.silent()), Keys.mk(released, released), Latches.mk(.f, .f), Pistons.mk(empty, empty));
+}
+
+pub fn live() -> o.Lens[Console][d.Registration] {
+  (
+    , .(c) {
+        c.>select { Live.get };
+      }
+    , .(r, c) {
+        c.>with { Live.mk(r) };
+      }
+    );
+}
+
+pub fn keyboard(manual: d.Manual) -> o.Lens[Console][Keyboard] {
+  let .(keys: o.Lens[Console][d.Manuals[Keyboard]]) =
+    (
+      , .(c) {
+          c.>select { Keys.get };
+        }
+      , .(k, c) {
+          c.>with { Keys.mk(k) };
+        }
+      );
+  o.compose_lens(keys, d.by_manual[Keyboard](manual));
+}
+
+fn contact(note: I32) -> o.Lens[Keyboard][Bool] {
+  (
+    , .(held) { held(note) }
+    , .(down, held) {
+        .(pitch) {
+          if (a.eq_i32(pitch, note)) { down } else { held(pitch) };
+        };
+      }
+    );
+}
+
+pub fn key(manual: d.Manual, note: I32) -> o.Lens[Console][Bool] {
+  o.compose_lens(keyboard(manual), contact(note));
+}
+
+pub fn latch(manual: d.Manual) -> o.Lens[Console][Bool] {
+  let .(latches: o.Lens[Console][d.Manuals[Bool]]) =
+    (
+      , .(c) {
+          c.>select { Latches.get };
+        }
+      , .(v, c) {
+          c.>with { Latches.mk(v) };
+        }
+      );
+  o.compose_lens(latches, d.by_manual[Bool](manual));
+}
+
+fn memory(p: Piston) -> o.Lens[Console][Slot] {
+  let .(pistons: o.Lens[Console][Bank]) =
+    (
+      , .(c) {
+          c.>select { Pistons.get };
+        }
+      , .(b, c) {
+          c.>with { Pistons.mk(b) };
+        }
+      );
+  let target =
+    match (p) {
+      .(_v: Verse) { o.fst_lens[Slot][Slot] };
+      .(_c: Chorus) { o.snd_lens[Slot][Slot] };
+    };
+  o.compose_lens(pistons, target);
+}
+
+fn programmed() -> o.Prism[Slot][d.Registration] { o.left_prism[d.Registration][.] }
+
+pub fn store(c: Console, p: Piston) -> Console {
+  o.set(memory(p), o.review(programmed(), o.view(live(), c)), c);
+}
+
+pub fn revise(c: Console, p: Piston, knob: o.Lens[d.Registration][Bool]) -> Console {
+  o.over (
+    , memory(p)
+    , .(slot) {
+        o.over_prism(programmed(), .(r) { o.over(knob, not, r) }, slot);
+      }
+    , c
+    );
+}
+
+fn preserve(r: d.Registration, c: Console, manual: d.Manual) -> d.Registration {
+  if (o.view(latch(manual), c)) {
+    let stops = d.division(manual);
+    o.set(stops, o.view(o.compose_lens(live(), stops), c), r);
+  } else {
+    r;
+  };
+}
+
+pub fn recall(c: Console, p: Piston) -> Console {
+  match (o.view(memory(p), c)) {
+    .(r: d.Registration) {
+      let result = r.>preserve(c, d.great()).>preserve(c, d.swell());
+      o.set(live(), result, c);
+    };
+    .() { c };
+  };
+}

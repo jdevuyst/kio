@@ -35,16 +35,18 @@ fn remember (
 }
 
 pub fn intern(m: Manager, level: I32, low: table.Node_id, high: table.Node_id) ->
-  Manager & table.Node_id
-   {
+  & Manager
+  & table.Node_id
+  {
   let .(store: table.Store, id: table.Node_id) =
     table.intern(m.>select { Store.get }, level, low, high);
   ((Store.mk(store), Cache.mk(m.>select { Cache.get }), Hits.mk(m.>select { Hits.get })), id);
 }
 
 pub rec(loop) fn apply(m: Manager, op: logic.Operation, left: table.Node_id, right: table.Node_id) ->
-  Manager & table.Node_id
-   {
+  & Manager
+  & table.Node_id
+  {
   // All three supported operations commute, so one cache key covers both orders.
   let ordered = arith.leq_i32(left.>table.Node_id.get, right.>table.Node_id.get);
   let a = if (ordered) { left } else { right };

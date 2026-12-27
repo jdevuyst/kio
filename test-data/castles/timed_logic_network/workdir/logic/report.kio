@@ -9,6 +9,8 @@ import testapi/fmt as fmt;
 import testapi/io as io;
 import testapi/text as text;
 
+op _ ++ __ { impl text.string_concat }
+
 fn bit(value: Bool) -> String {
   if (value) { "1" } else { "0" };
 }
@@ -40,19 +42,12 @@ pub fn edge(event: model.Event) {
 
 pub fn canceled(now: I32, event: model.Event) {
   io.print (
-    , text.string_concat (
-        , time(now)
-        , text.string_concat (
-            , "cancel "
-            , text.string_concat (
-                , assignment(event.>select { model.Target.get }, event.>select { model.Value.get })
-                , text.string_concat (
-                    , " due="
-                    , text.string_concat(fmt.int_to_string(event.>select { model.At.get }), "\n")
-                    )
-                )
-            )
-        )
+    , time(now)
+        ++ "cancel "
+        ++ assignment(event.>select { model.Target.get }, event.>select { model.Value.get })
+        ++ " due="
+        ++ fmt.int_to_string(event.>select { model.At.get })
+        ++ "\n"
     );
 }
 
@@ -68,25 +63,13 @@ fn show_wire(message: String, signal: model.Signal) -> String {
 
 pub fn summary(state: model.State) {
   io.print (
-    , text.string_concat (
-        , "settled-at="
-        , text.string_concat (
-            , fmt.int_to_string(state.>select { model.Last_time.get })
-            , text.string_concat (
-                , " edges="
-                , text.string_concat (
-                    , fmt.int_to_string(state.>select { model.Edges.get })
-                    , text.string_concat (
-                        , " canceled="
-                        , text.string_concat (
-                            , fmt.int_to_string(state.>select { model.Canceled.get })
-                            , "\n"
-                            )
-                        )
-                    )
-                )
-            )
-        )
+    , "settled-at="
+        ++ fmt.int_to_string(state.>select { model.Last_time.get })
+        ++ " edges="
+        ++ fmt.int_to_string(state.>select { model.Edges.get })
+        ++ " canceled="
+        ++ fmt.int_to_string(state.>select { model.Canceled.get })
+        ++ "\n"
     );
   io.print (
     , text.string_concat (

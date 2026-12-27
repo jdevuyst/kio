@@ -1,0 +1,126 @@
+mod journal/words;
+
+import journal/machine as m;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/arith as a;
+import testapi/fmt as fmt;
+import testapi/text { fn string_concat as join; fn string_eq as eq }
+
+fn literal(value: m.Cell) -> m.Effect {
+  .(state) { widen_sum(m.push(state, value)) };
+}
+
+fn unary(line: I32, op: (m.Cell & m.State) -> m.State) -> m.Effect {
+  .(state) {
+    match (m.pop(line, state)) {
+      .(value: m.Cell, rest: m.State) { widen_sum(op(value, rest)) };
+      .(fault: m.Fault) { widen_sum(fault) };
+    };
+  };
+}
+
+fn binary(line: I32, op: (m.Cell & m.Cell & m.State) -> m.Outcome) -> m.Effect {
+  .(state) {
+    match (m.pop(line, state)) {
+      .(right: m.Cell, rest: m.State) {
+        match (m.pop(line, rest)) {
+          .(left: m.Cell, base: m.State) { op(left, right, base) };
+          .(fault: m.Fault) { widen_sum(fault) };
+        };
+      };
+      .(fault: m.Fault) { widen_sum(fault) };
+    };
+  };
+}
+
+fn integers(line: I32, op: (I32 & I32 & m.State) -> m.Outcome) -> m.Effect {
+  binary (
+    , line
+    , .(left, right, base) {
+        let mismatch = m.Fault.mk(line, 2, "expected two integers");
+        match (left.>m.Cell.get) {
+          .(x: I32) {
+            match (right.>m.Cell.get) {
+              .(y: I32) { op(x, y, base) };
+              .() { widen_sum(mismatch) };
+            };
+          };
+          .() { widen_sum(mismatch) };
+        };
+      }
+    );
+}
+
+fn calculate(line: I32, op: (I32 & I32) -> I32) -> m.Effect {
+  integers(line, .(x, y, base) { widen_sum(m.push(base, m.number(op(x, y)))) });
+}
+
+fn divide(line: I32, op: (I32 & I32) -> I32) -> m.Effect {
+  integers (
+    , line
+    , .(x, y, base) {
+        if (a.leq_i32(0, y) && a.leq_i32(y, 0)) {
+          widen_sum(m.Fault.mk(line, 3, "zero divisor"));
+        } else {
+          widen_sum(m.push(base, m.number(op(x, y))));
+        };
+      }
+    );
+}
+
+fn compare(line: I32, op: (I32 & I32) -> Bool) -> m.Effect {
+  integers(line, .(x, y, base) { widen_sum(m.push(base, m.flag(op(x, y)))) });
+}
+
+fn demand(line: I32) -> m.Effect {
+  .(state) {
+    match (m.condition(line, state)) {
+      .(b: Bool, rest: m.State) {
+        if (b) { widen_sum(rest) } else { widen_sum(m.Fault.mk(line, 4, "assertion failed")) };
+      };
+      .(fault: m.Fault) { widen_sum(fault) };
+    };
+  };
+}
+
+pub fn compile(line: I32, token: String) -> m.Effect {
+  if (eq(token, "emit")) {
+    unary(line, .(x, s) { m.emit(s, x) });
+  } else if (eq(token, "assert")) {
+    demand(line);
+  } else if (eq(token, "true")) {
+    literal(m.flag(.t));
+  } else if (eq(token, "false")) {
+    literal(m.flag(.f));
+  } else if (eq(token, "dup")) {
+    unary(line, .(x, s) { s.>m.push(x).>m.push(x) });
+  } else if (eq(token, "drop")) {
+    unary(line, .(_x, s) { s });
+  } else if (eq(token, "swap")) {
+    binary(line, .(x, y, s) { widen_sum(s.>m.push(y).>m.push(x)) });
+  } else if (eq(token, "over")) {
+    binary(line, .(x, y, s) { widen_sum(s.>m.push(x).>m.push(y).>m.push(x)) });
+  } else if (eq(token, "+")) {
+    calculate(line, a.add_i32);
+  } else if (eq(token, "-")) {
+    calculate(line, a.sub_i32);
+  } else if (eq(token, "*")) {
+    calculate(line, a.mul_i32);
+  } else if (eq(token, "/")) {
+    divide(line, a.div_i32);
+  } else if (eq(token, "%")) {
+    divide(line, a.mod_i32);
+  } else if (eq(token, "<")) {
+    compare(line, a.lt_i32);
+  } else if (eq(token, "<=")) {
+    compare(line, a.leq_i32);
+  } else match (fmt.string_to_int(token)) {
+    .(value: I32) { literal(m.number(value)) };
+    .() {
+      .(_state) { widen_sum(m.Fault.mk(line, 5, join("unknown word ", token))) };
+    };
+  };
+}

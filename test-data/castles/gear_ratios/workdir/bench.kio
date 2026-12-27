@@ -1,0 +1,34 @@
+mod bench;
+
+import train as g;
+
+fn cartridge() -> g.Section {
+  let first = g.mesh(91, 87, (125000000019, 13001), (-81000000007, 17103));
+  let middle = g.mesh(83, 85, (-42000000011, -257), (53000000013, 1141));
+  let last = g.mesh(77, 83, (76000000033, 5123), (-90000000029, 8107));
+  first.>g.series(middle).>g.series(last);
+}
+
+fn transfer() -> g.Section {
+  let entry = g.mesh(89, 81, (35000000003, 4421), (-57000000017, 6109));
+  let exit = g.mesh(89, 81, (14000000009, 3803), (-29000000021, 2081));
+  g.series(entry, exit);
+}
+
+fn takeoffs() -> g.Drive[g.Shaft & g.Shaft] {
+  let direct = g.mesh(79, 89, (64000000001, 3007), (-96000000007, 8081));
+  let idler = g.mesh(79, 83, (48000000017, 4591), (-55000000009, 2003));
+  let follower = g.mesh(83, 89, (-12000000011, -507), (23000000013, 1507));
+  g.split(direct, g.series(idler, follower));
+}
+
+pub fn measure() -> g.Shaft & g.Shaft & g.Shaft & g.Shaft {
+  let unit = cartridge();
+  let downstream = transfer().>g.series(unit).>g.series(g.tap(takeoffs()));
+  let rig = g.series(unit, g.tap(downstream));
+  rig (
+    , (1, 1)
+    , ("CW", 4611686018427387907, 1730000000123456789012345)
+    , ("CCW", -4611686018427387911, 1730000056987654321098765)
+    );
+}

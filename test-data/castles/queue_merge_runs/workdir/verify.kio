@@ -1,0 +1,60 @@
+mod verify;
+
+import entries { type Entries; type Entry; fn key; fn tag }
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import queue/core as fifo;
+import queue/list/core as list;
+import queue/queue as q;
+import testapi { type Bool }
+import testapi/arith as math;
+import testapi/iter { fn loop }
+
+fn in_order(a: Entry, b: Entry) -> Bool {
+  math.lt_i32(key(a), key(b)) || (math.eq_i32(key(a), key(b)) && math.lt_i32(tag(a), tag(b)));
+}
+
+pub rec(loop) fn stable(items: Entries) -> Bool {
+  match (list.uncons(items)) {
+    .(first: Entry, tail: Entries) {
+      match (list.head(tail)) {
+        .(second: Entry) {
+          if (in_order(first, second)) { recur stable(tail) } else { .f };
+        };
+        .() { .t };
+      };
+    };
+    .() { .t };
+  };
+}
+
+rec(loop) fn remove_one(needle: Entry, items: Entries, skipped: fifo.Queue[Entry]) -> Entries | . {
+  match (list.uncons(items)) {
+    .(item: Entry, tail: Entries) {
+      if (math.eq_i32(key(needle), key(item)) && math.eq_i32(tag(needle), tag(item))) {
+        q.enqueue_all(tail, skipped).>q.to_list.>widen_sum;
+      } else {
+        recur remove_one(needle, tail, q.snoc(skipped, item));
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub rec(loop) fn conserved(original: Entries, result: Entries) -> Bool {
+  match (list.uncons(original)) {
+    .(first: Entry, tail: Entries) {
+      match (remove_one(first, result, fifo.empty[_])) {
+        .(remaining: Entries) { recur conserved(tail, remaining) };
+        .() { .f };
+      };
+    };
+    .() {
+      match (list.head(result)) {
+        .(_extra: Entry) { .f };
+        .() { .t };
+      };
+    };
+  };
+}

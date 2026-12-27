@@ -91,11 +91,11 @@ opaque host type `main.Box[T]` to the runner's `Box` fixture and invokes
 `main.main`. `generated-core-main` supplies the
 generated core package's exact fourteen `prog` role types and the standard
 `prog.print_i32` capability, while
-`generated-surface-main` replaces `prog.Bool` with `control.Bool` and adds the
+`generated-surface-main` replaces `prog.Bool` with `types.Bool` and adds the
 four role types declared by its bundled `testapi` support module; it supplies
 the same print capability. Both invoke `main` in module `prog`.
 `literal-inference-main` uses the same contract as `generated-surface-main`,
-except that it binds `prog.Bool` in place of `control.Bool`.
+except that it binds `prog.Bool` in place of `types.Bool`.
 `generated-control-main` invokes the same entry with those eighteen role
 types and the standard `testapi/io.print` and `prog.print_i32` capabilities, for independently
 modelled generated control traces across all eight executable backends.
@@ -148,8 +148,9 @@ sharpened exact variants in the protocol registry.
 | --- | --- |
 | `testapi-print` | the exact `String` role type and `testapi/io.print`. |
 | `testapi-print-marked-string` | the same executable shape with the exact marked role type `_String`, independently exercising each backend's public host-type naming. |
-| `testapi-fmt` | print plus the exact integer/bool formatting functions and role types. |
-| `testapi-text` | formatting plus the exact string-operation functions and role types. |
+| `testapi-fmt-root-i32` | Print and format values using `Bool`, `I32` and `String` from `testapi`. |
+| `testapi-fmt` | The same functions and types, plus `Bool`, `I32`, `Int` and `String` from `macros/testapi`. |
+| `testapi-text` | `Bool`, `I32` and `String` with the formatting and text functions listed below. |
 | `testapi-arith` | print, integer formatting, and `_i32` arithmetic functions. |
 | `testapi-bare-arith` | print, integer formatting, and unsuffixed i32 arithmetic functions. |
 | `testapi-compute` | the exact arithmetic, comparison, text, input, and loop contract used by compute cases. |
@@ -162,35 +163,90 @@ sharpened exact variants in the protocol registry.
 | `testapi-bare-collection` | the corresponding collection contract with unsuffixed i32 arithmetic and `string_eq`. |
 | `testapi-array` | exact array, formatting, arithmetic, text, and loop functions plus the non-role `testapi/Array[T]` host type. |
 | `testapi-array-clear` | exactly `Array[T]`, `I32`, and `String`, with `array_clear`, `array_len`, `array_make_filled`, `int_to_string`, and `print`. |
-| `testapi-bigint` | a wide-integer contract: role host types `I64` / `U64` / `I128` / `U128`, their formatters, and selected arithmetic. Exercises the JS `BigInt` value shape. |
-| `testapi-float` | `{print, f64_to_string, add_f64, sub_f64, mul_f64}` with exactly the `F64` and `String` role types. |
-| `testapi-float-f32-f64` | The `testapi-float` contract plus the `F32` role type, `f32_to_string`, and `add_f32`. |
+| `testapi-bigint` | `I64`, `U64`, `I128` and `String`, with integer formatting, printing and selected arithmetic. Exercises the JS `BigInt` value shape. |
+| `testapi-bigint-u128` | Adds `U128`, `testapi/arith.add_u128` and `testapi/fmt.u128_to_string` to `testapi-bigint`. |
+| `testapi-float` | `testapi/io.print`, `testapi/fmt.f64_to_string` and `testapi/arith` functions `add_f64`, `sub_f64` and `mul_f64` with exactly the `F64` and `String` role types in `testapi`. |
+| `testapi-float-f32-f64` | The `testapi-float` contract plus the `F32` role type, `testapi/fmt.f32_to_string` and `testapi/arith.add_f32`. |
 | `testapi-dyn-load` | exactly the `dyn_load_prime` package's `testapi` host surface, including the opaque `Scalar` type and its conversion functions. |
 
-The `testapi-array` surface declares `host type Array[T];` at the
-`testapi` root and the array primitives in `testapi/array`:
+For `testapi-text` and both wide-integer protocols, expose `testapi` and
+`testapi/**` in the bridge. All three require `testapi/io.print` and read
+no input.
+
+- `testapi-text` requires `bool_to_string`, `int_to_string`, `i32_to_string`
+  and `print_i32` in `testapi/fmt`, plus `string_concat`, `string_eq`,
+  `string_len`, `string_slice` and `string_code_at` in `testapi/text`.
+- `testapi-bigint` requires `add_i64`, `mul_u64` and `add_i128` in
+  `testapi/arith`, plus `i64_to_string`, `u64_to_string` and `i128_to_string`
+  in `testapi/fmt`.
+
+The `testapi-array` and `testapi-compute` protocols both require
+`testapi` to declare `Bool`, `I32` and `String` with their corresponding
+roles. Both also require the macro library's `macros/testapi` module.
+It supplies `Bool`, `I32`, `Int` and `String`, with both integer types in
+the `i32` role. Include that module in the package bridge.
+
+| Module | Required by both | Additional functions in `testapi-compute` |
+| --- | --- | --- |
+| `testapi/arith` | `add_i32`, `sub_i32`, `mul_i32`, `leq_i32` | `div_i32`, `mod_i32`, `lt_i32` |
+| `testapi/fmt` | `int_to_string` | `i32_to_string`, `string_to_int` |
+| `testapi/io` | `print` | `read_ascii_line` |
+| `testapi/iter` | `loop` | |
+| `testapi/text` | `string_concat`, `string_eq` | |
+
+Only `testapi-array` adds `testapi/fmt.bool_to_string`, the declaration
+`host type Array[T];` in `testapi` and these functions in `testapi/array`.
 
 ```text
-host fn array_make_empty[T]() -> Array(T);
-host fn array_make_filled[T](I32, T) -> Array(T);
-host fn array_len[T] Array(T) -> I32;
-host fn array_get[T](Array(T), I32) -> T;
-host fn array_set[T](Array(T), I32, T) -> .;
-host fn array_push[T](Array(T), T) -> .;
-host fn array_pop_back[T] Array(T) -> T | .;
-host fn array_swap[T](Array(T), I32, I32) -> .;
-host fn array_clone[T] Array(T) -> Array(T);
+host fn array_make_empty[T]() -> Array[T];
+host fn array_make_filled[T](length: I32, value: T) -> Array[T];
+host fn array_len[T](array: Array[T]) -> I32;
+host fn array_get[T](array: Array[T], index: I32) -> T;
+host fn array_set[T](array: Array[T], index: I32, value: T);
+host fn array_push[T](array: Array[T], value: T);
+host fn array_pop_back[T](array: Array[T]) -> T | .;
+host fn array_swap[T](array: Array[T], a: I32, b: I32);
+host fn array_clone[T](array: Array[T]) -> Array[T];
 ```
 
-The focused `testapi-array-clear` protocol uses only the `Array[T]`, `I32`,
-and `String` host types and this exact function inventory:
+The following variants use the same types and bridge as the family in
+the middle column. Start with **all** its functions, then omit exactly
+the ones in the last column. A protocol name alone can leave out details
+such as whether the runner supplies string comparison.
+
+| Protocol | Family | Functions to omit |
+| --- | --- | --- |
+| `testapi-array-macro-no-clone-swap` | `testapi-array` | `array_clone`, `array_swap`, `string_eq` |
+| `testapi-array-macro-push-only` | `testapi-array` | `array_clone`, `array_pop_back`, `array_swap`, `bool_to_string`, `string_eq` |
+| `testapi-array-macro-fixed` | `testapi-array` | `array_clone`, `array_make_empty`, `array_pop_back`, `array_push`, `array_swap`, `string_eq` |
+| `testapi-array-macro-stack` | `testapi-array` | `array_clone`, `array_swap`, `bool_to_string`, `mul_i32`, `string_eq` |
+| `testapi-compute-macro-no-i32-format` | `testapi-compute` | `i32_to_string` |
+| `testapi-compute-macro-no-input-parse` | `testapi-compute` | `i32_to_string`, `read_ascii_line`, `string_to_int` |
+| `testapi-compute-diff` | `testapi-compute` | `div_i32`, `i32_to_string`, `mod_i32`, `string_to_int` |
+
+For `testapi-text-macro-i32`, keep every function in `testapi-text` and
+add `macros/testapi` to its bridge. Use the same role types as
+`testapi-compute`.
+
+Use `testapi-array-root` for the same nine array operations and supporting
+functions when the bridge exposes only `testapi` and its submodules.
+The package can still use macros internally. The runner expects no
+`macros/testapi` types in the bridge.
+
+The smaller `testapi-array-clear` contract requires only `Array[T]`,
+`I32` and `String` in `testapi`, plus the following functions.
 
 ```text
-host fn array_clear[T](Array(T)) -> .;
-host fn array_len[T](Array(T)) -> I32;
-host fn array_make_filled[T](I32, T) -> Array(T);
-host fn int_to_string(I32) -> String;
-host fn print(String) -> .;
+// testapi/array
+host fn array_clear[T](array: Array[T]);
+host fn array_len[T](array: Array[T]) -> I32;
+host fn array_make_filled[T](length: I32, value: T) -> Array[T];
+
+// testapi/fmt
+host fn int_to_string(value: I32) -> String;
+
+// testapi/io
+host fn print(value: String);
 ```
 
 `array_clear` removes every element from the mutable array.
@@ -199,6 +255,36 @@ The collection families cover recursive libraries that fold a host `loop`,
 compare keys or indices, and render `Bool`. Sharpened siblings omit functions
 the selected package does not declare; that omission is represented in the
 protocol name and contract, never discovered from generated code.
+
+### Collection protocols
+
+Choose the protocol by the modules in the package bridge. All rows use
+`Bool`, `I32` and `String` in `testapi`. Include `testapi`, `testapi/**` and
+the modules in the second column. Each additional module supplies
+`Bool`, `I32`, `Int` and `String`, with both integer types in the `i32` role.
+
+| Protocol | Additional role modules |
+| --- | --- |
+| `testapi-arith-collection` | None |
+| `testapi-arith-collection-macro` | `macros/testapi` |
+| `testapi-arith-collection-list-macro` | `macros/testapi`, `list/macros/testapi` |
+| `testapi-arith-collection-optics-macro` | `macros/testapi`, `optics/macros/testapi` |
+| `testapi-arith-collection-queue-macro` | `macros/testapi`, `queue/macros/testapi`, `queue/list/macros/testapi` |
+| `testapi-arith-collection-dict-macro` | `macros/testapi`, `dict/macros/testapi`, `list/macros/testapi` |
+| `testapi-arith-collection-composite-macro` | `macros/testapi`, `dict/macros/testapi`, `list/macros/testapi`, `result/macros/testapi` |
+
+These protocols take no input. They require `add_i32`, `sub_i32`, `mul_i32`,
+`eq_i32`, `lt_i32` and `leq_i32` in `testapi/arith`, `int_to_string` and
+`bool_to_string` in `testapi/fmt`, plus `testapi/io.print`,
+`testapi/iter.loop` and `testapi/text.string_concat`.
+`testapi-arith-collection-macro-no-bool-format` uses the same modules
+as `testapi-arith-collection-macro` and omits only `bool_to_string`.
+
+For a list program that reads stdin, `testapi-compute-list-macro` uses
+the same role modules as `testapi-arith-collection-list-macro`. Use the
+functions in the shared and `testapi-compute` columns above, except for
+`testapi/fmt.i32_to_string`. Include `int_to_string`, `string_to_int` and
+a stdin fixture.
 
 ## Roundtrip protocols
 

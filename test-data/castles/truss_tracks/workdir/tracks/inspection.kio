@@ -1,0 +1,122 @@
+mod tracks/inspection;
+
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_filled as filled;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as join; fn string_eq as same }
+import tracks/bed as b;
+import tracks/bed { lit clay; lit gap }
+import tracks/math { op _ * _; op _ + __; op _ - _; op _ < _; op _ == _ }
+
+pub type Drawing = Array[I32 & String];
+
+pub type Result = { Bill: I32 & I32 & I32 & Drawing & String } | .;
+
+fn index(row: I32, col: I32) -> I32 { (3 * col) + row }
+
+fn owner(d: Drawing, row: I32, col: I32) -> I32 { let .(id, _mark) = get(d, index(row, col)); id }
+
+pub fn glyph(d: Drawing, row: I32, col: I32) -> String {
+  let .(_id, mark) = get(d, index(row, col));
+  mark;
+}
+
+fn mark(bed: b.Bed, d: Drawing, id: I32, row: I32, col: I32, symbol: String, suspended: Bool) -> Bool {
+  if ((row < 0) || (col < 0) || not(row < 3) || not(col < b.width(bed))) {
+    .f;
+  } else {
+    let soil = b.ground(bed, row, col);
+    let supported = if (suspended) { soil == gap } else { gap < soil };
+    if (supported && (owner(d, row, col) == 0)) {
+      set(d, index(row, col), (id, symbol));
+      .t;
+    } else {
+      .f;
+    };
+  };
+}
+
+fn stencil(piece: b.Piece) -> I32 & I32 & I32 & I32 {
+  match (piece) {
+    .(_tie: b.Tie) { (1, 0, 1, 4) };
+    .(_stringer: b.Stringer) { (0, 1, 1, 5) };
+    .(_arch: b.Arch) { (1, 0, 2, 7) };
+    .(_truss: b.Truss) { (0, 1, 2, 8) };
+  };
+}
+
+fn stamp(bed: b.Bed, d: Drawing, id: I32, r: I32, c: I32, dy: I32, dx: I32, span: I32) -> Bool {
+  let .(first: String, middle: String, last: String) =
+    if (dx == 0) { ("^", "|", "v") } else { ("<", "-", ">") };
+  mark(bed, d, id, r, c, first, .f)
+    && mark(bed, d, id, r + (span * dy), c + (span * dx), last, .f)
+    && ((span == 1) || mark(bed, d, id, r + dy, c + dx, middle, .t));
+}
+
+fn shim(bed: b.Bed, d: Drawing, r: I32, c: I32) -> I32 {
+  let symbol = glyph(d, r, c);
+  if ((b.ground(bed, r, c) == clay) && (same(symbol, "^") || same(symbol, "v"))) { 2 } else { 0 };
+}
+
+fn joint(d: Drawing, r: I32, c: I32) -> Bool { not(owner(d, r, c) == owner(d, r, c - 1)) }
+
+fn at_cut(d: Drawing, c: I32) -> I32 {
+  if ((0 < c) && joint(d, 1, c)) {
+    let .(north: I32) = if (joint(d, 0, c)) { 1 } else { 0 };
+    let .(south: I32) = if (joint(d, 2, c)) { 1 } else { 0 };
+    north + south;
+  } else {
+    0;
+  };
+}
+
+fn symbol(count: I32) -> String {
+  if (count == 0) { "." } else if (count == 1) { "!" } else { "*" };
+}
+
+rec(loop) fn inspect (
+  , bed: b.Bed
+  , d: Drawing
+  , c: I32
+  , stock: I32
+  , packing: I32
+  , seams: I32
+  , strip: String
+  ) -> Result {
+  if (c == b.width(bed)) {
+    widen_sum(Bill.mk(stock, packing, seams, d, strip));
+  } else if ((owner(d, 0, c) == 0) || (owner(d, 1, c) == 0) || (owner(d, 2, c) == 0)) {
+    widen_sum(());
+  } else {
+    let supports = shim(bed, d, 0, c) + shim(bed, d, 1, c) + shim(bed, d, 2, c);
+    let fee = at_cut(d, c);
+    let next = if (c == 0) { strip } else { join(strip, symbol(fee)) };
+    recur inspect(bed, d, c + 1, stock, packing + supports, seams + fee, next);
+  };
+}
+
+rec(loop) fn replay(bed: b.Bed, plan: b.Plan, d: Drawing, i: I32, stock: I32) -> Result {
+  if (i == len(plan)) {
+    inspect(bed, d, 0, stock, 0, 0, "");
+  } else {
+    let .(piece, row, col) = get(plan, i);
+    let .(dy, dx, span, price) = stencil(piece);
+    if (stamp(bed, d, i + 1, row, col, dy, dx, span)) {
+      recur replay(bed, plan, d, i + 1, stock + price);
+    } else {
+      widen_sum(());
+    };
+  };
+}
+
+pub fn check(bed: b.Bed, plan: b.Plan) -> Result {
+  replay(bed, plan, filled(3 * b.width(bed), (0, "?")), 0, 0);
+}

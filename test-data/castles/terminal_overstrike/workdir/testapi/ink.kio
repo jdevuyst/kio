@@ -1,0 +1,68 @@
+mod testapi/ink;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/row_macros { macro select; macro with }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type String }
+import testapi/text { fn string_eq; op_var [+ +] }
+
+type Stroke = { Glyph: String; Heavy: Bool; Lined: Bool };
+
+type { Collision: String & String }
+
+pub(testapi) type { Cell: Stroke | Collision | . { mk; get } }
+
+pub(testapi) fn blank() -> Cell { Cell.mk(widen_sum(())) }
+
+fn mark(stroke: Stroke) -> Cell { Cell.mk(widen_sum(stroke)) }
+
+fn first(glyph: String, lined: Bool) -> Cell {
+  mark(Glyph.mk(glyph), Heavy.mk(.f), Lined.mk(lined));
+}
+
+fn overlay(stroke: Stroke, next: String) -> Cell {
+  let old = stroke.>select { Glyph.get };
+  if (string_eq(old, "_")) {
+    first(next, .t);
+  } else if (string_eq(next, "_")) {
+    mark(stroke.>with { Lined.mk(.t) });
+  } else if (string_eq(old, next)) {
+    mark(stroke.>with { Heavy.mk(.t) });
+  } else {
+    Cell.mk(widen_sum(Collision.mk(old, next)));
+  };
+}
+
+pub(testapi) fn strike(cell: Cell, glyph: String) -> Cell {
+  match (Cell.get(cell)) {
+    .(stroke: Stroke) { overlay(stroke, glyph) };
+    .(_conflict: Collision) { cell };
+    .() { first(glyph, .f) };
+  };
+}
+
+fn style(heavy: Bool, lined: Bool) -> String {
+  if (heavy) {
+    if (lined) { "*" } else { "B" };
+  } else if (lined) {
+    "U";
+  } else {
+    " ";
+  };
+}
+
+pub(testapi) fn proof(cell: Cell) -> String & String & (String | .) {
+  match (Cell.get(cell)) {
+    .(stroke: Stroke) {
+      let .(glyph, heavy, lined) = stroke.>select { Glyph.get; Heavy.get; Lined.get };
+      let flag = if (string_eq(glyph, "_")) { " " } else { style(heavy, lined) };
+      (glyph, flag, widen_sum(()));
+    };
+    .(conflict: Collision) {
+      let .(a, b) = Collision.get(conflict);
+      ("?", "!", widen_sum([+ a, "/", b +]));
+    };
+    .() { (" ", " ", widen_sum(())) };
+  };
+}

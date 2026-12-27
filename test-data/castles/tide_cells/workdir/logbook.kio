@@ -1,0 +1,86 @@
+mod logbook;
+
+import basin as b;
+import drift as d;
+import macros/control { macro if }
+import macros/match { macro match }
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as leq }
+import testapi/array as a;
+import testapi/fmt { fn int_to_string as number }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as append; fn string_eq }
+
+fn letter(cell: b.Cell) -> String {
+  match (cell) {
+    .(red: b.Coral) { b.Coral.get(red) };
+    .(blue: b.Indigo) { b.Indigo.get(blue) };
+    .() { "." };
+  };
+}
+
+fn mark(flow: d.Flow) -> String {
+  match (flow) {
+    .(_empty: d.Open) { "." };
+    .(_still: d.Still) { "-" };
+    .(_clash: d.Clash) { "!" };
+    .(_jam: d.Jam) { "x" };
+    .(_convoy: d.Convoy) { ">" };
+    .(_orbit: d.Orbit) { "o" };
+  };
+}
+
+rec(loop) fn rows[T](cells: Array[T], symbol: T -> String, i: I32, boundary: I32, text: String) -> String {
+  if (leq(a.array_len(cells), i)) {
+    text;
+  } else {
+    let .(next, prefix) = if (leq(boundary, i)) {
+      (add(boundary, 6), append(text, "/"));
+    } else {
+      (boundary, text);
+    };
+    recur rows(cells, symbol, add(i, 1), next, append(prefix, symbol(a.array_get(cells, i))));
+  };
+}
+
+rec(loop) fn switches(gates: Array[Bool], i: I32, text: String) -> String {
+  if (leq(a.array_len(gates), i)) {
+    if (string_eq(text, "")) { "-" } else { text };
+  } else {
+    let updated = if (a.array_get(gates, i)) {
+      if (string_eq(text, "")) { number(i) } else { text.>append(",").>append(number(i)) };
+    } else {
+      text;
+    };
+    recur switches(gates, add(i, 1), updated);
+  };
+}
+
+pub fn state(water: b.Water) -> String {
+  let .(cells, gates) = water;
+  rows(cells, letter, 0, 6, "").>append(" | ").>append(switches(gates, 0, ""));
+}
+
+pub fn phase(flood: Bool) -> String {
+  if (flood) { "flood" } else { "ebb" };
+}
+
+pub fn line(turn: I32, flood: Bool, flow: Array[d.Flow], water: b.Water) -> String {
+  number(turn)
+    .> append(" ")
+    .> append(phase(flood))
+    .> append(" ")
+    .> append(rows(flow, mark, 0, 6, ""))
+    .> append(" | ")
+    .> append(state(water))
+    .> append("\n");
+}
+
+pub fn repeat(turn: I32, first: I32, period: I32) -> String {
+  append("Repeat after ", number(turn))
+    .> append(" tides   first seen at ")
+    .> append(number(first))
+    .> append("   period ")
+    .> append(number(period))
+    .> append("\n");
+}

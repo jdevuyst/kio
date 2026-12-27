@@ -1,7 +1,7 @@
 mod testapi/main;
 
-import macros/control { macro if; macro scope }
-import macros/sequence { macro do }
+import macros/control { macro if }
+import macros/sequence { macro do; macro scope }
 import testapi { type Bool; type I32 }
 import testapi/io { fn print }
 

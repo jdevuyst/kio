@@ -1,0 +1,124 @@
+mod report;
+
+import catalog as c;
+import dict/dict as d;
+import explosion as e;
+import inventory as inv;
+import list/core as cells;
+import list/list as lists;
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import numbers { op _ - _ }
+import sourcing as s;
+import testapi { type I32; type String }
+import testapi/fmt { fn int_to_string as num }
+import testapi/io { fn print }
+import testapi/text { fn string_concat }
+
+op _ ++ __ { impl string_concat }
+
+fn path(ids: cells.List[I32]) -> String {
+  match (cells.uncons(ids)) {
+    .(id: I32, tail: cells.List[I32]) {
+      lists.foldl(.(text: String, n: I32) { text ++ " > " ++ num(n) }, num(id), tail);
+    };
+    .() { "" };
+  };
+}
+
+fn need(name: String, count: I32, day: I32) -> String {
+  name ++ " need " ++ num(count) ++ " by day " ++ num(day);
+}
+
+fn reason(problem: c.Failure) -> String {
+  match (problem) {
+    .(cycle: c.Cycle) { "cycle " ++ path(c.Cycle.get(cycle)) };
+    .(missing: c.Missing) { "missing " ++ path(c.Missing.get(missing)) };
+    .(failure: c.Shortage) {
+      let .(name, count, day, cap) = c.Shortage.get(failure);
+      need(name, count, day) ++ ", capacity " ++ num(cap);
+    };
+  };
+}
+
+fn title(order: c.Order) -> String {
+  let .(ticket, day) = order.>select { c.Ticket.get; c.Deadline.get };
+  ticket ++ " day " ++ num(day);
+}
+
+pub fn rejected(order: c.Order, error: c.Failure) {
+  print(title(order) ++ " rejected | " ++ reason(error) ++ "\n");
+}
+
+pub fn accepted(order: c.Order, past: s.Invoice, revised: s.Invoice) {
+  let before = past.>select { s.Total.get };
+  let total = revised.>select { s.Total.get };
+  print (
+    , title(order)
+        ++ " accepted | change "
+        ++ num(total - before)
+        ++ "c | total "
+        ++ num(total)
+        ++ "c\n"
+    );
+}
+
+fn movement(stock: inv.Stock, sku: I32, moved: inv.Movement) {
+  let .(name, demand, floor, depot, net) =
+    moved.>select { inv.Item.get; inv.Demand.get; inv.Floor.get; inv.Depot.get; inv.Net.get };
+  let .(a, b) = inv.bins(stock, sku);
+  print (
+    , name
+        ++ " | "
+        ++ num(demand)
+        ++ " | "
+        ++ num(floor)
+        ++ " | "
+        ++ num(depot)
+        ++ " | "
+        ++ num(net)
+        ++ " | "
+        ++ num(a)
+        ++ "/"
+        ++ num(b)
+        ++ "\n"
+    );
+}
+
+pub fn movements(book: inv.Book, count: I32) {
+  let .(stock, usage) = book.>select { inv.Balance.get; inv.Usage.get };
+  print("\nMovement for " ++ num(count) ++ " accepted orders\n");
+  print("part | need | floor | depot | build/buy | left floor/depot\n");
+  d.fold_asc(usage, (), .(_: ., sku: I32, moved: inv.Movement) { movement(stock, sku, moved) });
+}
+
+fn show_batch(batch: s.Batch) -> String {
+  let .(seller, count, units) = batch.>select { s.Seller.get; s.Count.get; s.Per_pack.get };
+  " " ++ seller ++ "=" ++ num(count) ++ "x" ++ num(units);
+}
+
+fn purchase(request: e.Request, choice: s.Choice) -> String {
+  let .(name, count, day) = request.>select { e.Item.get; e.Required.get; e.Due.get };
+  let .(cost, amount, batches) = choice.>select { s.Cost.get; s.Amount.get; s.Batches.get };
+  let packs =
+    lists.foldl(.(text: String, batch: s.Batch) { show_batch(batch) ++ text }, "", batches);
+  need(name, count, day)
+    ++ " |"
+    ++ packs
+    ++ " | spare "
+    ++ num(amount - count)
+    ++ " | "
+    ++ num(cost)
+    ++ "c\n";
+}
+
+pub fn invoice(bill: s.Invoice) {
+  let .(total, purchases) = bill.>select { s.Total.get; s.Purchases.get };
+  print("\nPurchase orders\n");
+  lists.foldr (
+    , .((request: e.Request, choice: s.Choice), _: .) { print(purchase(request, choice)) }
+    , ()
+    , purchases
+    );
+  print("Total " ++ num(total) ++ "c\n");
+}

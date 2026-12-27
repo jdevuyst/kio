@@ -1,0 +1,162 @@
+mod verify;
+
+import macros/control { fn not; macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/spine_macros { macro widen_sum }
+import radio as r;
+import testapi { type Array; type Bool; type I32; type String }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as le }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_filled as filled;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+import walk { fn every; fn less; fn same; fn total }
+
+pub type Waves = Array[I32];
+
+pub type Verdict = { Cleared: Waves & I32 & I32 } | { Rejected: String };
+
+fn size(mask: r.Mask) -> I32 {
+  total (
+    , len(mask)
+    , .(i) {
+        if (get(mask, i)) { 1 } else { 0 };
+      }
+    );
+}
+
+fn enters(line: r.Line, mask: r.Mask) -> Bool {
+  get(mask, r.receiver(line)) && not(get(mask, r.sender(line)));
+}
+
+fn eligible(grid: r.Grid, mask: r.Mask) -> Bool {
+  same(len(mask), r.sites(grid)) && not(get(mask, r.root(grid))) && less(0, size(mask));
+}
+
+pub fn sealed(grid: r.Grid, mask: r.Mask) -> Bool {
+  eligible(grid, mask)
+    && every (
+         , r.offers(grid)
+         , .(id) { not(r.online(grid, id)) || not(enters(r.quote(grid, id), mask)) }
+         );
+}
+
+fn legitimate(grid: r.Grid, ledger: r.Ledger) -> Bool {
+  every (
+    , len(ledger)
+    , .(i) {
+        let .(mask, amount) = r.Price.get(get(ledger, i));
+        eligible(grid, mask) && (same(size(mask), 1) || le(0, amount));
+      }
+    );
+}
+
+fn burden(ledger: r.Ledger, line: r.Line) -> I32 {
+  total (
+    , len(ledger)
+    , .(i) {
+        let .(mask, amount) = r.Price.get(get(ledger, i));
+        if (enters(line, mask)) { amount } else { 0 };
+      }
+    );
+}
+
+fn affordable(grid: r.Grid, ledger: r.Ledger) -> Bool {
+  every (
+    , r.offers(grid)
+    , .(id) {
+        let line = r.quote(grid, id);
+        not(r.online(grid, id))
+          || same(r.sender(line), r.receiver(line))
+          || same(r.receiver(line), r.root(grid))
+          || le(burden(ledger, line), r.cost(line));
+      }
+    );
+}
+
+fn subtotal(ledger: r.Ledger, single: Bool) -> I32 {
+  total (
+    , len(ledger)
+    , .(i) {
+        let .(mask, amount) = r.Price.get(get(ledger, i));
+        if (single && less(1, size(mask))) { 0 } else { amount };
+      }
+    );
+}
+
+fn receivers(grid: r.Grid, lines: r.Lines) -> Bool {
+  let occupied = filled[Bool](r.sites(grid), .f);
+  set(occupied, r.root(grid), .t);
+  every (
+    , len(lines)
+    , .(i) {
+        let id = get(lines, i);
+        if (le(0, id) && less(id, r.offers(grid)) && r.online(grid, id)) {
+          let dest = r.receiver(r.quote(grid, id));
+          let fresh = not(get(occupied, dest));
+          set(occupied, dest, .t);
+          fresh;
+        } else {
+          .f;
+        };
+      }
+    )
+    && every(r.sites(grid), .(site) { get(occupied, site) });
+}
+
+// Reading exactly the previous wave keeps line order from shortening a route.
+rec(loop) fn broadcast(grid: r.Grid, lines: r.Lines, waves: Waves, round: I32) -> Bool {
+  let advance =
+    total (
+      , len(lines)
+      , .(i) {
+          let line = r.quote(grid, get(lines, i));
+          let dest = r.receiver(line);
+          if (same(get(waves, r.sender(line)), round) && less(get(waves, dest), 0)) {
+            set(waves, dest, add(round, 1));
+            1;
+          } else {
+            0;
+          };
+        }
+      );
+  if (less(0, advance)) {
+    recur broadcast(grid, lines, waves, add(round, 1));
+  } else {
+    every(r.sites(grid), .(site) { le(0, get(waves, site)) });
+  };
+}
+
+fn reject(reason: String) -> Verdict { widen_sum(Rejected.mk(reason)) }
+
+fn weigh(grid: r.Grid, lines: r.Lines, ledger: r.Ledger, waves: Waves) -> Verdict {
+  if (not(legitimate(grid, ledger))) {
+    reject("invalid price");
+  } else if (not(affordable(grid, ledger))) {
+    reject("overpriced cut");
+  } else {
+    let cost = total(len(lines), .(i) { r.cost(r.quote(grid, get(lines, i))) });
+    if (same(cost, subtotal(ledger, .f))) {
+      widen_sum(Cleared.mk(waves, cost, subtotal(ledger, .t)))[Verdict];
+    } else {
+      reject("cost gap");
+    };
+  };
+}
+
+pub fn inspect(grid: r.Grid, branch: r.Branch) -> Verdict {
+  let .(lines, ledger) = r.Branch.get(branch);
+  if (not(receivers(grid, lines))) {
+    reject("invalid feeds");
+  } else {
+    let waves = filled[I32](r.sites(grid), -1);
+    set(waves, r.root(grid), 0);
+    if (broadcast(grid, lines, waves, 0)) {
+      weigh(grid, lines, ledger, waves);
+    } else {
+      reject("feedback loop");
+    };
+  };
+}

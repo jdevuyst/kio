@@ -13,24 +13,18 @@ import testapi/text as text;
 
 fn cat(left: String, right: String) -> String { text.string_concat(left, right) }
 
+op _ ++ __ { impl cat }
+
 fn append_i32(prefix: String, value: I32) -> String { cat(prefix, fmt.i32_to_string(value)) }
 
 fn println(value: String) { io.print(cat(value, "\n")) }
 
 fn ledger_fields(state: State) -> String {
-  cat (
-    , append_i32("balance=", model.get_balance(state))
-    , cat (
-        , append_i32(" credits=", model.get_credits(state))
-        , cat (
-            , append_i32(" debits=", model.get_debits(state))
-            , cat (
-                , append_i32(" checks=", model.get_checks(state))
-                , append_i32(" errors=", model.get_errors(state))
-                )
-            )
-        )
-    );
+  append_i32("balance=", model.get_balance(state))
+    ++ append_i32(" credits=", model.get_credits(state))
+    ++ append_i32(" debits=", model.get_debits(state))
+    ++ append_i32(" checks=", model.get_checks(state))
+    ++ append_i32(" errors=", model.get_errors(state));
 }
 
 fn begin_line(state: State) -> String { cat("begin ", ledger_fields(state)) }
@@ -52,10 +46,10 @@ fn reject_debit_line(amount: I32, state: State) -> String {
 }
 
 fn check_line(state: State) -> String {
-  cat (
-    , append_i32("check ", model.get_checks(state))
-    , cat(balance_suffix(state), cat(" status=", model.status(state)))
-    );
+  append_i32("check ", model.get_checks(state))
+    ++ balance_suffix(state)
+    ++ " status="
+    ++ model.status(state);
 }
 
 fn read_amount() -> I32 | . {

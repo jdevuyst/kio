@@ -19,7 +19,17 @@ pub type Snapshot_fields = {
 };
 
 pub type Snapshot =
-  Pc & Farmer & Wolf & Goat & Cabbage & Moves & Waits & Alerts & Ticks & Checksum & Halt_code
+  & Pc
+  & Farmer
+  & Wolf
+  & Goat
+  & Cabbage
+  & Moves
+  & Waits
+  & Alerts
+  & Ticks
+  & Checksum
+  & Halt_code
   ;
 
 pub fn state (

@@ -17,5 +17,4 @@ build {
 bridge {
   host;
   host/**;
-  macros/control;
 }

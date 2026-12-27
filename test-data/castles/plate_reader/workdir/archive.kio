@@ -1,0 +1,87 @@
+mod archive;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/sequence { macro do }
+import macros/spine_macros { macro widen_sum }
+import parser as p;
+import testapi { type I32; type String }
+import testapi/fmt as fmt;
+import testapi/io { fn print }
+import testapi/text as text;
+
+type Scene = { Site: String; Light: String };
+
+type Slot = { Drawer: I32; Sleeve: String };
+
+type Plate = { Glass: Scene & Slot } | { Paper: Scene & Slot };
+
+fn plate_reader() -> p.Parser[Plate] {
+  let .(scene, reversed_scene) =
+    p.both_orders (
+      , p.choice("site H/R", ("H", Site.mk("harbour")), ("R", Site.mk("ridge")))
+      , p.choice("light D/N", ("D", Light.mk("day")), ("N", Light.mk("night")))
+      );
+  let .(slot, reversed_slot) =
+    p.both_orders (
+      , p.choice("drawer 1/2", ("1", Drawer.mk(1)), ("2", Drawer.mk(2)))
+      , p.choice("sleeve a/b", ("a", Sleeve.mk("front")), ("b", Sleeve.mk("back")))
+      );
+  let .(glass: p.Parser[Plate]) =
+    do (p.bind) {
+      let image <- scene;
+      let _ <- p.literal("-");
+      let place <- slot;
+      p.yield_value(Glass.mk(image, place).>widen_sum);
+    };
+  let .(paper: p.Parser[Plate]) =
+    do (p.bind) {
+      let place <- reversed_slot;
+      let _ <- p.literal("/");
+      let image <- reversed_scene;
+      p.yield_value(Paper.mk(image, place).>widen_sum);
+    };
+  do (p.bind) { let body <- p.choice("medium G/P", ("G", glass), ("P", paper)); body };
+}
+
+fn describe(medium: String, ((site: Site, light: Light), drawer: Drawer, sleeve: Sleeve)) {
+  print(medium);
+  print(" | ");
+  print(site.>Site.get);
+  print(" by ");
+  print(light.>Light.get);
+  print(" | drawer ");
+  fmt.print_i32(drawer.>Drawer.get);
+  print(", ");
+  print(sleeve.>Sleeve.get);
+}
+
+fn catalogue(plate: Plate) {
+  match (plate) {
+    .(negative: Glass) { describe("glass negative", negative.>Glass.get) };
+    .(copy: Paper) { describe("paper print", copy.>Paper.get) };
+  };
+}
+
+fn reject(expected: String, found: String) {
+  print("expected ");
+  print(expected);
+  if (text.string_eq(found, "")) {
+    print(", plate cut short");
+  } else {
+    print(", found '");
+    print(found);
+    print("'");
+  };
+}
+
+pub fn clerk() -> String -> . {
+  let reader = plate_reader();
+  .(code) {
+    print("[");
+    print(code);
+    print("] ");
+    p.read_all(reader, code, catalogue, reject);
+    print("\n");
+  };
+}

@@ -1,0 +1,9 @@
+mod testapi/arith;
+
+import testapi { type I128; type I64; type U64 }
+
+host fn add_i64(a: I64, b: I64) -> I64;
+
+host fn mul_u64(a: U64, b: U64) -> U64;
+
+host fn add_i128(a: I128, b: I128) -> I128;

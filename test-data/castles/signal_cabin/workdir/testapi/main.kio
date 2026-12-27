@@ -1,0 +1,61 @@
+mod testapi/main;
+
+import cabin/frame as f;
+import cabin/frame { op __ ++ _ }
+import cabin/game as game;
+import cabin/layout as layout;
+import cabin/orders as orders;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import testapi { type I32; type String }
+import testapi/arith as a;
+import testapi/fmt { fn string_to_int }
+import testapi/io as io;
+import testapi/iter { fn loop }
+import testapi/text as text;
+
+fn show(message: String) { io.print(message ++ "\n") }
+
+rec(loop) fn advance(rack: f.Rack, board: game.Board, beats: I32) -> game.Board {
+  if (a.lt_i32(0, beats)) {
+    let next = game.tick(board);
+    show(game.display(rack, next));
+    recur advance(rack, next, a.sub_i32(beats, 1));
+  } else {
+    board;
+  };
+}
+
+fn act(rack: f.Rack, board: game.Board, token: String) -> game.Board {
+  if (text.string_eq(token, "board")) {
+    show(game.display(rack, board));
+    board;
+  } else match (string_to_int(token)) {
+    .(beats: I32) {
+      if (a.lt_i32(beats, 1) || a.lt_i32(9, beats)) {
+        show(token ++ " -> " ++ orders.blocked("beats must be 1 to 9"));
+        board;
+      } else {
+        advance(rack, board, beats);
+      };
+    };
+    .() {
+      let .(next, reply) = game.command(board, rack, token);
+      show(token ++ " -> " ++ reply);
+      next;
+    };
+  };
+}
+
+rec(loop) fn run(rack: f.Rack, board: game.Board) {
+  match (io.read_ascii_line()) {
+    .(token: String) { recur run(rack, act(rack, board, token)) };
+    .() { show(game.close(board)) };
+  };
+}
+
+pub fn main() {
+  let .(rack, amber, blue) = layout.assemble();
+  show(game.title());
+  run(rack, game.open(amber, blue));
+}

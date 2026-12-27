@@ -1,0 +1,39 @@
+mod testapi/main;
+
+import orchard as o;
+import report { fn season }
+import testapi { type Array }
+import testapi/array { fn array_len as len; fn array_make_filled as filled; fn array_set as set }
+
+fn unrestricted(lots: Array[o.Lot]) -> Array[o.Rule] { filled(len(lots), o.free()) }
+
+pub fn main() {
+  let lots = o.survey();
+  let open = season("open", lots, unrestricted(lots), 28);
+  open(0);
+  open(4);
+  open(12);
+  open(15);
+  open(23);
+  open(28);
+  let historic = unrestricted(lots);
+  set(historic, 10, o.required());
+  set(historic, 9, o.required());
+  let heritage = season("heritage", lots, historic, 27);
+  heritage(18);
+  heritage(19);
+  heritage(27);
+  let maintenance = unrestricted(lots);
+  set(maintenance, 2, o.closed());
+  set(maintenance, 5, o.required());
+  let repairs = season("repairs", lots, maintenance, 26);
+  repairs(8);
+  repairs(26);
+  let drought = unrestricted(lots);
+  set(drought, 2, o.closed());
+  set(drought, 10, o.required());
+  season("cutoff", lots, drought, 32)(32);
+  let canal = unrestricted(lots);
+  set(canal, 0, o.required());
+  season("headworks", lots, canal, 2)(2);
+}

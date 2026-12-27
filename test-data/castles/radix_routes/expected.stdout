@@ -1,0 +1,142 @@
+table *
+parcel 000 unrouted
+send 001234 -> Harbor
+table *{001234=Harbor}
+parcel 0012 unrouted
+send 001239 -> Pier
+table *{00123{4=Harbor, 9=Pier}}
+send 0012 -> Port
+send 001208 -> Crane
+send 12 -> Air
+send 001 -> Coast
+send * -> Hub
+send 000000000 -> Locker
+send 9 -> Rail
+send 999999999 -> Freight
+send 081 -> Hill
+table *=Hub{0{0{0000000=Locker, 1=Coast{2=Port{08=Crane, 3{4=Harbor, 9=Pier}}}}, 81=Hill}, 12=Air, 9=Rail{99999999=Freight}}
+save day
+parcel 00123456 via 001234 -> Harbor
+parcel 001239 via 001239 -> Pier
+parcel 00123 via 0012 -> Port
+parcel 001236 via 0012 -> Port
+parcel 0011 via 001 -> Coast
+parcel 0012 via 0012 -> Port
+parcel 12 via 12 -> Air
+parcel 000000000 via 000000000 -> Locker
+parcel 00000000 via * -> Hub
+parcel 999999999 via 999999999 -> Freight
+parcel * via * -> Hub
+width 3, total 1000
+  * -> Hub = 888
+  001 -> Coast = 1
+  081 -> Hill = 1
+  12 -> Air = 10
+  9 -> Rail = 100
+  unrouted = 0
+width 9, total 1000000000
+  * -> Hub = 887999999
+  000000000 -> Locker = 1
+  001 -> Coast = 900000
+  0012 -> Port = 97000
+  001208 -> Crane = 1000
+  001234 -> Harbor = 1000
+  001239 -> Pier = 1000
+  081 -> Hill = 1000000
+  12 -> Air = 10000000
+  9 -> Rail = 99999999
+  999999999 -> Freight = 1
+  unrouted = 0
+drop 001239
+table *=Hub{0{0{0000000=Locker, 1=Coast{2=Port{08=Crane, 34=Harbor}}}, 81=Hill}, 12=Air, 9=Rail{99999999=Freight}}
+drop 0012
+table *=Hub{0{0{0000000=Locker, 1=Coast{2{08=Crane, 34=Harbor}}}, 81=Hill}, 12=Air, 9=Rail{99999999=Freight}}
+parcel 001239 via 001 -> Coast
+drop 001208
+table *=Hub{0{0{0000000=Locker, 1=Coast{234=Harbor}}, 81=Hill}, 12=Air, 9=Rail{99999999=Freight}}
+parcel 00123456 via 001234 -> Harbor
+send 001234 -> Night-boat
+drop *
+parcel 001239 via 001 -> Coast
+parcel 001234 via 001234 -> Night-boat
+parcel 80 unrouted
+width 6, total 1000000
+  001 -> Coast = 999
+  001234 -> Night-boat = 1
+  081 -> Hill = 1000
+  12 -> Air = 10000
+  9 -> Rail = 100000
+  unrouted = 888000
+save night
+load day
+parcel 001234 via 001234 -> Harbor
+parcel 001239 via 001239 -> Pier
+close 00123
+table *=Hub{0{0{0000000=Locker, 1=Coast{2=Port{08=Crane}}}, 81=Hill}, 12=Air, 9=Rail{99999999=Freight}}
+parcel 001234 via 0012 -> Port
+parcel 001208 via 001208 -> Crane
+close 0000
+drop 08
+drop 0017
+table *=Hub{0{01=Coast{2=Port{08=Crane}}, 81=Hill}, 12=Air, 9=Rail{99999999=Freight}}
+close 0
+table *=Hub{12=Air, 9=Rail{99999999=Freight}}
+save diversion
+load night
+table *{0{0{0000000=Locker, 1=Coast{234=Night-boat}}, 81=Hill}, 12=Air, 9=Rail{99999999=Freight}}
+parcel 001234 via 001234 -> Night-boat
+parcel 001239 via 001 -> Coast
+plan exists day
+load day
+table *=Hub{0{0{0000000=Locker, 1=Coast{2=Port{08=Crane, 3{4=Harbor, 9=Pier}}}}, 81=Hill}, 12=Air, 9=Rail{99999999=Freight}}
+load diversion
+close *
+table *
+width 0, total 1
+  unrouted = 1
+send 42 -> Bay
+send 429 -> J
+send 423 -> D
+send 424 -> E
+send 421 -> B
+send 425 -> F
+send 427 -> H
+send 422 -> C
+send 428 -> I
+send 426 -> G
+send 420 -> A
+table *{42=Bay{0=A, 1=B, 2=C, 3=D, 4=E, 5=F, 6=G, 7=H, 8=I, 9=J}}
+parcel 42 via 42 -> Bay
+width 3, total 1000
+  42 -> Bay = 0
+  420 -> A = 1
+  421 -> B = 1
+  422 -> C = 1
+  423 -> D = 1
+  424 -> E = 1
+  425 -> F = 1
+  426 -> G = 1
+  427 -> H = 1
+  428 -> I = 1
+  429 -> J = 1
+  unrouted = 990
+drop 426
+width 3, total 1000
+  42 -> Bay = 1
+  420 -> A = 1
+  421 -> B = 1
+  422 -> C = 1
+  423 -> D = 1
+  424 -> E = 1
+  425 -> F = 1
+  427 -> H = 1
+  428 -> I = 1
+  429 -> J = 1
+  unrouted = 990
+parcel 42685 via 42 -> Bay
+invalid code 0042000000
+invalid code 42a
+invalid width 10
+table *{42=Bay{0=A, 1=B, 2=C, 3=D, 4=E, 5=F, 7=H, 8=I, 9=J}}
+load day
+table *=Hub{0{0{0000000=Locker, 1=Coast{2=Port{08=Crane, 3{4=Harbor, 9=Pier}}}}, 81=Hill}, 12=Air, 9=Rail{99999999=Freight}}

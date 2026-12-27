@@ -1,0 +1,21 @@
+mod testapi/main;
+
+import directory { fn print_index }
+import edition as e;
+import pagination { fn paginate }
+import press as press;
+import proofs as proofs;
+import shore as shore;
+import testapi/io { fn print }
+
+pub fn main() {
+  let original = e.collate(shore.original());
+  let a = paginate(original);
+  print("At the tide line | amendments for B\n");
+  let b = paginate(press.amend(original, shore.corrections()));
+  let headings = shore.headings();
+  proofs.show("A", a, headings);
+  proofs.show("B", b, headings);
+  print_index((a, b), headings, shore.synonyms(), shore.redirects());
+  proofs.concordance(a, b);
+}

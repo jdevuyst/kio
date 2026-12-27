@@ -1,7 +1,8 @@
 mod api;
 
-import macros/control { type Bool; macro if }
+import macros/control { macro if }
 import macros/match { macro match }
+import macros/types { type Bool }
 
 host fn sink(value: Bool);
 

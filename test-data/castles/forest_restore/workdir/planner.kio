@@ -1,0 +1,131 @@
+mod planner;
+
+import cycles as c;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import radio as r;
+import testapi { type I32 }
+import testapi/arith { fn sub_i32 as sub }
+import testapi/array {
+  fn array_clone as clone;
+  fn array_get as get;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_push as push;
+}
+import testapi/iter { fn loop }
+import walk { fn first; fn indices; fn less; fn same; fn tabulate }
+
+type Bids = c.Partition & c.Costs & r.Lines;
+
+fn reserve(grid: r.Grid, bids: Bids, chosen: r.Mask, ledger: r.Ledger) -> r.Lines {
+  let .(group, prices, incoming) = bids;
+  let lines = empty[I32]();
+  indices (
+    , r.sites(grid)
+    , .(label) {
+        if (get(chosen, label)) {
+          let id = get(incoming, label);
+          let cut = c.members(grid, group, label);
+          push(lines, id);
+          push(ledger, r.Price.mk(cut, get(prices, id)));
+        } else {
+          ();
+        };
+      }
+    );
+  lines;
+}
+
+fn collapse(grid: r.Grid, bids: Bids, ring: r.Mask, seed: I32) -> c.Partition & c.Costs {
+  let .(group, prices, incoming) = bids;
+  let merged =
+    tabulate (
+      , r.sites(grid)
+      , .(site) {
+          let label = get(group, site);
+          if (get(ring, label)) { seed } else { label };
+        }
+      );
+  let adjusted =
+    tabulate (
+      , r.offers(grid)
+      , .(id) {
+          let line = r.quote(grid, id);
+          let target = r.receiver(line);
+          let label = get(group, target);
+          let fee = get(prices, id);
+          // Entering a cycle replaces the bid at the old point of entry.
+          if (get(ring, label) && not(same(get(merged, r.sender(line)), seed))) {
+            sub(fee, get(prices, get(incoming, label)));
+          } else {
+            fee;
+          };
+        }
+      );
+  (merged, adjusted);
+}
+
+fn expand(grid: r.Grid, bids: Bids, ring: r.Mask, child: r.Branch, trace: r.Trace) -> r.Decision {
+  let .(group, _, incoming) = bids;
+  let .(trunk, ledger) = r.Branch.get(child);
+  let destination = .(id: I32) { get(group, r.receiver(r.quote(grid, id))) };
+  let landing = first(len(trunk), .(i) { get(ring, destination(get(trunk, i))) });
+  let feed = get(trunk, landing);
+  let skip = destination(feed);
+  push(trace, widen_sum(r.Replace.mk(feed, get(incoming, skip))));
+  let lines = clone(trunk);
+  indices (
+    , r.sites(grid)
+    , .(label) {
+        if (get(ring, label) && not(same(label, skip))) {
+          push(lines, get(incoming, label));
+        } else {
+          ();
+        };
+      }
+    );
+  widen_sum(r.Branch.mk(lines, ledger));
+}
+
+rec(loop) fn optimize (
+  , grid: r.Grid
+  , group: c.Partition
+  , prices: c.Costs
+  , ledger: r.Ledger
+  , trace: r.Trace
+  ) -> r.Decision {
+  let n = r.sites(grid);
+  let incoming = c.cheapest(grid, group, prices);
+  let missing = c.isolated(grid, group, incoming);
+  if (less(missing, n)) {
+    widen_sum(r.Island.mk(c.members(grid, group, missing)))[r.Decision];
+  } else {
+    let bids = (group, prices, incoming);
+    let .(seed, ring) = c.detect(grid, group, incoming);
+    if (same(seed, r.root(grid))) {
+      let remaining = tabulate(n, .(i) { less(get(incoming, i), r.offers(grid)) });
+      let lines = reserve(grid, bids, remaining, ledger);
+      push(trace, widen_sum(r.Trunk.mk(lines)));
+      widen_sum(r.Branch.mk(lines, ledger))[r.Decision];
+    } else {
+      let chosen = reserve(grid, bids, ring, ledger);
+      let .(merged, adjusted) = collapse(grid, bids, ring, seed);
+      push(trace, widen_sum(r.Contract.mk(c.members(grid, merged, seed), chosen)));
+      let result = recur(cont) optimize(grid, merged, adjusted, ledger, trace);
+      match (result) {
+        .(cut: r.Island) { widen_sum(cut)[r.Decision] };
+        .(child: r.Branch) { expand(grid, bids, ring, child, trace) };
+      };
+    };
+  };
+}
+
+pub fn solve(grid: r.Grid) -> r.Decision & r.Trace {
+  let group = tabulate(r.sites(grid), .(i) { i });
+  let prices = tabulate(r.offers(grid), .(i) { r.cost(r.quote(grid, i)) });
+  let trace = empty[r.Event]();
+  let result = optimize(grid, group, prices, empty(), trace);
+  (result, trace);
+}

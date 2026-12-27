@@ -1,0 +1,68 @@
+mod workshop;
+
+import catalog { type Catalog; type Order; fn component; fn kit; fn line; fn offer; fn order }
+import dict/dict { op _ => _; op_var [% %] }
+import inventory { type Stock }
+import list/core { type List }
+import list/list { op_var [] }
+import numbers { fn compare }
+
+pub fn parts() -> Catalog {
+  [%
+    , 1 => kit("station", [line(10, 1), line(11, 2), line(12, 1)])
+    , 2 => kit("field box", [line(12, 1), line(11, 1), line(13, 1), line(33, 2), line(36, 1)])
+    , 3 => kit("survey set", [line(1, 1), line(2, 1)])
+    , 4 => kit("demo", [line(11, 1), line(5, 1)])
+    , 5 => kit("coupler", [line(6, 2)])
+    , 6 => kit("adapter", [line(5, 1)])
+    , 7 => kit("prototype", [line(2, 1), line(99, 1)])
+    , 10 => kit("tripod", [line(30, 3), line(33, 6)])
+    , 11 => kit("probe", [line(31, 1), line(33, 2), line(13, 1)])
+    , 12 => kit("panel", [line(13, 2), line(32, 1), line(33, 4)])
+    , 13 => kit("harness", [line(34, 3), line(35, 2)])
+    , 30 => component("leg", [offer("yard", 2, 1, 45, 5), offer("mill", 6, 4, 124, 4)])
+    , 31 => component("cell", [offer("lab", 2, 2, 86, 5), offer("works", 4, 5, 170, 3)])
+    , 32 => component("screen", [offer("shop", 1, 1, 125, 4), offer("works", 4, 3, 325, 3)])
+    , 33
+        => component (
+             , "bolt"
+             , [offer("yard", 1, 5, 26, 9), offer("mill", 5, 12, 52, 6), offer("shop", 2, 2, 13, 8)]
+             )
+    , 34
+        => component (
+             , "lead"
+             , [offer("wire", 3, 10, 41, 6), offer("lab", 1, 4, 20, 6), offer("shop", 1, 1, 7, 6)]
+             )
+    , 35 => component("plug", [offer("wire", 3, 8, 30, 6), offer("shop", 1, 3, 15, 6)])
+    , 36 => component("case", [])
+    %](compare);
+}
+
+pub fn orders() -> List[Order] {
+  [
+    , order("coast", 7, [line(1, 2), line(11, 1)])
+    , order("demo", 5, [line(4, 1)])
+    , order("trial", 6, [line(7, 1)])
+    , order("upland", 6, [line(3, 1), line(10, 1)])
+    , order("rush", 1, [line(12, 1), line(31, 1)])
+    , order("lake", 3, [line(2, 2), line(11, 1)])
+    , order("spares", 5, [line(30, 2), line(35, 5), line(34, 2)])
+    , order("extension", 7, [line(30, 1)])
+    ];
+}
+
+pub fn stock() -> Stock {
+  [%
+    , 1 => (1, 0)
+    , 11 => (1, 1)
+    , 12 => (0, 1)
+    , 13 => (1, 2)
+    , 30 => (5, 1)
+    , 31 => (1, 1)
+    , 32 => (0, 1)
+    , 33 => (8, 7)
+    , 34 => (3, 4)
+    , 35 => (1, 2)
+    , 36 => (1, 5)
+    %](compare);
+}

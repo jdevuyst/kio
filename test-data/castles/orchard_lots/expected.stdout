@@ -1,0 +1,35 @@
+open limit=0d crates=0 plans=1 replay=true
+  crew 0d idle
+  G/P none
+open limit=4d crates=6 plans=6 replay=true
+  crew 3d Barn-G
+  G/P Weir=1/2 Barn=1/2 Anjou=1/0 Bosc=1/0 Cox=1/0 Dabinett=1/0
+open limit=12d crates=26 plans=1 replay=true
+  crew 12d Weir-P Barn-P Anjou-G Bosc-G Cox-G Dabinett-G
+  G/P Weir=0/1 Barn=0/1 Anjou=1/0 Bosc=1/0 Cox=1/0 Dabinett=1/0
+open limit=15d crates=29 plans=17 replay=true
+  crew 14d Weir-G Barn-P Cox-G Dabinett-P Hessle-G
+  G/P Weir=2/15 Barn=3/14 Anjou=10/1 Bosc=5/8 Cox=10/0 Dabinett=4/8 Elm=0/1 Gala=4/4 Hessle=4/4 Ivy=1/0
+open limit=23d crates=46 plans=8 replay=true
+  crew 22d Weir-P Barn-P Anjou-G Bosc-P Cox-G Dabinett-P Gala-G Hessle-G
+  G/P Weir=0/8 Barn=0/8 Anjou=4/4 Bosc=2/6 Cox=8/0 Dabinett=2/6 Elm=0/4 Gala=3/3 Hessle=3/3 Ivy=4/0
+open limit=28d crates=56 plans=4 replay=true
+  crew 28d Weir-P Barn-P Anjou-P Bosc-P Cox-G Dabinett-P Elm-P Gala-G Hessle-G Ivy-G
+  G/P Weir=0/4 Barn=0/4 Anjou=0/4 Bosc=0/4 Cox=4/0 Dabinett=0/4 Elm=0/4 Gala=2/2 Hessle=2/2 Ivy=4/0
+heritage limit=18d infeasible
+heritage limit=19d crates=32 plans=2 replay=true
+  crew 19d Weir-P Barn-P Anjou-P Dabinett-P Elm-P Hessle-G Ivy-G
+  G/P Weir=0/2 Barn=0/2 Anjou=0/2 Dabinett=0/2 Elm=0/2 Hessle=1/1 Ivy=2/0
+heritage limit=27d crates=49 plans=8 replay=true
+  crew 26d Weir-P Barn-P Anjou-P Bosc-P Dabinett-P Elm-P Gala-G Hessle-G Ivy-G
+  G/P Weir=0/8 Barn=0/8 Anjou=0/8 Bosc=2/6 Cox=0/4 Dabinett=0/8 Elm=0/8 Fern=4/0 Gala=2/2 Hessle=4/4 Ivy=6/2
+repairs limit=8d crates=15 plans=1 replay=true
+  crew 8d Barn-P Cox-P Dabinett-G Fern-G
+  G/P Barn=0/1 Cox=0/1 Dabinett=1/0 Fern=1/0
+repairs limit=26d crates=41 plans=8 replay=true
+  crew 22d Weir-P Barn-P Bosc-P Cox-P Dabinett-P Fern-G Gala-G Hessle-G
+  G/P Weir=0/8 Barn=0/8 Bosc=0/8 Cox=0/8 Dabinett=0/8 Fern=4/4 Gala=3/3 Hessle=3/3 Jubilee=0/4
+cutoff limit=32d infeasible
+headworks limit=2d crates=-1 plans=1 replay=true
+  crew 2d Weir-P
+  G/P Weir=0/1

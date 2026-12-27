@@ -47,5 +47,5 @@ build {
 bridge {
   helper;
   main;
-  macros/control;
+  macros/types;
 }

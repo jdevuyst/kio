@@ -36,17 +36,11 @@ fn replay_report(plan: optimizer.Plan, matrices: Array[Matrix], solution: tree.T
       io.print(field(" leaves=", result.>select { Leaves.get }));
       io.print(field(" order=", math.add_i32(result.>select { First.get }, 1)));
       io.print(field("..", math.add_i32(result.>select { Last.get }, 1)));
-      line (
-        , text.string_concat (
-            , " matches-table="
-            , fmt.bool_to_string (
-                , chain.equal (
-                    , result.>select { Cost.get }
-                    , optimizer.cost(plan, 0, math.sub_i32(arrays.array_len(matrices), 1))
-                    )
-                )
-            )
-        );
+      let replay_cost = result.>select { Cost.get };
+      let last = math.sub_i32(arrays.array_len(matrices), 1);
+      let table_cost = optimizer.cost(plan, 0, last);
+      let agrees = chain.equal(replay_cost, table_cost);
+      line(text.string_concat(" matches-table=", fmt.bool_to_string(agrees)));
     };
     .(error: String) { line(text.string_concat("replay rejected: ", error)) };
   };

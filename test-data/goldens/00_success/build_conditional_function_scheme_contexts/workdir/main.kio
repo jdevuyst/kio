@@ -1,6 +1,7 @@
 mod main;
 
-import macros/control { type Bool; macro if }
+import macros/control { macro if }
+import macros/types { type Bool }
 
 fn identity_a[A](value: A) -> A { value }
 

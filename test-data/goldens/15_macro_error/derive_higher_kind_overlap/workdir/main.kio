@@ -1,0 +1,15 @@
+mod main;
+
+import macros/derive { macro derive }
+
+type { Box[A]: A { mk; get } }
+
+type { Factory[*F]: F[Box[.]] { mk; get } }
+
+fn supply() -> Factory[Box] { Factory.mk[Box](Box.mk(Box.mk(()))) }
+
+fn produce[*F](factory: Factory[F]) -> F[Box[.]] { Factory.get[F](factory) }
+
+fn direct() -> Box[Box[.]] { Box.mk(Box.mk(())) }
+
+pub fn chosen() { Box.get(Box.get(derive((supply, produce, direct))[Box[Box[.]]])) }

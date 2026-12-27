@@ -1,0 +1,23 @@
+Overstrike proof, 11 columns
+B bold   U underlined   * both   ! collision
+line 1 head=9 clipped=0
+|Kio PRESS  |
+|BU* B      |
+line 2 head=11 clipped=0
+|ABC QR  XY?|
+|UB  UB  BU!| @10=Z/?
+line 3 head=11 clipped=2
+|?         A|
+|!         *| @0=$/#
+line 4 head=3 clipped=0
+|?2345   ? 0|
+|!B*     !  | @0=1/0 @8=8/9
+line 5 head=0 clipped=0
+|           |
+|           |
+line 6 head=11 clipped=1
+|   _    ? .|
+|           |
+line 7 head=0 clipped=0
+|DONE       |
+|BBBB       |

@@ -15,11 +15,11 @@ import library/macros/spine_macros { macro widen_sum }
 // =====================================================================
 // The type
 // =====================================================================
-/// A self-referential newtype: the payload `. | (A & List(A))` is
+/// A self-referential newtype: the payload `. | (A & List[A])` is
 /// "empty, or a head paired with a tail". The newtype references itself
 /// — the `rec` marker gives `List` the explicit singleton scope needed by
-/// that self-reference. `cons_cell` builds a cell from the bare sum;
-/// `un_list` projects it back. The user-facing `cons` / `uncons` below
+/// that self-reference. `List.mk` builds a cell from the bare sum.
+/// `List.get` projects it back. The user-facing `cons` / `uncons` below
 /// wrap these so a reader never names the bare sum.
 pub rec type { List[A]: . | (A & List[A]) { pub mk; pub get } }
 
@@ -90,9 +90,8 @@ pub fn tail[A](xs: List[A]) -> List[A] {
 // Each `*_step` is the pure per-element work of one spine-walk; the walk
 // itself (the host `loop`) lives in `list.kio`. Keeping the steps pure
 // makes them `equiv`-checkable on concrete spines.
-/// `length_step(carry, _x)` counts one more element. The increment is
-/// the caller's (it carries the host `add_i32`), so the step itself is
-/// just function application — fully pure.
+/// `length_step(carry, inc, _x)` counts one more element by applying
+/// the caller's increment function to the running count.
 pub fn length_step[A][N](carry: N, inc: N -> N, _x: A) -> N { inc(carry) }
 
 /// `reverse_step(carry, x)` conses the current element onto the

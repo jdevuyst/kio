@@ -1,0 +1,84 @@
+=== Harbour at midnight ===
+Dependencies only, finish 15
+  Rig -> Sky -> Storm -> Blackout
+Best finish 21, crew delay 6, within 26, spare 5
+  0-4 Playback [Sound] slack 4
+  0-4 Rig [Fly, Lighting] slack 0
+  4-7 Line check [Lighting, Sound] slack 4
+  4-9 Sky [Fly] slack 0
+  7-11 Focus [Lighting] slack 4
+  9-15 Backdrop [Fly] slack 0
+  15-19 Storm [Sound, Fly] slack 0
+  19-21 Blackout [Lighting, Sound] slack 0
+Critical paths
+  Rig -> Sky +> Backdrop +> Storm -> Blackout
+Crew calls, peak 3 at 0
+  Sound 0-21 busy 13 idle 8 [Playback, Line check, Storm, Blackout]
+  Fly 0-19 busy 19 idle 0 [Rig, Sky, Backdrop, Storm]
+  Lighting 0-21 busy 13 idle 8 [Rig, Line check, Focus, Blackout]
+Verified
+=== Firefly ===
+Dependencies only, finish 15
+  Lift -> Flock -> Harp -> Entrance
+Best finish 15, crew delay 0, within 15, spare 0
+  0-4 Cue track [Sound] slack 6
+  2-5 Lift [Lighting, Fly] slack 0
+  5-12 House lights [Lighting] slack 2
+  5-10 Flock [Fly] slack 0
+  10-14 Harp [Sound, Fly] slack 0
+  14-15 Entrance [Deck] slack 0
+Critical paths
+  Lift -> Flock -> Harp -> Entrance
+Crew calls, peak 3 at 2
+  Sound 0-14 busy 8 idle 6 [Cue track, Harp]
+  Lighting 2-12 busy 10 idle 0 [Lift, House lights]
+  Fly 2-14 busy 12 idle 0 [Lift, Flock, Harp]
+  Deck 14-15 busy 1 idle 0 [Entrance]
+Verified
+=== Changeover ===
+Dependencies only, finish 7
+  Truck out -> Marks
+Best finish 11, crew delay 4, impossible by 10, short 1
+  0-4 Truck in [Deck] slack 0
+  4-9 Truck out [Deck] slack 0
+  9-11 Marks [Props] slack 0
+Critical paths
+  Truck in +> Truck out -> Marks
+Crew calls, peak 1 at 0
+  Deck 0-9 busy 9 idle 0 [Truck in, Truck out]
+  Props 9-11 busy 2 idle 0 [Marks]
+Verified
+=== Duet ===
+Dependencies only, finish 13
+  Open -> Pan -> Waltz -> Curtain
+  Open -> Fade -> Waltz -> Curtain
+Best finish 13, crew delay 0, within 14, spare 1
+  0-1 Open [Deck] slack 0
+  1-6 Pan [Lighting] slack 0
+  1-6 Fade [Sound] slack 0
+  6-11 Waltz [Lighting, Sound] slack 0
+  11-13 Curtain [Deck] slack 0
+Critical paths
+  Open -> Pan -> Waltz -> Curtain
+  Open -> Fade -> Waltz -> Curtain
+Crew calls, peak 2 at 1
+  Deck 0-13 busy 3 idle 10 [Open, Curtain]
+  Lighting 1-11 busy 10 idle 0 [Pan, Waltz]
+  Sound 1-11 busy 10 idle 0 [Fade, Waltz]
+Verified
+=== Impossible handoff ===
+Impossible, dependency cycle blocks [Moon, Bell, Finale]
+=== Missing page ===
+Rejected, unknown cue Flash
+=== Bad card ===
+Rejected, invalid duration
+=== Encore ===
+Dependencies only, finish 8
+  Bow
+Best finish 8, crew delay 0, within 8, spare 0
+  5-8 Bow [Deck] slack 0
+Critical paths
+  Bow
+Crew calls, peak 1 at 5
+  Deck 5-8 busy 3 idle 0 [Bow]
+Verified

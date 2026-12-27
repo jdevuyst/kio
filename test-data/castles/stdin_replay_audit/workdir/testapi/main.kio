@@ -260,8 +260,14 @@ fn apply_line(line: String, st: Audit_state) -> Audit_state {
 }
 
 rec(loop) fn replay(fields: Phase & Balance & Credit & Debit & Checks & Errors & Lines) ->
-  Phase & Balance & Credit & Debit & Checks & Errors & Lines
-   {
+  & Phase
+  & Balance
+  & Credit
+  & Debit
+  & Checks
+  & Errors
+  & Lines
+  {
   match (read_ascii_line()) {
     (
       , .(line: String) {

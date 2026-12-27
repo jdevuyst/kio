@@ -1,0 +1,32 @@
+mod indices;
+
+import macros/control { macro if; op_macro _ && .__ }
+import testapi { type Bool; type I32 }
+import testapi/arith { fn add_i32; fn leq_i32 }
+import testapi/iter { fn loop }
+
+pub fn same(a: I32, b: I32) -> Bool { leq_i32(a, b) && leq_i32(b, a) }
+
+rec(loop) fn reduce[T](limit: I32, i: I32, state: T, step: (T & I32) -> T) -> T {
+  if (leq_i32(limit, i)) { state } else { recur reduce(limit, add_i32(i, 1), step(state, i), step) };
+}
+
+pub fn fold[T](limit: I32, initial: T, step: (T & I32) -> T) -> T {
+  reduce(limit, 0, initial, step);
+}
+
+pub fn each(limit: I32, visit: I32 -> .) {
+  fold(limit, (), .(_state, i) { visit(i) });
+}
+
+rec(loop) fn search(limit: I32, i: I32, test: I32 -> Bool) -> Bool {
+  if (leq_i32(limit, i)) {
+    .f;
+  } else if (test(i)) {
+    .t;
+  } else {
+    recur search(limit, add_i32(i, 1), test);
+  };
+}
+
+pub fn any(limit: I32, test: I32 -> Bool) -> Bool { search(limit, 0, test) }

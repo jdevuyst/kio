@@ -1,0 +1,49 @@
+mod testapi/main;
+
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import navigate as nav;
+import outline { type Forest; op _ ++ __ }
+import read as reader;
+import testapi { type String }
+import testapi/io { fn print; fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_eq as eq }
+import view as view;
+
+fn apply(nodes: Forest, command: String, argument: String) -> Forest {
+  print("\n> " ++ command ++ " " ++ argument ++ "\n");
+  if (eq(command, "find")) {
+    view.find(nodes, argument);
+    nodes;
+  } else if (eq(command, "jump")) {
+    nav.jump(nodes, argument);
+  } else {
+    nav.set_fold(nodes, argument, eq(command, "fold"));
+  };
+}
+
+rec(loop) fn browse(nodes: Forest) {
+  match (read_ascii_line()) {
+    .(command: String) {
+      if (eq(command, "contents")) {
+        print("\n");
+        view.contents(nodes);
+        recur browse(nodes);
+      } else if (
+        , eq(command, "fold") || eq(command, "expand") || eq(command, "find") || eq(command, "jump")
+        ) {
+        match (read_ascii_line()) {
+          .(argument: String) { recur browse(apply(nodes, command, argument)) };
+          .() { print("\nMissing argument for " ++ command ++ ".\n") };
+        };
+      } else {
+        print("\nUnknown command '" ++ command ++ "'.\n");
+        recur browse(nodes);
+      };
+    };
+    .() { () };
+  };
+}
+
+pub fn main() { let nodes = reader.outline(); view.contents(nodes); browse(nodes) }

@@ -27746,7 +27746,7 @@ mod tests {
     fn general_ordinary_root_composes_recursive_value_families() {
         let module = parse(
             "mod main;
-             import control {type Bool; macro if}
+             import types {type Bool} import control {macro if}
 
              host type I32;
              fn id[T](value: T) -> T { value }
@@ -27761,10 +27761,15 @@ mod tests {
             "../../../../test-data/poc/macros/workdir/control.kio"
         ))
         .expect("parse ordinary conditional provider");
+        let types = parse(include_str!(
+            "../../../../test-data/poc/macros/workdir/types.kio"
+        ))
+        .expect("parse canonical Boolean types");
         let (modules, _) = FullPipeline::lower_package(
             vec![
                 (PathBuf::from("main.kio"), module),
                 (PathBuf::from("control.kio"), control),
+                (PathBuf::from("types.kio"), types),
             ],
             None,
         )
@@ -30414,6 +30419,13 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                     ))
                     .expect("ordinary control provider"),
                 ));
+                sources.push((
+                    PathBuf::from("types.kio"),
+                    parse(include_str!(
+                        "../../../../test-data/poc/macros/workdir/types.kio"
+                    ))
+                    .expect("ordinary Boolean types"),
+                ));
             }
             let (modules, _) = FullPipeline::lower_package(sources, None)
                 .expect("lower natural-boundary scaling witness");
@@ -30483,7 +30495,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                 .replace("host type Bool role(bool);", "")
                 .replacen(
                     "mod main;",
-                    "mod main; import control {type Bool; macro if}",
+                    "mod main; import types {type Bool} import control {macro if}",
                     1,
                 )
         }
@@ -33632,7 +33644,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
     fn failed_later_sibling_does_not_publish_a_conditional_recipe() {
         let module = parse(
             "mod main;
-             import control {type Bool; macro if}
+             import types {type Bool} import control {macro if}
 
              host type I32;
              host type String;
@@ -33649,10 +33661,15 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             "../../../../test-data/poc/macros/workdir/control.kio"
         ))
         .expect("parse ordinary conditional provider");
+        let types = parse(include_str!(
+            "../../../../test-data/poc/macros/workdir/types.kio"
+        ))
+        .expect("parse canonical Boolean types");
         let (modules, _) = FullPipeline::lower_package(
             vec![
                 (PathBuf::from("main.kio"), module),
                 (PathBuf::from("control.kio"), control),
+                (PathBuf::from("types.kio"), types),
             ],
             None,
         )
@@ -42394,16 +42411,21 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             ),
         ] {
             let source = format!(
-                "mod main; import control {{type Bool; macro if}} host type String role(str); host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; host fn concat(left: String, right: String) -> String; pub rec(loop) fn run(condition: Bool) -> String {{ let children = if (condition) {{ {left} }} else {{ {right} }}; children }}"
+                "mod main; import types {{type Bool}} import control {{macro if}} host type String role(str); host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; host fn concat(left: String, right: String) -> String; pub rec(loop) fn run(condition: Bool) -> String {{ let children = if (condition) {{ {left} }} else {{ {right} }}; children }}"
             );
             let control = parse(include_str!(
                 "../../../../test-data/poc/macros/workdir/control.kio"
             ))
             .unwrap();
+            let types = parse(include_str!(
+                "../../../../test-data/poc/macros/workdir/types.kio"
+            ))
+            .expect("parse canonical Boolean types");
             let (modules, _) = FullPipeline::lower_package(
                 vec![
                     (PathBuf::from("main.kio"), parse(&source).unwrap()),
                     (PathBuf::from("control.kio"), control),
+                    (PathBuf::from("types.kio"), types),
                 ],
                 None,
             )

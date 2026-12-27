@@ -56,10 +56,11 @@ layout:
   smoke-test `_case` function per form, and carries the `equiv` laws that pin
   each form's rule. This page is organized around that module.
 - The macro modules, each a reusable library:
+  [`types.kio`](../../test-data/poc/macros/workdir/types.kio) (`Bool`),
   [`control.kio`](../../test-data/poc/macros/workdir/control.kio)
-  (`Bool`, `if`, `scope`, `and`, `or`, `not`, `&&`, and `||`),
+  (`if`, `and`, `or`, `not`, `&&`, and `||`),
   [`sequence.kio`](../../test-data/poc/macros/workdir/sequence.kio)
-  (`Bind`, `Sequence`, and `do`),
+  (`scope`, `Bind`, `Sequence`, and `do`),
   [`spine_macros.kio`](../../test-data/poc/macros/workdir/spine_macros.kio)
   (the twelve spine operation families),
   [`algebraic_macros.kio`](../../test-data/poc/macros/workdir/algebraic_macros.kio)
@@ -125,13 +126,13 @@ how the written body becomes an ordinary value argument:
 | Export | Block and behavior |
 | --- | --- |
 | `control.if` | `if (condition) { yes } else { no }` has two `thunk` blocks. Generated code evaluates the condition once and invokes only the selected branch. |
-| `control.scope` | `scope { body }` has one `thunk` block. Generated code invokes that body once and returns its result. |
+| `sequence.scope` | `scope { body }` has one `thunk` block. Generated code invokes that body once and returns its result. |
 | `control.and`, `control.or` | `and (left) { right }` invokes the right thunk only if left is true; `or (left) { right }` invokes it only if left is false. The skipped result is the original left value. |
 | `control.&&`, `control.\|\|` | The operators `_ && .__` and `_ \|\| .__` give these macros right-chaining spellings with a delayed right operand. |
 | `control.not` | `not(value)` negates a `Bool`. |
 | `sequence.do` | `do (bind) { body }` has one `sequence` block. Its implementation applies that sequence to the supplied bind value. |
 
-The control macros use `impl(fills)`. `if_checked` constructs a
+The `if` and `scope` macros use `impl(fills)`. `if_checked` constructs a
 branching term with `__intrinsic_if_then_else__`; its operands come from the
 checked condition and projected thunks. The generated `if` evaluates its
 input product once in order: the condition and both thunk-producing expressions.
@@ -147,7 +148,7 @@ product is evaluated once in order, including a thunk-producing expression;
 the body of the thunk is conditional. The symbolic forms wrap their entire
 right operand in a thunk. The [operator guide](../guides/operators.md#delay-an-operand)
 shows imports, chaining, and equivalent direct calls.
-For macro authors, [`checked_sum_dispatch`](../../test-data/poc/macros/workdir/control.kio)
+For macro authors, [`checked_sum_dispatch`](../../test-data/poc/macros/workdir/macro_util.kio)
 is a public pure compile-time helper used by the option, result, and dictionary
 fallback implementations. It takes a checked input packet, result type, fill
 context, and callbacks that construct the sum subject, its two branches, and
@@ -233,12 +234,12 @@ factor at its new slot; `reorder_sum` rebuilds the sum with
 ```text
 equiv reorder_prod_law[A][B](a: A, b: B) {
   reorder_prod((a, b))[B & A];
-  (b, a)
+  (b, a);
 }
 
 equiv reorder_sum_left_law[A][B](a: A) {
   reorder_sum(__left__[A][B](a))[B | A];
-  __right__[B][A](a)
+  __right__[B][A](a);
 }
 ```
 
@@ -258,7 +259,7 @@ falls out as a sub-multiset projection.
 ```text
 equiv narrow_prod_law[A][B](a: A, b: B) {
   narrow_prod((a, b))[A];
-  a
+  a;
 }
 ```
 
@@ -268,7 +269,7 @@ slot:
 ```text
 equiv narrow_prod_identity_target_law[A][B](a: A, b: B) {
   narrow_prod((a, b))[A & B];
-  (a, b)
+  (a, b);
 }
 ```
 
@@ -284,12 +285,12 @@ is **rejected**: that is partial sum narrowing, which is `match`'s territory.
 ```text
 equiv narrow_sum_left_law[A](a: A) {
   narrow_sum(__left__[A][A](a))[A];
-  a
+  a;
 }
 
 equiv narrow_sum_drops_bottom_law[A](a: A) {
   narrow_sum(__left__[A][!](a))[A];
-  a
+  a;
 }
 ```
 
@@ -299,7 +300,7 @@ deduplicated by type in first-occurrence order. An all-`!` source yields `!`:
 ```text
 equiv narrow_sum_default_law[A][B](a: A) {
   narrow_sum_(__left__[A][B](a));
-  __left__[A][B](a)
+  __left__[A][B](a);
 }
 ```
 
@@ -313,12 +314,12 @@ Adding a `!` arm (R-Identity-Sum-intro) is a degenerate widening.
 ```text
 equiv widen_sum_law[A][B](a: A) {
   widen_sum(a)[B | A];
-  __right__[B][A](a)
+  __right__[B][A](a);
 }
 
 equiv widen_sum_identity_target_law[A](a: A) {
   widen_sum(a)[A];
-  a
+  a;
 }
 ```
 
@@ -338,7 +339,7 @@ that uses a source value more than once.
 ```text
 equiv widen_prod_law[A](a: A) {
   widen_prod(a)[A & . & A];
-  (a, ((), a))
+  (a, ((), a));
 }
 ```
 
@@ -354,17 +355,17 @@ the form identity-short-circuits when the source already matches.
 ```text
 equiv flatten_prod_law[A][B][C](a: A, b: B, c: C) {
   flatten_prod(((a, b), c))[A & B & C];
-  (a, (b, c))
+  (a, (b, c));
 }
 
 equiv flatten_prod_multistep_law[A][B][C][D](a: A, b: B, c: C, d: D) {
   flatten_prod((((a, b), c), d))[A & B & C & D];
-  (a, (b, (c, d)))
+  (a, (b, (c, d)));
 }
 
 equiv flatten_sum_law[A][B][C](b: B) {
   flatten_sum(__left__[A | B][C](__right__[A][B](b)))[A | B | C];
-  __right__[A][B | C](__left__[B][C](b))
+  __right__[A][B | C](__left__[B][C](b));
 }
 ```
 
@@ -400,27 +401,27 @@ the macros do not search for other uninhabited types.
 ```text
 equiv one_prod_law[A][B](a: A, b: B) {
   one_prod((b, a))[A];
-  a
+  a;
 }
 
 equiv one_prod_default_law[A][B](a: A, b: B) {
   one_prod_((a, b));
-  a
+  a;
 }
 
 equiv one_sum_left_law[A](a: A) {
   one_sum(__left__[A][A](a))[A];
-  a
+  a;
 }
 
 equiv one_sum_ignores_bottom_law[A](a: A) {
   one_sum(__left__[A][!](a))[A];
-  a
+  a;
 }
 
 equiv one_sum_natural_leading_bottom_law[A](a: A) {
   one_sum_(__right__[!][A](a));
-  a
+  a;
 }
 ```
 
@@ -441,17 +442,17 @@ slot. Users who want duplication reach for `widen_prod` by name.
 ```text
 equiv fit_widen_sum_law[A][B](a: A) {
   fit(a)[A | B];
-  __left__[A][B](a)
+  __left__[A][B](a);
 }
 
 equiv fit_recursive_product_law[A][B][C](a: A, b: B, c: C) {
   fit(((a, b), c))[A & C];
-  (a, c)
+  (a, c);
 }
 
 equiv fit_recursive_sum_law[A][B][C](a: A, b: B) {
   fit(__left__[A & B][C]((a, b)))[A | C];
-  __left__[A][C](a)
+  __left__[A][C](a);
 }
 ```
 
@@ -464,12 +465,12 @@ the target. The two function laws pin both polarities:
 ```text
 equiv fit_function_param_law[A][B](f: (A | B) -> ., a: A) {
   fit(f)[A -> .](a);
-  f(__left__[A][B](a))
+  f(__left__[A][B](a));
 }
 
 equiv fit_function_return_law[A][B](f: A -> (A & B), a: A) {
   fit(f)[A -> A](a);
-  __fst__[A][B](f(a))
+  __fst__[A][B](f(a));
 }
 ```
 
@@ -484,7 +485,7 @@ absurd-coerces.
 ```text
 equiv fit_bottom_law[A](impossible: !) {
   fit(impossible)[A];
-  __absurd__[A](impossible)
+  __absurd__[A](impossible);
 }
 ```
 
@@ -511,6 +512,37 @@ gates which length-changing rules the engine may additionally apply:
 | Product projection (`A & B → A`) | ✗ | ✗ | ✓ | ✗ | ✓ | ✓ |
 | Sum collapse (`A \| A → A`) | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
 
+A branch has an ordered list of factors and a path of sum choices. Products
+append the lists from both children, including a product on the left. A sum
+prefixes the choice of arm. Unit contributes no factors and Bottom contributes
+no branches. Reading the choices back in the same order reconstructs each sum
+tag. For example, the two arms of `A | A` have the same list of factors but
+different paths. The laws `iso_repeated_arm_law` and `into_repeated_arm_law`
+check the right tag.
+
+Within each branch, matching takes the first remaining factor of the requested
+type. A permutation uses every factor once. A projection can leave factors
+unused. Duplication uses all the original factors first within each type,
+then copies its first occurrence for extra positions.
+
+Across branches, `into` needs a distinct destination for every source.
+`onto` needs a distinct source for every destination and somewhere to send
+each additional source. A bijection needs both. Exact ordered factor lists
+pair in occurrence order. If another branch needed that partner, it can take
+the displaced partner instead because the factor relation is transitive.
+For the remaining branches the library follows compatible alternatives until
+a free partner is reached, then shifts each assignment along the path. It
+marks a candidate before following its existing assignment so each recursive
+step considers a new partner. If none is free, every reachable candidate
+already serves a reachable branch. Including the new branch leaves too few
+places for these branches. The requested assignment is impossible.
+
+For instance, to project `(A & B) | (B & C) | (C & D)` onto `A | B | C`,
+only the first branch can provide `A`. That leaves the second branch to supply
+`B` and the third to supply `C`, as checked by `onto_forced_projection_law`.
+Coverage here concerns structural branches. Projecting away a factor of an
+abstract type cannot prove that the host supplies an inhabitant of that type.
+
 ### `iso` — bijection
 
 Rearrangement (associativity, distributivity, commutativity-where-forced)
@@ -521,17 +553,17 @@ the headline thing the spine palette cannot do.
 ```text
 equiv iso_reorder_law[A][B](a: A, b: B) {
   iso((a, b))[B & A];
-  (b, a)
+  (b, a);
 }
 
 equiv iso_distribute_law[A][B][C](a: A, b: B) {
   iso((a, __left__[B][C](b)))[(A & B) | (A & C)];
-  __left__[A & B][A & C]((a, b))
+  __left__[A & B][A & C]((a, b));
 }
 
 equiv iso_undistribute_law[A][B][C](a: A, b: B) {
   iso(__left__[A & B][A & C]((a, b)))[A & (B | C)];
-  (a, __left__[B][C](b))
+  (a, __left__[B][C](b));
 }
 ```
 
@@ -546,12 +578,12 @@ target slot of type `T`.
 ```text
 equiv into_duplicate_law[A](a: A) {
   into(a)[A & A];
-  (a, a)
+  (a, a);
 }
 
 equiv into_like_typed_source_order_law[A][B](first: A, b: B, second: A) {
   into((first, (b, second)))[A & A & B];
-  (first, (second, b))
+  (first, (second, b));
 }
 ```
 
@@ -569,7 +601,7 @@ collapse (`A | A → A`). Type narrows; values may identify. Sum *narrowing*
 ```text
 equiv onto_project_law[A][B](a: A, b: B) {
   onto((a, b))[A];
-  a
+  a;
 }
 ```
 
@@ -582,7 +614,7 @@ duplication. The call-site guarantee: no factor data is dropped.
 ```text
 equiv align_sum_law[A][B](a: A) {
   align(a)[A | B];
-  __left__[A][B](a)
+  __left__[A][B](a);
 }
 ```
 
@@ -597,7 +629,7 @@ coercion mixes sum widening with product projection, which neither `align`
 ```text
 equiv ease_project_law[A][B](a: A, b: B) {
   ease((a, b))[A];
-  a
+  a;
 }
 ```
 
@@ -607,6 +639,11 @@ return), running its own DNF rule set at each leaf — the algebraic-palette
 entry for higher-order function adaptation. It rejects polymorphic source /
 target and short-circuits to the receiver when the two function types are
 already `equiv`-equal.
+
+When `fit` or `ease` adapts a function whose result is a product, the
+projections of one returned product share one call. For a provider that reads
+two fields together, reversing the fields therefore preserves the pair from
+the same read.
 
 ### `atom` — focused single-value picker
 
@@ -621,7 +658,7 @@ component.
 ```text
 equiv atom_project_law[A][B](a: A, b: B) {
   atom((a, b))[A];
-  a
+  a;
 }
 ```
 
@@ -652,10 +689,53 @@ Polymorphic clauses declare their own type binders and parameter types.
 `match` specializes those binders against each compatible source branch.
 The package's `match_polymorphic_clause_case` uses a clause
 `.[A](_value: A) { "match polymorphic: ok\n" }` whose result is `String`,
-independent of `A`. A result that depends on a clause's new type binder needs
-an explicit return annotation or a complete expected function type; the
-[marked-implementation guide](../guides/macros.md#marked-fills-implementations)
-explains that distinction.
+independent of `A`. A body that independently determines its result can
+return a value of a clause's own type parameter. See the
+[marked-implementation guide](../guides/macros.md#marked-fills-implementations).
+
+For a polymorphic clause the library first tries the entire source branch.
+It checks exact alternatives before trying individual factors in source
+order. To specialize a projected product it considers distinct source
+positions for the slots from left to right. A structural mismatch rules out
+that prefix. A type parameter still unknown in a prefix may be determined
+by a later slot. For instance, a slot of type `U` can take two factors
+if a `Box[U]` elsewhere in the same alternative determines `U` to be a
+product. It can also take no factors if `U` is Unit.
+
+The alternative used to infer the binders must itself fit after
+specialization. The generated call can then use any fitting alternative
+of the specialized parameter. It first tries to consume the entire source
+spine in order. If that fails, an exact match for the whole branch still
+takes precedence over projections and rearrangements. For example, given
+`((A & B) & C)` and a parameter of type `A | ((A & B) & C)`, it keeps
+all three values in the second arm. The laws `match_left_grouped_law`
+and `match_right_grouped_law` check both groupings.
+
+A single slot can also supply a whole argument. Consider `((f, x), c)`
+with `f: A -> (A & B)`, `x: A` and `c: C`. A clause `.(g: A -> A, a: A)`
+can use the pair `(f, x)` by projecting the first component of `f`’s
+result. The coverage check remembers which slot fit. If the whole branch
+cannot supply the argument, dispatch takes the first slot of that type.
+Equal slots give the same answer to the type check, so the first one is
+also the first that fit. The law `match_first_fitting_slot_law` uses two
+such slots with different values.
+
+When a function needs adapting, the adapted value is bound once. The
+same reconstruction step then puts the result into the selected product
+and sum structure. `match_adapt_grouped_alternative_law` checks the sum
+tag inside a nested pair. `match_alternative_order_law` checks the tag
+when two alternatives differ only in their product grouping.
+
+The clause result can still be unknown while the library examines the
+parameter. See `match_exact_result_law` for an example with a known
+parameter and an inferred result.
+
+The generated decision tree uses the same DNF branches as the coverage
+check. At a product, both child values supply factors to the branch. At a
+sum, dispatch continues with the selected child. The reconstruction uses
+each selected factor once and inserts the chosen parameter's sum tags.
+`match_left_nested_order_law` checks the order of two occurrences of the
+same type across a nested product.
 
 The implementation uses `impl(fills)` to connect these clause results to the
 call's terminal result. Its private natural entry visits clauses in written
@@ -671,17 +751,17 @@ fill API for readers who want to follow or adapt the implementation.
 
 ```text
 equiv match_left_law[A][B](a: A) {
-  match(__left__[A][B](a)) {
-    (.(x: A) { x }, .(_y: B) { a })
+  match (__left__[A][B](a)) {
+    (.(x: A) { x }, .(_y: B) { a });
   };
-  a
+  a;
 }
 
 equiv match_right_law[A][B](b: B) {
-  match(__right__[A][B](b)) {
-    (.(_x: A) { b }, .(y: B) { y })
+  match (__right__[A][B](b)) {
+    (.(_x: A) { b }, .(y: B) { y });
   };
-  b
+  b;
 }
 ```
 
@@ -690,24 +770,24 @@ atom — the same structural fit that handles any slot reconstructs it:
 
 ```text
 equiv match_product_packet_law[A][B](a: A, b: B) {
-  match((a, b)) {
-    .(x: A, _y: B) { x }
+  match ((a, b)) {
+    .(x: A, _y: B) { x };
   };
-  a
+  a;
 }
 
 equiv match_reordered_packet_law[A][B](a: A, b: B) {
-  match((a, b)) {
-    .(_y: B, x: A) { x }
+  match ((a, b)) {
+    .(_y: B, x: A) { x };
   };
-  a
+  a;
 }
 
 equiv match_recursive_packet_law[A][B][C](a: A, b: B, c: C) {
-  match(((a, b), c)) {
-    .(_x: A, z: C) { z }
+  match (((a, b), c)) {
+    .(_x: A, z: C) { z };
   };
-  c
+  c;
 }
 ```
 
@@ -739,22 +819,22 @@ The simplest cases pick one target from a candidate argument:
 ```text
 equiv derive_explicit_law() {
   derive((derive_unit_rule, derive_string_rule))[String];
-  derive_string_rule()
+  derive_string_rule();
 }
 
 equiv derive_expected_law() {
   derive((derive_unit_rule, derive_expected_rule))[String];
-  derive_expected_rule()
+  derive_expected_rule();
 }
 
 equiv derive_explicit_unit_law() {
   derive(derive_unit_rule)[.];
-  derive_unit_rule()
+  derive_unit_rule();
 }
 
 equiv derive_unit_parameter_law() {
   derive(derive_unit_parameter_rule)[String];
-  derive_unit_parameter_rule(())
+  derive_unit_parameter_rule(());
 }
 ```
 
@@ -781,18 +861,33 @@ prerequisites. Validation checks the whole explicit candidate set before
 searching for the target. An explicitly specialized candidate such as
 `rule[Base]` is checked at its own type.
 
+A rule's result can begin with a type constructor supplied by one of its
+binders. In `derive_produce_rule`, the result `F[Box[.]]` matches
+`Box[Box[.]]` with `F` bound to `Box`. The candidate index retains this rule
+for specialization. A universal result can also contain a binder that needs
+specialization, as in `derive_universal_result_law`.
+
+Count complete derivations recursively. A rule with no prerequisites supplies
+one choice. For each other rule, combine one choice from each prerequisite.
+A missing prerequisite rules out the entire candidate, even if another
+prerequisite has several derivations. If all are available, two choices for
+one prerequisite already give two compositions. Counts from different rules
+add. Once one complete composition is known, finding any other is enough to
+report ambiguity. Strict decrease of each prerequisite makes this argument
+an induction on the goal's structural size.
+
 The paired laws exercise both product grouping and a grouped final tail:
 
 ```text
 equiv derive_product_domain_law() {
   derive((derive_split_domain_rule, derive_base_rule))[Derived_wrap[Derived_base]];
   derive((derive_tuple_domain_rule, derive_base_rule))[Derived_wrap[Derived_base]];
-  derive_split_domain_rule(derive_base_rule(), derive_base_rule())
+  derive_split_domain_rule(derive_base_rule(), derive_base_rule());
 }
 
 equiv derive_grouped_tail_law() {
   derive((derive_tail_domain_rule, derive_base_rule))[Derived_wrap[Derived_base]];
-  derive_tail_domain_rule(derive_base_rule(), (derive_base_rule(), derive_base_rule()))
+  derive_tail_domain_rule(derive_base_rule(), (derive_base_rule(), derive_base_rule()));
 }
 ```
 
@@ -801,10 +896,8 @@ precondition is a sub-goal discharged from the same candidate set:
 
 ```text
 equiv derive_recursive_law() {
-  Derived_wrap.get[Derived_base](
-    derive((derive_wrap_rule, derive_base_rule))[Derived_wrap[Derived_base]]
-  );
-  ()
+  Derived_wrap.get[Derived_base](derive((derive_wrap_rule, derive_base_rule))[Derived_wrap[Derived_base]]);
+  ();
 }
 ```
 
@@ -814,7 +907,7 @@ with the candidates (verbatim from `main`):
 fn derive_base_rule() -> Derived_base { Derived_base.mk(()) }
 
 fn derive_wrap_rule(_base: Derived_base) -> Derived_wrap[Derived_base] {
-  Derived_wrap.mk[Derived_base](())
+  Derived_wrap.mk[Derived_base](());
 }
 ```
 
@@ -831,15 +924,16 @@ resolution terminates. The package also exercises **polymorphic** derivation
 ```text
 equiv derive_polymorphic_law() {
   Witness.get[String](derive((derive_unit_rule, derive_witness_rule))[Witness[String]]);
-  ()
+  ();
 }
 
 equiv derive_functor_law() {
-  Identity.get[String](Functor.get(derive((box_functor, identity_functor))[Functor[Identity]])[String][String]((
-  , .(value) { value }
-  , Identity.mk("derive functor: ok\n")
-  )));
-  "derive functor: ok\n"[String]
+  Identity.get[String] (
+    , Functor.get(derive((box_functor, identity_functor))[Functor[Identity]])[String][String] (
+        , (.(value) { value }, Identity.mk("derive functor: ok\n"))
+        )
+    );
+  "derive functor: ok\n"[String];
 }
 ```
 
@@ -1008,7 +1102,7 @@ source {
 Run `kio dep fetch` from that package root. It writes `macros.lock.kio` and
 materializes the selected modules under `macros/`; the lock records the selected
 path and commit. A consumer of `if` uses the concrete Boolean type declared
-by `macros/control`:
+by `macros/types`:
 
 <!--kio {harness=imports_check placeholder="__INSERT_CODE_HERE__"}
 bridge { kiodoc; }
@@ -1017,7 +1111,8 @@ __INSERT_CODE_HERE__
 -->
 
 ```kio {@imports_check}
-import macros/control { type Bool; macro if }
+import macros/control { macro if }
+import macros/types { type Bool }
 ```
 
 Use `Bool` for conditions and the host functions that produce them. To share
@@ -1025,7 +1120,7 @@ an existing Boolean identity instead, add this mapping to `macros.dep.kio`
 before fetching:
 
 ```text
-rehost macros/control to app/types;
+rehost macros/types to app/types;
 ```
 
 Here `app/types` declares the consumer's `host type Bool role(bool);`.
@@ -1035,12 +1130,12 @@ host calls. [Rehosting](../guides/pkg.md#rehosting-a-dependencys-host-items-with
 explains compatible provider declarations; [Using libraries](../guides/using-libraries.md#the-minimal-dependency-workflow)
 explains locks, materialized sources and contract discovery.
 
-Pick the macro modules your code calls — `control` for `if`, `scope`, and Boolean operations,
-`sequence` for `do`, `spine_macros` for the spine palette,
+Pick the macro modules your code calls — `control` for `if` and Boolean operations,
+`sequence` for `scope` and `do`, `spine_macros` for the spine palette,
 `algebraic_macros` for the algebraic one, `match` for `match`,
-`derive` for `derive`, and so on. The coercion and dispatch modules pull in
-the shared `macro_util` module transitively; callers do not import it
-directly. With `macros` declared under
+`derive` for `derive`, and so on. The coercion and dispatch macros import `macro_util` themselves.
+Only authors using its helpers directly, such as `checked_sum_dispatch`,
+need to import it. With `macros` declared under
 the local name `macros`, the modules re-root beneath it:
 
 ```kio {@imports_check}

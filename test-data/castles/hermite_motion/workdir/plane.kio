@@ -1,0 +1,23 @@
+mod plane;
+
+import testapi { type F64 }
+import testapi/arith as a;
+
+pub type Vec = F64 & F64;
+
+fn zip(combine: (F64 & F64) -> F64, left: Vec, right: Vec) -> Vec {
+  let .(x, y) = left;
+  let .(u, v) = right;
+  (combine(x, u), combine(y, v));
+}
+
+pub fn add(left: Vec, right: Vec) -> Vec { zip(a.add_f64, left, right) }
+
+pub fn sub(left: Vec, right: Vec) -> Vec { zip(a.sub_f64, left, right) }
+
+pub fn scale(factor: F64, vector: Vec) -> Vec {
+  let .(x, y) = vector;
+  (a.mul_f64(factor, x), a.mul_f64(factor, y));
+}
+
+pub fn advance(base: Vec, time: F64, rate: Vec) -> Vec { add(base, scale(time, rate)) }

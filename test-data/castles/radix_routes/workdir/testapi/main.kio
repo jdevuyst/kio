@@ -1,0 +1,138 @@
+mod testapi/main;
+
+import list/core { type List; fn cons; fn nil }
+import list/list as lists;
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import routing/codes { type Code; fn parse }
+import routing/report as report;
+import routing/tree { type Table; fn close; fn empty; fn set }
+import testapi { type I32; type String }
+import testapi/arith { fn leq_i32 }
+import testapi/fmt { fn string_to_int }
+import testapi/io { fn print; fn read_ascii_line }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat; fn string_eq }
+
+op _ ++ __ { impl string_concat }
+
+fn say(text: String) { print(text ++ "\n") }
+
+fn argument() -> String {
+  match (read_ascii_line()) {
+    .(line: String) { line };
+    .() { "" };
+  };
+}
+
+fn survey(table: Table, line: String) {
+  match (string_to_int(line)) {
+    .(width: I32) {
+      if (leq_i32(0, width) && leq_i32(width, 9)) {
+        say(report.volume(table, width));
+      } else {
+        say("invalid width " ++ line);
+      };
+    };
+    .() { say("invalid width " ++ line) };
+  };
+}
+
+type Action = { Send: String } | { Drop: . } | { Close: . } | { Parcel: . };
+
+fn apply(table: Table, token: String, action: Action) -> Table {
+  match (parse(token)) {
+    .(key: Code) {
+      match (action) {
+        .(send: Send) {
+          let name = send.>Send.get;
+          if (string_eq(name, "")) {
+            say("missing chute");
+            table;
+          } else {
+            say("send " ++ token ++ " -> " ++ name);
+            set(table, key, widen_sum(name));
+          };
+        };
+        .(_drop: Drop) { say("drop " ++ token); set(table, key, widen_sum(())) };
+        .(_close: Close) { say("close " ++ token); close(table, key) };
+        .(_parcel: Parcel) { say(report.parcel(table, key)); table };
+      };
+    };
+    .() { say("invalid code " ++ token); table };
+  };
+}
+
+type { Plan: String & Table }
+
+type Archive = List[Plan];
+
+type Station = Table & Archive;
+
+fn use_plan((current: Table, plans: Archive), command: String, label: String) -> Station {
+  let found =
+    lists.find (
+      , .(plan: Plan) { let .(name, _table) = plan.>Plan.get; string_eq(name, label) }
+      , plans
+      );
+  if (string_eq(label, "")) {
+    say("missing plan name");
+    (current, plans);
+  } else match (found) {
+    .(plan: Plan) {
+      if (string_eq(command, "save")) {
+        say("plan exists " ++ label);
+        (current, plans);
+      } else {
+        let .(_name, previous) = plan.>Plan.get;
+        say("load " ++ label);
+        (previous, plans);
+      };
+    };
+    .() {
+      if (string_eq(command, "save")) {
+        say("save " ++ label);
+        (current, cons(Plan.mk(label, current), plans));
+      } else {
+        say("unknown plan " ++ label);
+        (current, plans);
+      };
+    };
+  };
+}
+
+fn step(state: Station, command: String) -> Station {
+  let .(table, plans) = state;
+  if (string_eq(command, "save") || string_eq(command, "load")) {
+    use_plan(state, command, argument());
+  } else if (string_eq(command, "show")) {
+    say(report.diagram(table));
+    state;
+  } else if (string_eq(command, "volume")) {
+    survey(table, argument());
+    state;
+  } else if (string_eq(command, "send")) {
+    let code = argument();
+    let name = argument();
+    (apply(table, code, widen_sum(Send.mk(name))), plans);
+  } else if (string_eq(command, "drop")) {
+    (apply(table, argument(), widen_sum(Drop.mk(()))), plans);
+  } else if (string_eq(command, "close")) {
+    (apply(table, argument(), widen_sum(Close.mk(()))), plans);
+  } else if (string_eq(command, "parcel")) {
+    (apply(table, argument(), widen_sum(Parcel.mk(()))), plans);
+  } else {
+    say("unknown command " ++ command);
+    state;
+  };
+}
+
+rec(loop) fn work(state: Station) {
+  match (read_ascii_line()) {
+    .(command: String) { recur work(step(state, command)) };
+    .() { () };
+  };
+}
+
+pub fn main() { work(empty(), nil[_]) }

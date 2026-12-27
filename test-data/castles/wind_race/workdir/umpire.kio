@@ -1,0 +1,110 @@
+mod umpire;
+
+import chart as c;
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/arith {
+  fn add_i32 as add;
+  fn eq_i32 as eq;
+  fn leq_i32 as le;
+  fn lt_i32 as lt;
+  fn mul_i32 as mul;
+  fn sub_i32 as sub;
+}
+import testapi/fmt { fn int_to_string as num }
+import testapi/io { fn print }
+import testapi/text as text;
+
+op _ ++ __ { impl text.string_concat }
+
+pub type Stage = { Waiting: . } | { Outbound: . } | { Inbound: I32 } | { Finished: I32 & I32 };
+
+pub type Log = Stage & I32;
+
+pub type Track = c.Point & c.Point & I32;
+
+pub fn ready() -> Log { (Waiting.mk(()).>widen_sum, 0) }
+
+pub fn done(log: Log) -> Bool {
+  let .(stage, _) = log;
+  match (stage) {
+    .(_: Finished) { .t };
+    .() { .f };
+  };
+}
+
+fn pass (
+  , gate: c.Gate
+  , label: String
+  , sixths_per_row: I32
+  , track: Track
+  , log: Log
+  , next: I32 -> Stage
+  ) -> Log {
+  let .((x, y), (u, v), tick) = track;
+  let .(line, west, east) = gate;
+  let .(stage, debt) = log;
+  let offset = mul(sub(line, y), sixths_per_row);
+  if (eq(mul(sub(v, y), sixths_per_row), 6) && lt(0, offset) && le(offset, 6)) {
+    let at = add(mul(6, sub(tick, 1)), offset);
+    let cross = add(mul(6, x), mul(sub(u, x), offset));
+    let left = mul(6, west);
+    let right = mul(6, east);
+    print(" " ++ label ++ " x=" ++ num(cross) ++ "/6");
+    if (lt(cross, left) || lt(right, cross)) {
+      print(" missed +2");
+      (stage, add(debt, 2));
+    } else if (lt(at, 6)) {
+      print(" early +3");
+      (stage, add(debt, 3));
+    } else if (eq(cross, left) || eq(cross, right)) {
+      print(" buoy +1");
+      (next(at), add(debt, 1));
+    } else {
+      print(" clear");
+      (next(at), debt);
+    };
+  } else {
+    log;
+  };
+}
+
+pub fn judge(course: c.Course, track: Track, log: Log) -> Log {
+  let .(stage, _) = log;
+  match (stage) {
+    .(_: Waiting) {
+      pass (
+        , course.>select { c.Start.get }
+        , "start"
+        , 3
+        , track
+        , log
+        , .(_at) { Outbound.mk(()).>widen_sum }
+        );
+    };
+    .(_: Outbound) {
+      pass (
+        , course.>select { c.Mark.get }
+        , "mark"
+        , 3
+        , track
+        , log
+        , .(at) { Inbound.mk(at).>widen_sum }
+        );
+    };
+    .(leg: Inbound) {
+      pass (
+        , course.>select { c.Finish.get }
+        , "finish"
+        , -2
+        , track
+        , log
+        , .(at) { Finished.mk(Inbound.get(leg), at).>widen_sum }
+        );
+    };
+    .(_: Finished) { log };
+  };
+}

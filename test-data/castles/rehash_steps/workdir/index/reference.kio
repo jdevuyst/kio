@@ -1,0 +1,42 @@
+mod index/reference;
+
+import index/math { op _ + __; op _ - _ }
+import index/request as q;
+import macros/control { macro if }
+import macros/match { macro match }
+import testapi { type Array; type I32 }
+import testapi/array as a;
+
+pub type Book = Array[q.Value] & I32;
+
+pub fn empty(n: I32) -> Book { (a.array_make_filled(n, q.none()), 0) }
+
+pub fn step(book: Book, request: q.Request) -> Book & q.Answer {
+  let .(cells, size) = book;
+  let .(key, action) = request;
+  let before = a.array_get(cells, key);
+  match (action) {
+    .(_r: q.Read) { (book, (before, .f)) };
+    .(p: q.Put) {
+      let next =
+        match (before) {
+          .(_v: I32) { size };
+          .() { size + 1 };
+        };
+      a.array_set(cells, key, q.some(q.Put.get(p)));
+      ((cells, next), (before, .t));
+    };
+    .(_d: q.Remove) {
+      match (before) {
+        .(_v: I32) { a.array_set(cells, key, q.none()); ((cells, size - 1), (before, .t)) };
+        .() { (book, (before, .f)) };
+      };
+    };
+    .(r: q.Replace) {
+      let .(expected, value) = q.Replace.get(r);
+      let ok = q.same(before, q.some(expected));
+      if (ok) { a.array_set(cells, key, q.some(value)) } else { () };
+      (book, (before, ok));
+    };
+  };
+}

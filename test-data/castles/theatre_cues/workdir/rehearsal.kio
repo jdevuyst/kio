@@ -1,0 +1,60 @@
+mod rehearsal;
+
+import cue as c;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import paths as path;
+import reading as input;
+import report as out;
+import search as solver;
+import testapi { type I32; type String }
+import testapi/text { fn string_concat }
+import validate as verify;
+
+op __ ++ _ { impl string_concat }
+
+fn verify_and_print(deadline: I32, base: c.Plan, plan: c.Plan) {
+  let early = path.chronological(plan);
+  let late = path.latest(early, .t);
+  let relaxed = path.chronological(base);
+  let bounds = path.latest(relaxed, .f);
+  if (verify.windows(relaxed, bounds, .f) && verify.windows(early, late, .t)) {
+    out.show(deadline, relaxed, early, late);
+  } else {
+    out.line("Invalid schedule");
+  };
+}
+
+fn schedule(deadline: I32, book: c.Book, base: c.Plan) {
+  match (solver.optimize(book, base)) {
+    .(solution: c.Plan) {
+      match (verify.original(book, solution)) {
+        .(restored: c.Plan) { verify_and_print(deadline, base, restored) };
+        .() { out.line("Incomplete schedule") };
+      };
+    };
+    .() { out.line("No crew order") };
+  };
+}
+
+fn process((deadline: I32, book: c.Book)) {
+  match (path.undeclared(book)) {
+    .(name: String) { out.line("Rejected, unknown cue " ++ name) };
+    .() {
+      match (path.earliest(book)) {
+        .(blocked: path.Blocked) {
+          out.line("Impossible, dependency cycle blocks " ++ out.names(blocked.>path.Blocked.get));
+        };
+        .(base: c.Plan) { schedule(deadline, book, base) };
+      };
+    };
+  };
+}
+
+pub fn run(title: String, rows: input.Lines) {
+  out.line("=== " ++ title ++ " ===");
+  match (input.parse(rows)) {
+    .(problem: input.Fault) { out.line("Rejected, " ++ problem.>input.Fault.get) };
+    .(show: input.Show) { process(show) };
+  };
+}

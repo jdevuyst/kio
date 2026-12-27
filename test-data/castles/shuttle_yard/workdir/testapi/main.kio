@@ -1,0 +1,24 @@
+mod testapi/main;
+
+import macros/match { macro match }
+import testapi/io { fn print }
+import yard/dispatch { fn run }
+import yard/input { fn read_train }
+import yard/timetable { type Train }
+
+pub fn main() {
+  match (read_train()) {
+    .(a: Train) {
+      match (read_train()) {
+        .(b: Train) {
+          match (read_train()) {
+            .(c: Train) { run(a, b, c) };
+            .() { print("Invalid train 3\n") };
+          };
+        };
+        .() { print("Invalid train 2\n") };
+      };
+    };
+    .() { print("Invalid train 1\n") };
+  };
+}

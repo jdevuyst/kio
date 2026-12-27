@@ -1,0 +1,82 @@
+mod ledger;
+
+import cue as c;
+import list/core { type List; fn cons; fn nil; fn uncons }
+import list/list as lists;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32; fn leq_i32; fn lt_i32; fn sub_i32 }
+
+pub type Call = { Team: String; First: I32; Last: I32; Work: I32; Idle: I32; Sequence: c.Names };
+
+fn add_team(seen: c.Names, team: String) -> c.Names {
+  if (c.contains(seen, team)) { seen } else { cons(team, seen) };
+}
+
+fn teams(plan: c.Plan) -> c.Names {
+  let rev =
+    lists.foldl (
+      , .(seen, slot) { lists.foldl(add_team, seen, c.crews(c.task(slot))) }
+      , nil[String]
+      , plan
+      );
+  lists.reverse(rev);
+}
+
+fn summarize(team: String, plan: c.Plan, acc: List[Call]) -> List[Call] {
+  let assigned = lists.filter(.(slot) { c.contains(c.crews(c.task(slot)), team) }, plan);
+  match (uncons(assigned)) {
+    .(first: c.Slot, _rest: c.Plan) {
+      let start = c.start(first);
+      let end = c.end_time(assigned);
+      let minutes =
+        lists.foldl(.(total, slot) { add_i32(total, c.duration(c.task(slot))) }, 0[I32], assigned);
+      let idle = sub_i32(sub_i32(end, start), minutes);
+      let names = lists.map(.(slot) { c.label(c.task(slot)) }, assigned);
+      cons (
+        , (
+            , Team.mk(team)
+            , First.mk(start)
+            , Last.mk(end)
+            , Work.mk(minutes)
+            , Idle.mk(idle)
+            , Sequence.mk(names)
+            )
+        , acc
+        );
+    };
+    .() { acc };
+  };
+}
+
+pub fn calls(plan: c.Plan) -> List[Call] {
+  lists.foldr(.(team, acc) { summarize(team, plan, acc) }, nil[_], teams(plan));
+}
+
+fn demand(plan: c.Plan, time: I32) -> I32 {
+  lists.foldl (
+    , .(count, slot) {
+        if (leq_i32(c.start(slot), time) && lt_i32(time, c.finish(slot))) {
+          add_i32(count, lists.length(c.crews(c.task(slot))));
+        } else {
+          count;
+        };
+      }
+    , 0
+    , plan
+    );
+}
+
+pub fn peak(plan: c.Plan) -> I32 & I32 {
+  lists.foldl (
+    , .(best, slot) {
+        let .(count, _) = best;
+        let time = c.start(slot);
+        let needed = demand(plan, time);
+        if (lt_i32(count, needed)) { (needed, time) } else { best };
+      }
+    , (0, 0)
+    , plan
+    );
+}

@@ -64,8 +64,10 @@ pub fn main() {
   emit(option_unwrap_or_lazy(option_receiver(o.some(5[I32])), value_factory(5)));
   emit(option_unwrap_or_lazy(option_receiver(o.none[I32]), value_factory(5)));
   let present = d.singleton(1[I32], 6[I32]);
-  emit(get_or_lazy(compare, dict_receiver(present), 1[I32], value_factory(4)));
-  emit(get_or_lazy(compare, dict_receiver(d.empty[I32][I32]), 1[I32], value_factory(4)));
+  emit(get_or_lazy((compare, dict_receiver(present), 1[I32]), value_factory(4)));
+  emit(get_or_lazy((compare, dict_receiver(d.empty[I32][I32]), 1[I32]), value_factory(4)));
+  emit(get_or_lazy (compare, dict_receiver(present), 1[I32]) { print("bad"); 0[I32] });
+  emit(get_or_lazy (compare, dict_receiver(d.empty[I32][I32]), 1[I32]) { print("B"); 8[I32] });
   emit(result_unwrap_or_lazy (result_receiver(bad)) { print("B"); 8[I32] });
   emit(option_unwrap_or_lazy (option_receiver(o.some(5[I32]))) { print("bad"); 0[I32] });
   emit(r.unwrap_or(0, r.or_else(result_receiver(good), eager_result(8))));

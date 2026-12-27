@@ -106,8 +106,9 @@ pub fn cycle_cells(s: Sheet) -> List[Addr] {
 }
 
 rec(loop) fn release(dependents: List[Addr], degs: Degs, cyc: List[Addr], ready: List[Addr]) ->
-  Degs & List[Addr]
-   {
+  & Degs
+  & List[Addr]
+  {
   match (dependents.>List.get) {
     (
       , .(d: Addr, rest: List[Addr]) {

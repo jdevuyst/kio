@@ -1,0 +1,19 @@
+East Junction (minutes after 08:00)
+Arrows show changes when North departs five minutes late.
+Flint [20,33) P1 -> P2
+Cove [6,20) P3
+Grove [20,24) P2 -> P3
+Ash [0,10) P1
+Holt [24,37) P2 -> P3
+Elm [14,28) P4
+Bay [3,16) P2
+Iris [28,34) P3 -> P1
+Dale [10,18) P1
+Jet [37,41) P2 -> P1
+Kite [33,39) P1 -> P2
+Lake [34,37) P3 -> P1
+Moor [37,45) P3
+North [18,20) P1 -> [18,25) P1
+Opal [20,23) P3 -> P5
+Booked | 4 platforms | peak of 4 at +14 (Cove, Elm, Bay, Dale) | verified
+Revised | 5 platforms | peak of 5 at +20 (Flint, Grove, Elm, North, Opal) | verified

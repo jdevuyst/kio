@@ -1,0 +1,33 @@
+Product
+  f = (x + y)^3 * (x * y - 2) = x^4y + 3x^3y^2 - 2x^3 + 3x^2y^3 - 6x^2y + xy^4 - 6xy^2 - 2y^3
+  df/dx = 3 * (x + y)^2 * (x * y - 2) + (x + y)^3 * y = 4x^3y + 9x^2y^2 - 6x^2 + 6xy^3 - 12xy + y^4 - 6y^2
+  df/dy = 3 * (x + y)^2 * (x * y - 2) + (x + y)^3 * x = x^4 + 6x^3y + 9x^2y^2 - 6x^2 + 4xy^3 - 12xy - 6y^2
+  d/dy(df/dx) = 4x^3 + 18x^2y + 18xy^2 - 12x + 4y^3 - 12y
+  d/dx(df/dy) = 4x^3 + 18x^2y + 18xy^2 - 12x + 4y^3 - 12y
+  mixed partials agree=true
+  (0, 0)  f=0  grad=(0, 0)  mixed=0  samples agree=true
+  (1, 2)  f=0  grad=(54, 27)  mixed=108  samples agree=true
+  (-2, 1)  f=4  grad=(-13, -10)  mixed=20  samples agree=true
+  (3, -1)  f=-40  grad=(-68, -36)  mixed=-28  samples agree=true
+Composition
+  f = (x * y - 2)^3 + 3 * x - y = x^3y^3 - 6x^2y^2 + 12xy + 3x - y - 8
+  df/dx = 3 * (x * y - 2)^2 * y + 3 = 3x^2y^3 - 12xy^2 + 12y + 3
+  df/dy = 3 * (x * y - 2)^2 * x - 1 = 3x^3y^2 - 12x^2y + 12x - 1
+  d/dy(df/dx) = 9x^2y^2 - 24xy + 12
+  d/dx(df/dy) = 9x^2y^2 - 24xy + 12
+  mixed partials agree=true
+  (0, 0)  f=-8  grad=(3, -1)  mixed=12  samples agree=true
+  (1, 2)  f=1  grad=(3, -1)  mixed=0  samples agree=true
+  (-2, 1)  f=-71  grad=(51, -97)  mixed=96  samples agree=true
+  (3, -1)  f=-115  grad=(-72, 224)  mixed=165  samples agree=true
+Cancellation
+  f = (x + y)^2 - x^2 - 2 * x * y - y^2 + (x - y)^0 = 1
+  df/dx = 2 * (x + y) - 2 * x - 2 * y = 0
+  df/dy = 2 * (x + y) - 2 * x - 2 * y = 0
+  d/dy(df/dx) = 0
+  d/dx(df/dy) = 0
+  mixed partials agree=true
+  (0, 0)  f=1  grad=(0, 0)  mixed=0  samples agree=true
+  (1, 2)  f=1  grad=(0, 0)  mixed=0  samples agree=true
+  (-2, 1)  f=1  grad=(0, 0)  mixed=0  samples agree=true
+  (3, -1)  f=1  grad=(0, 0)  mixed=0  samples agree=true

@@ -1,0 +1,63 @@
+mod testapi/main;
+
+import audit as audit;
+import chart as chart;
+import coast as c;
+import lattice as g;
+import macros/control { macro if }
+import macros/row_macros { macro select }
+import numbers { op _ + _; op _ - _; op _ <= _; op _ == _ }
+import regions as r;
+import testapi { type Array; type I32 }
+import testapi/array as a;
+import testapi/fmt { fn bool_to_string; fn int_to_string as num }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat }
+
+op __ ++ _ { impl string_concat }
+
+fn header(tide: I32, size: g.Size, survey: r.Survey) {
+  let .(width, height) = size;
+  let .(cells, islands, lakes) = survey.>select { r.Area.get; r.Islands.get; r.Lakes.get };
+  print("tide " ++ num(tide) ++ "   " ++ num(width - 2) ++ "x" ++ num(height - 2));
+  print("   land=" ++ num(cells) ++ " islands=" ++ num(islands) ++ " lakes=" ++ num(lakes) ++ "\n");
+}
+
+fn shoreline(ring: c.Ring) {
+  let .((x, y), (island, water), trace) = ring;
+  let basin = if (water == -1) { "sea" } else { "lake" ++ num(-1 - water) };
+  let .(route, length, area, turn) =
+    trace.>select { c.Route.get; c.Length.get; c.Area.get; c.Turn.get };
+  print (
+    , "  island" ++ num(island) ++ "/" ++ basin ++ "  (" ++ num(x) ++ "," ++ num(y) ++ ") " ++ route
+    );
+  print("  perimeter=" ++ num(length) ++ " area=" ++ num(area) ++ " turn=" ++ num(turn) ++ "\n");
+}
+
+rec(loop) fn list_rings(rings: Array[c.Ring], i: I32) {
+  if (a.array_len(rings) <= i) {
+    ();
+  } else {
+    shoreline(a.array_get(rings, i));
+    recur list_rings(rings, i + 1);
+  };
+}
+
+fn summary(result: audit.Result) {
+  let .(length, area, euler, ok) =
+    result.>select { audit.Perimeter.get; audit.Area.get; audit.Euler.get; audit.Verified.get };
+  print("  total perimeter=" ++ num(length) ++ " area=" ++ num(area));
+  print(" euler=" ++ num(euler) ++ " verified=" ++ bool_to_string(ok) ++ "\n");
+}
+
+fn run(terrain: chart.Chart, tide: I32) {
+  let mask = chart.expose(terrain, tide);
+  let .(labels, survey) = r.survey(mask);
+  let rings = c.trace(labels);
+  header(tide, g.extent(mask), survey);
+  list_rings(rings, 0);
+  summary(audit.verify(survey, rings));
+}
+
+pub fn main() { let terrain = chart.heights(); run(terrain, 1); run(terrain, 2); run(terrain, 3) }

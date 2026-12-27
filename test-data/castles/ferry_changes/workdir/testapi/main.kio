@@ -1,0 +1,23 @@
+mod testapi/main;
+
+import input as input;
+import itinerary as itinerary;
+import macros/match { macro match }
+import testapi/io as io;
+import testapi/iter { fn loop }
+import timetable as t;
+
+rec(loop) fn serve(table: t.Schedule) {
+  match (input.query()) {
+    .(request: t.Request) { itinerary.show(table, request); recur serve(table) };
+    .(_problem: input.Invalid) { io.print("invalid request\n") };
+    .() { () };
+  };
+}
+
+pub fn main() {
+  match (input.timetable()) {
+    .(table: t.Schedule) { serve(table) };
+    .() { io.print("invalid timetable\n") };
+  };
+}

@@ -1,0 +1,113 @@
+mod helm;
+
+import chart as c;
+import macros/control { macro if; op_macro _ || .__ }
+import macros/match { macro match }
+import macros/row_macros { macro select }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as le; fn sub_i32 as sub }
+import testapi/fmt { fn int_to_string as num }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text as text;
+import umpire as u;
+
+op _ ++ __ { impl text.string_concat }
+
+pub type Tack = { Port: . } | { Starboard: . };
+
+pub fn port() -> Tack { Port.mk(()).>widen_sum }
+
+pub fn starboard() -> Tack { Starboard.mk(()).>widen_sum }
+
+fn side(tack: Tack) -> String {
+  match (tack) {
+    .(_: Port) { "P" };
+    .(_: Starboard) { "S" };
+  };
+}
+
+type Stroke = Tack -> (Tack & I32 & I32 & String);
+
+fn upwind(tack: Tack) -> Tack & I32 & I32 & String {
+  match (tack) {
+    .(_: Port) { (tack, 1, 2, "B") };
+    .(_: Starboard) { (tack, -1, 2, "B") };
+  };
+}
+
+fn downwind(tack: Tack) -> Tack & I32 & I32 & String { (tack, 0, -3, "R") }
+
+fn drift(tack: Tack) -> Tack & I32 & I32 & String { (tack, 0, 0, "H") }
+
+fn switch(tack: Tack) -> Tack & I32 & I32 & String {
+  let other =
+    match (tack) {
+      .(_: Port) { starboard() };
+      .(_: Starboard) { port() };
+    };
+  (other, 0, 0, "T");
+}
+
+pub type Boat = c.Point & Tack & I32 & u.Log;
+
+pub type Plan = (c.Course & Boat) -> Boat;
+
+fn position(point: c.Point) -> String { let .(x, y) = point; "(" ++ num(x) ++ "," ++ num(y) ++ ")" }
+
+rec(loop) fn sail(course: c.Course, boat: Boat, order: Stroke, remaining: I32) -> Boat {
+  let .(origin, tack, elapsed, log) = boat;
+  if (le(remaining, 0) || u.done(log)) {
+    boat;
+  } else {
+    let .(x, y) = origin;
+    let tick = add(elapsed, 1);
+    let wind = course.>select { c.Wind.get };
+    let push = wind(tick, y);
+    let .(new_tack, dx, dy, code) = order(tack);
+    let destination = (add(x, add(dx, push)), add(y, dy));
+    print (
+      , "  "
+          ++ num(tick)
+          ++ " "
+          ++ code
+          ++ side(new_tack)
+          ++ " wind="
+          ++ num(push)
+          ++ " "
+          ++ position(destination)
+      );
+    let updated = u.judge(course, (origin, destination, tick), log);
+    print("\n");
+    recur sail(course, (destination, new_tack, tick, updated), order, sub(remaining, 1));
+  };
+}
+
+fn repeat(order: Stroke, ticks: I32) -> Plan {
+  .(course, boat) { sail(course, boat, order, ticks) };
+}
+
+pub fn beat(ticks: I32) -> Plan { repeat(upwind, ticks) }
+
+pub fn run(ticks: I32) -> Plan { repeat(downwind, ticks) }
+
+pub fn hold() -> Plan { repeat(drift, 1) }
+
+pub fn tack() -> Plan { repeat(switch, 1) }
+
+pub fn followed_by(first: Plan, second: Plan) -> Plan {
+  .(course, boat) { second(course, first(course, boat)) };
+}
+
+pub op __ >> _ { impl followed_by }
+
+pub type Entry = I32 & Tack & Plan;
+
+pub fn race(course: c.Course, name: String, entry: Entry) -> u.Log {
+  let .(x, tack, orders) = entry;
+  let .(origin: c.Point) = (x, -1);
+  print(name ++ " " ++ position(origin) ++ "\n");
+  let .(_, _, _, log) = orders(course, (origin, tack, 0, u.ready()));
+  log;
+}

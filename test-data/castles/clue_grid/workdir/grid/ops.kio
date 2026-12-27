@@ -1,0 +1,19 @@
+mod grid/ops;
+
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import testapi { type Bool; type I32 }
+import testapi/arith as arith;
+
+pub op _ + _ { impl arith.add_i32 }
+
+pub op _ - _ { impl arith.sub_i32 }
+
+pub op _ * _ { impl arith.mul_i32 }
+
+pub op _ <= _ { impl arith.leq_i32 }
+
+pub fn equal(x: I32, y: I32) -> Bool { (x <= y) && (y <= x) }
+
+pub fn same(x: Bool, y: Bool) -> Bool {
+  if (x) { y } else { not(y) };
+}

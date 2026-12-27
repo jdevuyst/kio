@@ -1,0 +1,74 @@
+mod sets;
+
+import indices as ix;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import testapi { type Array; type Bool; type I32 }
+import testapi/arith { fn add_i32 }
+import testapi/array {
+  fn array_get as get;
+  fn array_len as size;
+  fn array_make_empty;
+  fn array_make_filled;
+  fn array_push as push;
+  fn array_set as put;
+}
+
+pub type Set = Array[Bool];
+
+pub type Table = Array[Set];
+
+pub fn empty(n: I32) -> Set { array_make_filled(n, .f) }
+
+pub fn insert(s: Set, i: I32) { put(s, i, .t) }
+
+pub fn singleton(n: I32, i: I32) -> Set { let s = empty(n); insert(s, i); s }
+
+pub fn table(n: I32) -> Table {
+  let rows = array_make_empty[Set]();
+  ix.each(n, .(_i) { push(rows, empty(n)) });
+  rows;
+}
+
+pub fn members(s: Set, visit: I32 -> .) {
+  ix.each (
+    , size(s)
+    , .(i) {
+        if (get(s, i)) { visit(i) } else { () };
+      }
+    );
+}
+
+pub fn exists(s: Set, test: I32 -> Bool) -> Bool {
+  ix.any(size(s), .(i) { get(s, i) && test(i) });
+}
+
+pub fn count(s: Set) -> I32 {
+  ix.fold (
+    , size(s)
+    , 0
+    , .(n, i) {
+        if (get(s, i)) { add_i32(n, 1) } else { n };
+      }
+    );
+}
+
+pub fn intersect(target: Set, source: Set) {
+  members(target, .(i) { put(target, i, get(source, i)) });
+}
+
+pub fn equal(a: Set, b: Set) -> Bool {
+  not (
+    , ix.any (
+        , size(a)
+        , .(i) {
+            if (get(a, i)) { not(get(b, i)) } else { get(b, i) };
+          }
+        )
+    );
+}
+
+pub fn stack(s: Set) -> Array[I32] {
+  let items = array_make_empty[I32]();
+  members(s, .(i) { push(items, i) });
+  items;
+}

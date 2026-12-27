@@ -7,7 +7,6 @@ mod poc;
 
 pub struct MacroSources {
     pub(crate) common: Vec<(String, String)>,
-    pub(crate) sequence: String,
 }
 
 impl MacroSources {
@@ -23,14 +22,13 @@ impl MacroSources {
             "algebraic_macros.kio",
             "match.kio",
             "row_macros.kio",
+            "types.kio",
             "control.kio",
+            "sequence.kio",
         ] {
             common.push((format!("workdir/{name}"), load(name)?));
         }
-        Ok(Self {
-            common,
-            sequence: load("sequence.kio")?,
-        })
+        Ok(Self { common })
     }
 }
 

@@ -1,0 +1,1619 @@
+/// Pattern-matching macro that lowers tuple clauses over product and sum spines into explicit dispatch.
+mod optics/macros/match;
+
+import __intrinsics__;
+
+import __comptime__;
+import optics/macros/macro_util {
+  type Dnf_branch;
+  type Dnf_branch_list;
+  type Macro_result;
+  type Slot;
+  type Slot_list;
+  type Type_list;
+  type Type_take;
+  fn build_product_from_slots;
+  fn dnf_branch_slots;
+  fn dnf_branches;
+  fn dnf_eliminate;
+  fn err;
+  fn finish_macro_result;
+  fn materialize_dnf_branch;
+  fn ok;
+  fn pick_first_slot;
+  fn product_slots;
+  fn product_spine;
+  fn right_fold_product;
+  fn slot_cons;
+  fn slot_nil;
+  fn slot_term;
+  fn slot_type;
+  fn take_first_type_matching;
+  fn type_append;
+  fn type_cons;
+  fn type_multiset_contains_all;
+  fn type_nil;
+  fn type_prepend_reverse;
+  fn type_reverse;
+}
+import optics/macros/spine_macros { fn fit_accepts; fn fit_or_raw }
+
+type Type_result = __Type__ | __Diagnostic_text__;
+
+type Type_pair = __Type__ & __Type__;
+
+type Function_view = __Type__ & __Type__;
+
+type Forall_view = __Type_var__ & __Type_arity__ & __Type__;
+
+type Type_view_tail7 = __Type_name__;
+
+type Type_view_tail6 = __Type_var__ | Type_view_tail7;
+
+type Type_view_tail5 = Forall_view | Type_view_tail6;
+
+type Type_view_tail4 = Function_view | Type_view_tail5;
+
+type Type_view_tail3 = Type_pair | Type_view_tail4;
+
+type Type_view_tail2 = Type_pair | Type_view_tail3;
+
+type Type_view_tail1 = . | Type_view_tail2;
+
+type Maybe_function_view = Function_view | .;
+
+type Maybe_forall_view = Forall_view | .;
+
+pure fn type_result_ok(_ct: __Comptime__, typ: __Type__) -> Type_result {
+  __left__[__Type__][__Diagnostic_text__](typ);
+}
+
+pure fn type_result_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Type_result {
+  __right__[__Type__][__Diagnostic_text__](message);
+}
+
+pure fn some_function_view(_ct: __Comptime__, view: Function_view) -> Maybe_function_view {
+  __left__[Function_view][.](view);
+}
+
+pure fn no_function_view(_ct: __Comptime__) -> Maybe_function_view {
+  __right__[Function_view][.](());
+}
+
+pure fn function_view(ct: __Comptime__, typ: __Type__) -> Maybe_function_view {
+  __either__[.][Type_view_tail1][Maybe_function_view] (
+    , __type_view__(ct, typ)
+    , .(_unit: .) -> Maybe_function_view { no_function_view(ct) }
+    , .(tail1: Type_view_tail1) -> Maybe_function_view {
+        __either__[.][Type_view_tail2][Maybe_function_view] (
+          , tail1
+          , .(_bottom: .) -> Maybe_function_view { no_function_view(ct) }
+          , .(tail2: Type_view_tail2) -> Maybe_function_view {
+              __either__[Type_pair][Type_view_tail3][Maybe_function_view] (
+                , tail2
+                , .(_product: Type_pair) -> Maybe_function_view { no_function_view(ct) }
+                , .(tail3: Type_view_tail3) -> Maybe_function_view {
+                    __either__[Type_pair][Type_view_tail4][Maybe_function_view] (
+                      , tail3
+                      , .(_sum: Type_pair) -> Maybe_function_view { no_function_view(ct) }
+                      , .(tail4: Type_view_tail4) -> Maybe_function_view {
+                          __either__[Function_view][Type_view_tail5][Maybe_function_view] (
+                            , tail4
+                            , .(view: Function_view) -> Maybe_function_view {
+                                some_function_view(ct, view);
+                              }
+                            , .(_tail5: Type_view_tail5) -> Maybe_function_view {
+                                no_function_view(ct);
+                              }
+                            );
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn some_forall_view(_ct: __Comptime__, view: Forall_view) -> Maybe_forall_view {
+  __left__[Forall_view][.](view);
+}
+
+pure fn no_forall_view(_ct: __Comptime__) -> Maybe_forall_view { __right__[Forall_view][.](()) }
+
+pure fn forall_view(ct: __Comptime__, typ: __Type__) -> Maybe_forall_view {
+  __either__[.][Type_view_tail1][Maybe_forall_view] (
+    , __type_view__(ct, typ)
+    , .(_unit: .) -> Maybe_forall_view { no_forall_view(ct) }
+    , .(tail1: Type_view_tail1) -> Maybe_forall_view {
+        __either__[.][Type_view_tail2][Maybe_forall_view] (
+          , tail1
+          , .(_bottom: .) -> Maybe_forall_view { no_forall_view(ct) }
+          , .(tail2: Type_view_tail2) -> Maybe_forall_view {
+              __either__[Type_pair][Type_view_tail3][Maybe_forall_view] (
+                , tail2
+                , .(_product: Type_pair) -> Maybe_forall_view { no_forall_view(ct) }
+                , .(tail3: Type_view_tail3) -> Maybe_forall_view {
+                    __either__[Type_pair][Type_view_tail4][Maybe_forall_view] (
+                      , tail3
+                      , .(_sum: Type_pair) -> Maybe_forall_view { no_forall_view(ct) }
+                      , .(tail4: Type_view_tail4) -> Maybe_forall_view {
+                          __either__[Function_view][Type_view_tail5][Maybe_forall_view] (
+                            , tail4
+                            , .(_function: Function_view) -> Maybe_forall_view {
+                                no_forall_view(ct);
+                              }
+                            , .(tail5: Type_view_tail5) -> Maybe_forall_view {
+                                __either__[Forall_view][Type_view_tail6][Maybe_forall_view] (
+                                  , tail5
+                                  , .(view: Forall_view) -> Maybe_forall_view {
+                                      some_forall_view(ct, view);
+                                    }
+                                  , .(_tail6: Type_view_tail6) -> Maybe_forall_view {
+                                      no_forall_view(ct);
+                                    }
+                                  );
+                              }
+                            );
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn function_view_result(_ct: __Comptime__, view: Function_view) -> __Type__ {
+  __snd__[__Type__][__Type__](view);
+}
+
+pure fn function_view_param(_ct: __Comptime__, view: Function_view) -> __Type__ {
+  __fst__[__Type__][__Type__](view);
+}
+
+type Dnf_to_type_state = Type_list;
+
+type Dnf_to_type_next = Dnf_branch_list & Dnf_to_type_state;
+
+type Dnf_to_type_step = Type_list | Dnf_to_type_next;
+
+pure fn dnf_branches_as_types(ct: __Comptime__, branches: Dnf_branch_list) -> Type_list {
+  __structural_recur__(ct)[Dnf_branch_list][Dnf_to_type_state][Type_list] (
+    , branches
+    , type_nil()
+    , .(
+        , loop_recur: (Dnf_branch_list & Dnf_to_type_state) -> Type_list
+        , loop_fuel: Dnf_branch_list
+        , loop_state: Dnf_to_type_state
+        ) -> Type_list {
+        let loop_step_fn =
+          .(fuel: Dnf_branch_list, acc_rev: Dnf_to_type_state) -> Dnf_to_type_step {
+            __either__[.][Dnf_branch & Dnf_branch_list][Dnf_to_type_step] (
+              , Type_list.get(fuel)
+              , .(_done: .) -> Dnf_to_type_step {
+                  __left__[Type_list][Dnf_to_type_next] (
+                    , type_prepend_reverse(ct, acc_rev, type_nil())
+                    );
+                }
+              , .(cell: Dnf_branch & Dnf_branch_list) -> Dnf_to_type_step {
+                  __right__[Type_list][Dnf_to_type_next] (
+                    , (
+                        , __snd__[Dnf_branch][Dnf_branch_list](cell)
+                        , type_cons(ct, __fst__[Dnf_branch][Dnf_branch_list](cell), acc_rev)
+                        )
+                    );
+                }
+              );
+          };
+        __either__[Type_list][Dnf_branch_list & Dnf_to_type_state][Type_list] (
+          , loop_step_fn(loop_fuel, loop_state)
+          , .(loop_done: Type_list) -> Type_list { loop_done }
+          , .(loop_next: Dnf_branch_list & Dnf_to_type_state) -> Type_list {
+              loop_recur (
+                , __fst__[Dnf_branch_list][Dnf_to_type_state](loop_next)
+                , __snd__[Dnf_branch_list][Dnf_to_type_state](loop_next)
+                );
+            }
+          );
+      }
+    );
+}
+
+type Projection = __Checked_term__ -> __Checked_term__;
+
+type Maybe_projection = Projection | .;
+
+type Gather = (__Checked_term__ & Slot_list) -> Slot_list;
+
+type Build = Slot_list -> (__Checked_term__ & Slot_list);
+
+type Select = __Type__ -> __Type__;
+
+type Branch = Type_list & Gather & Build & Select;
+
+// The original structural path still exists in an instantiated parameter.
+// A binder can add structure below that path.
+pure fn children(ct: __Comptime__, typ: __Type__) -> Type_pair {
+  let absent = .() { (typ, typ) };
+  __either__ (
+    , __type_view__(ct, typ)
+    , absent
+    , .(one: Type_view_tail1) {
+        __either__ (
+          , one
+          , absent
+          , .(two: Type_view_tail2) {
+              __either__ (
+                , two
+                , .(pair: Type_pair) { pair }
+                , .(three: Type_view_tail3) {
+                    __either__ (
+                      , three
+                      , .(pair: Type_pair) { pair }
+                      , .(_: Type_view_tail4) { absent() }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+type Visit[R] = Branch -> R;
+
+type Branches[R] = Visit[R] -> R;
+
+pure fn miss() -> Maybe_projection { __right__[Projection][.](()) }
+
+pure fn is_unit(ct: __Comptime__, typ: __Type__) -> Comptime_bool {
+  __either__(__type_view__(ct, typ), .() { __.t__(ct) }, .(_: Type_view_tail1) { __.f__(ct) });
+}
+
+pure fn branch_product(ct: __Comptime__, a: __Type__, b: __Type__) -> __Type__ {
+  __comptime_if_then_else__(ct) (
+    , is_unit(ct, a)
+    , .() { b }
+    , .() {
+        __comptime_if_then_else__(ct)(is_unit(ct, b), .() { a }, .() { __type_product__(ct, a, b) });
+      }
+    );
+}
+
+pure fn product_branches[R](ct: __Comptime__, typ: __Type__, left: Branches[R], right: Branches[R]) -> Branches[R] {
+  .(visit: Visit[R]) {
+    left (
+      , .(xs: Type_list, read_x: Gather, build_x: Build, select_x: Select) {
+          right (
+            , .(ys: Type_list, read_y: Gather, build_y: Build, select_y: Select) {
+                visit (
+                  , type_append(ct, xs, ys)
+                  , .(value: __Checked_term__, tail: Slot_list) {
+                      read_x (
+                        , __intrinsic_fst__(ct, typ, value)
+                        , read_y(__intrinsic_snd__(ct, typ, value), tail)
+                        );
+                    }
+                  , .(slots: Slot_list) {
+                      let .(x, rest) = build_x(slots);
+                      let .(y, more) = build_y(rest);
+                      (__intrinsic_pair__(ct, x, y), more);
+                    }
+                  , .(concrete: __Type__) {
+                      let .(a, b) = children(ct, concrete);
+                      branch_product(ct, select_x(a), select_y(b));
+                    }
+                  );
+              }
+            );
+        }
+      );
+  };
+}
+
+pure fn injected[R](visit: Visit[R], inject: Projection, descend: Select) -> Visit[R] {
+  .(types: Type_list, read: Gather, build: Build, select: Select) {
+    visit (
+      , types
+      , read
+      , .(slots: Slot_list) { let .(value, rest) = build(slots); (inject(value), rest) }
+      , .(concrete: __Type__) { select(descend(concrete)) }
+      );
+  };
+}
+
+pure fn sum_branches[R] (
+  , fallback: (R & (. -> R)) -> R
+  , ct: __Comptime__
+  , typ: __Type__
+  , left: Branches[R]
+  , right: Branches[R]
+  ) -> Branches[R] {
+  .(visit: Visit[R]) {
+    let first =
+      left (
+        , injected (
+            , visit
+            , .(v: __Checked_term__) { __intrinsic_left__(ct, typ, v) }
+            , .(v: __Type__) { __fst__(children(ct, v)) }
+            )
+        );
+    fallback (
+      , first
+      , .() {
+          right (
+            , injected (
+                , visit
+                , .(v: __Checked_term__) { __intrinsic_right__(ct, typ, v) }
+                , .(v: __Type__) { __snd__(children(ct, v)) }
+                )
+            );
+        }
+      );
+  };
+}
+
+pure fn atom_branch[R](ct: __Comptime__, typ: __Type__) -> Branches[R] {
+  .(visit: Visit[R]) {
+    visit (
+      , type_cons(ct, typ, type_nil())
+      , .(value: __Checked_term__, tail: Slot_list) { slot_cons(ct, (typ, value), tail) }
+      , .(slots: Slot_list) {
+          __either__ (
+            , Slot_list.get(slots)
+            , .() { (__macro_error__(ct, __"match branch is missing a factor"__(ct)), slots) }
+            , .(slot: Slot, rest: Slot_list) { (slot_term(ct, slot), rest) }
+            );
+        }
+      , .(concrete: __Type__) { concrete }
+      );
+  };
+}
+
+// Each target choice carries the constructor that rebuilds it. A source
+// branch has already been selected by sum elimination and only reads products.
+pure fn branches[R](empty: . -> R, fallback: (R & (. -> R)) -> R, ct: __Comptime__, typ: __Type__) -> Branches[R] {
+  __structural_recur__(ct)[__Type__][.][Branches[R]] (
+    , typ
+    , ()
+    , .(again: (__Type__ & .) -> Branches[R], head: __Type__, _: .) {
+        __either__ (
+          , __type_view__(ct, head)
+          , .() {
+              .(visit: Visit[R]) {
+                visit (
+                  , type_nil()
+                  , .(_: __Checked_term__, tail: Slot_list) { tail }
+                  , .(slots: Slot_list) { (__term_unit__(ct), slots) }
+                  , .(concrete: __Type__) { concrete }
+                  );
+              };
+            }
+          , .(a: Type_view_tail1) {
+              __either__ (
+                , a
+                , .() {
+                    .(_: Visit[R]) { empty() };
+                  }
+                , .(b: Type_view_tail2) {
+                    __either__ (
+                      , b
+                      , .(x: __Type__, y: __Type__) {
+                          product_branches(ct, head, again(x, ()), again(y, ()));
+                        }
+                      , .(c: Type_view_tail3) {
+                          __either__ (
+                            , c
+                            , .(x: __Type__, y: __Type__) {
+                                sum_branches(fallback, ct, head, again(x, ()), again(y, ()));
+                              }
+                            , .(_: Type_view_tail4) { atom_branch(ct, head) }
+                            );
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn projections(ct: __Comptime__, typ: __Type__) -> Branches[Maybe_projection] {
+  branches[Maybe_projection] (
+    , miss
+    , .(first: Maybe_projection, later: . -> Maybe_projection) {
+        __either__(first, .(_: Projection) { first }, later);
+      }
+    , ct
+    , typ
+    );
+}
+
+pure fn projection(ct: __Comptime__, source: __Type__, target: __Type__) -> Maybe_projection {
+  __comptime_if_then_else__(ct) (
+    , __type_equal__(ct, source, target)
+    , .() {
+        __left__[Projection][.](.(x: __Checked_term__) { x });
+      }
+    , .() {
+        projections(ct, source) (
+          , .(available: Type_list, gather: Gather, _: Build, _: Select) {
+              projections(ct, target) (
+                , .(wanted: Type_list, _: Gather, build: Build, _: Select) {
+                    __comptime_if_then_else__(ct) (
+                      , type_multiset_contains_all(ct, wanted, available)
+                      , .() {
+                          __left__[Projection][.] (
+                            , .(value: __Checked_term__) {
+                                let packet =
+                                  finish_macro_result (
+                                    , ct
+                                    , build_product_from_slots (
+                                        , ct
+                                        , wanted
+                                        , available
+                                        , gather(value, slot_nil())
+                                        , __.f__(ct)
+                                        )
+                                    );
+                                __fst__ (
+                                  , build (
+                                      , dnf_branch_slots(ct, right_fold_product(ct, wanted), packet)
+                                      )
+                                  );
+                              }
+                            );
+                        }
+                      , .() { miss() }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+type Maybe_param_branch = __Type__ | .;
+
+pure fn select_param_branch(ct: __Comptime__, arm_type: __Type__, param_type: __Type__) -> Maybe_param_branch {
+  __structural_recur__(ct)[Type_list][.][Maybe_param_branch] (
+    , dnf_branches_as_types(ct, dnf_branches(ct, param_type))
+    , ()
+    , .(recur: (Type_list & .) -> Maybe_param_branch, branches: Type_list, _state: .) -> Maybe_param_branch {
+        __either__[.][__Type__ & Type_list][Maybe_param_branch] (
+          , Type_list.get(branches)
+          , .() -> Maybe_param_branch { __right__[__Type__][.](()) }
+          , .(cell: __Type__ & Type_list) -> Maybe_param_branch {
+              let branch = __fst__[__Type__][Type_list](cell);
+              __comptime_if_then_else__(ct) (
+                , __comptime_if_then_else__(ct) (
+                    , __type_equal__(ct, branch, __type_unit__(ct))
+                    , .() -> Comptime_bool { __.t__(ct) }
+                    , .() -> Comptime_bool { fit_accepts(ct, arm_type, branch) }
+                    )
+                , .() -> Maybe_param_branch { __left__[__Type__][.](branch) }
+                , .() -> Maybe_param_branch { recur(__snd__[__Type__][Type_list](cell), ()) }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn fits_param(ct: __Comptime__, arm_type: __Type__, param_type: __Type__) -> Comptime_bool {
+  __comptime_if_then_else__(ct) (
+    , __type_equal__(ct, param_type, __type_unit__(ct))
+    , .() -> Comptime_bool { __.t__(ct) }
+    , .() -> Comptime_bool {
+        __comptime_if_then_else__(ct) (
+          , fit_accepts(ct, arm_type, param_type)
+          , .() -> Comptime_bool { __.t__(ct) }
+          , .() -> Comptime_bool {
+              __either__[__Type__][.][Comptime_bool] (
+                , select_param_branch(ct, arm_type, param_type)
+                , .(_branch: __Type__) -> Comptime_bool { __.t__(ct) }
+                , .() -> Comptime_bool { __.f__(ct) }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn param_accepts_branch(ct: __Comptime__, arm_type: __Type__, param_type: __Type__) -> Comptime_bool {
+  __either__ (
+    , projection(ct, arm_type, param_type)
+    , .(_: Projection) { __.t__(ct) }
+    , .() { fits_param(ct, arm_type, param_type) }
+    );
+}
+
+pure fn clause_body_type(ct: __Comptime__, clause_type: __Type__) -> __Type__ {
+  __snd__[.][__Type__] (
+    , __type_forall_prefix_fold__(ct)[.] (
+        , clause_type
+        , ()
+        , .(_state: ., _binder: __Type_var__) { () }
+        )
+    );
+}
+
+pure fn clause_param_type(ct: __Comptime__, clause_type: __Type__) -> Type_result {
+  __either__[Function_view][.][Type_result] (
+    , function_view(ct, clause_body_type(ct, clause_type))
+    , .(view: Function_view) -> Type_result { type_result_ok(ct, function_view_param(ct, view)) }
+    , .() -> Type_result { type_result_err(ct, __"match clause is not a function"__(ct)) }
+    );
+}
+
+pure fn clause_return_type(ct: __Comptime__, clause_type: __Type__) -> Type_result {
+  __either__[Function_view][.][Type_result] (
+    , function_view(ct, clause_body_type(ct, clause_type))
+    , .(view: Function_view) -> Type_result { type_result_ok(ct, function_view_result(ct, view)) }
+    , .() -> Type_result { type_result_err(ct, __"match clause is not a function"__(ct)) }
+    );
+}
+
+type Clause_specialize_tail = . | __Diagnostic_text__;
+
+type Clause_specialize_result = Slot | Clause_specialize_tail;
+
+pure fn specialize_clause_exact(ct: __Comptime__, clause: Slot, pattern: __Type__, target: __Type__) -> Clause_specialize_result {
+  __either__[__Checked_term__][Clause_specialize_tail][Clause_specialize_result] (
+    , __term_specialize__(ct, slot_term(ct, clause), pattern, target)
+    , .(specialized: __Checked_term__) -> Clause_specialize_result {
+        __left__[Slot][Clause_specialize_tail]((__term_type__(ct, specialized), specialized));
+      }
+    , .(tail: Clause_specialize_tail) -> Clause_specialize_result {
+        __right__[Slot][Clause_specialize_tail](tail);
+      }
+    );
+}
+
+pure fn specialize_miss() -> Clause_specialize_result {
+  __right__[Slot][Clause_specialize_tail](__left__[.][__Diagnostic_text__](()));
+}
+
+pure fn or_else(attempt: Clause_specialize_result, retry: . -> Clause_specialize_result) -> Clause_specialize_result {
+  __either__ (
+    , attempt
+    , .(_: Slot) { attempt }
+    , .(tail: Clause_specialize_tail) {
+        __either__(tail, retry, .(_: __Diagnostic_text__) { attempt });
+      }
+    );
+}
+
+pure fn reversed_factors(ct: __Comptime__, branch: __Type__) -> Type_list {
+  __structural_recur__(ct)[__Type__][Type_list][Type_list] (
+    , branch
+    , type_nil()
+    , .(again: (__Type__ & Type_list) -> Type_list, current: __Type__, reversed: Type_list) {
+        __comptime_if_then_else__(ct) (
+          , __type_is_product_root__(ct, current)
+          , .() {
+              __type_product_spine_fold__(ct)[Type_list] (
+                , current
+                , reversed
+                , .(acc: Type_list, v: __Type__) { again(v, acc) }
+                );
+            }
+          , .() { type_cons(ct, current, reversed) }
+          );
+      }
+    );
+}
+
+pure fn choose_factor (
+  , ct: __Comptime__
+  , available: Type_list
+  , choose: (__Type__ & Type_list) -> Clause_specialize_result
+  ) -> Clause_specialize_result {
+  __structural_recur__(ct)[Type_list][Type_list][Clause_specialize_result] (
+    , available
+    , type_nil()
+    , .(
+        , again: (Type_list & Type_list) -> Clause_specialize_result
+        , candidates: Type_list
+        , earlier: Type_list
+        ) {
+        __either__ (
+          , Type_list.get(candidates)
+          , .() { specialize_miss() }
+          , .(candidate: __Type__, later: Type_list) {
+              let retry = .() { again(later, type_cons(ct, candidate, earlier)) };
+              __either__ (
+                , take_first_type_matching(ct, candidate, earlier)
+                , .(_: Type_take) { retry() }
+                , .() {
+                    or_else(choose(candidate, type_prepend_reverse(ct, earlier, later)), retry);
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn variable_head(ct: __Comptime__, typ: __Type__) -> Comptime_bool {
+  let no = .() { __.f__(ct) };
+  __either__ (
+    , __type_view__(ct, typ)
+    , no
+    , .(a: Type_view_tail1) {
+        __either__ (
+          , a
+          , no
+          , .(b: Type_view_tail2) {
+              __either__ (
+                , b
+                , .(_: Type_pair) { no() }
+                , .(c: Type_view_tail3) {
+                    __either__ (
+                      , c
+                      , .(_: Type_pair) { no() }
+                      , .(d: Type_view_tail4) {
+                          __either__ (
+                            , d
+                            , .(_: Function_view) { no() }
+                            , .(e: Type_view_tail5) {
+                                __either__ (
+                                  , e
+                                  , .(_: Forall_view) { no() }
+                                  , .(f: Type_view_tail6) {
+                                      __either__ (
+                                        , f
+                                        , .(_: __Type_var__) { __.t__(ct) }
+                                        , .(_: Type_view_tail7) { no() }
+                                        );
+                                    }
+                                  );
+                              }
+                            );
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+// A rigid slot with no possible source cannot gain one by permuting the others.
+pure fn possible_slots(ct: __Comptime__, clause: Slot, wanted: Type_list, available: Type_list) -> Comptime_bool {
+  __structural_recur__(ct)[Type_list][.][Comptime_bool] (
+    , wanted
+    , ()
+    , .(again: (Type_list & .) -> Comptime_bool, pending: Type_list, _: .) {
+        __either__ (
+          , Type_list.get(pending)
+          , .() { __.t__(ct) }
+          , .(needed: __Type__, rest: Type_list) {
+              let next = .() { again(rest, ()) };
+              __comptime_if_then_else__(ct) (
+                , variable_head(ct, needed)
+                , next
+                , .() {
+                    __either__ (
+                      , choose_factor (
+                          , ct
+                          , available
+                          , .(candidate: __Type__, _: Type_list) {
+                              specialize_clause_exact(ct, clause, needed, candidate);
+                            }
+                          )
+                      , .(_: Slot) { next() }
+                      , .(tail: Clause_specialize_tail) {
+                          __either__(tail, .() { __.f__(ct) }, .(_: __Diagnostic_text__) { next() });
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn can_project(ct: __Comptime__, source: __Type__, select: Select, specialized: Slot) -> Comptime_bool {
+  __either__ (
+    , clause_param_type(ct, slot_type(ct, specialized))
+    , .(param: __Type__) {
+        __either__ (
+          , projection(ct, source, select(param))
+          , .(_: Projection) { __.t__(ct) }
+          , .() { __.f__(ct) }
+          );
+      }
+    , .(_: __Diagnostic_text__) { __.f__(ct) }
+    );
+}
+
+// A successful prefix determines every binder. The full parameter must be
+// reconstructible even if a later slot then expands to several factors.
+pure fn specialize_projection (
+  , ct: __Comptime__
+  , clause: Slot
+  , wanted: Type_list
+  , select: Select
+  , source: __Type__
+  , defer: Comptime_bool
+  ) -> Clause_specialize_result {
+  let available = type_reverse(ct, reversed_factors(ct, source));
+  __comptime_if_then_else__(ct) (
+    , possible_slots(ct, clause, wanted, available)
+    , .() {
+        __structural_recur__(ct)[Type_list][Type_list & Type_list & Type_list][Clause_specialize_result] (
+          , wanted
+          , (available, type_nil(), type_nil())
+          , .(
+              , again: (Type_list & Type_list & Type_list & Type_list) -> Clause_specialize_result
+              , pending: Type_list
+              , (unused: Type_list, prefix: Type_list, chosen: Type_list)
+              ) {
+              __either__ (
+                , Type_list.get(pending)
+                , .() { specialize_miss() }
+                , .(needed: __Type__, rest: Type_list) {
+                    let demands = type_cons(ct, needed, prefix);
+                    let expected = right_fold_product(ct, demands);
+                    let take =
+                      .() {
+                        choose_factor (
+                          , ct
+                          , unused
+                          , .(candidate: __Type__, left: Type_list) {
+                              let actual = type_cons(ct, candidate, chosen);
+                              let attempt =
+                                specialize_clause_exact (
+                                  , ct
+                                  , clause
+                                  , expected
+                                  , right_fold_product(ct, actual)
+                                  );
+                              let next = .() { again(rest, left, demands, actual) };
+                              __either__ (
+                                , attempt
+                                , .(specialized: Slot) {
+                                    __comptime_if_then_else__(ct) (
+                                      , can_project(ct, source, select, specialized)
+                                      , .() { attempt }
+                                      , .() { specialize_miss() }
+                                      );
+                                  }
+                                , .(tail: Clause_specialize_tail) {
+                                    __either__ (
+                                      , tail
+                                      , .() { specialize_miss() }
+                                      , .(_: __Diagnostic_text__) {
+                                          __either__ (
+                                            , Type_list.get(rest)
+                                            , .() {
+                                                __comptime_if_then_else__(ct) (
+                                                  , defer
+                                                  , .() { specialize_miss() }
+                                                  , .() { attempt }
+                                                  );
+                                              }
+                                            , .(_: __Type__ & Type_list) { next() }
+                                            );
+                                        }
+                                      );
+                                  }
+                                );
+                            }
+                          );
+                      };
+                    __comptime_if_then_else__(ct) (
+                      , defer
+                      , .() {
+                          __comptime_if_then_else__(ct) (
+                            , variable_head(ct, needed)
+                            , .() { or_else(again(rest, unused, prefix, chosen), take) }
+                            , take
+                            );
+                        }
+                      , take
+                      );
+                  }
+                );
+            }
+          );
+      }
+    , .() { specialize_miss() }
+    );
+}
+
+pure fn first_specialization (
+  , ct: __Comptime__
+  , branches: Type_list
+  , attempt: __Type__ -> Clause_specialize_result
+  ) -> Clause_specialize_result {
+  __structural_recur__(ct)[Type_list][.][Clause_specialize_result] (
+    , branches
+    , ()
+    , .(recur: (Type_list & .) -> Clause_specialize_result, remaining: Type_list, _: .) {
+        __either__ (
+          , Type_list.get(remaining)
+          , .() { specialize_miss() }
+          , .(branch: __Type__, rest: Type_list) {
+              or_else(attempt(branch), .() { recur(rest, ()) });
+            }
+          );
+      }
+    );
+}
+
+pure fn specialize_clause(ct: __Comptime__, clause: Slot, pattern: __Type__, target: __Type__) -> Clause_specialize_result {
+  let alternatives = branches[Clause_specialize_result](specialize_miss, or_else, ct, pattern);
+  let exact =
+    .(source: __Type__) {
+      or_else (
+        , specialize_clause_exact(ct, clause, pattern, source)
+        , .() {
+            alternatives (
+              , .(_: Type_list, _: Gather, _: Build, select: Select) {
+                  specialize_clause_exact(ct, clause, select(pattern), source);
+                }
+              );
+          }
+        );
+    };
+  let projected =
+    .(defer: Comptime_bool) {
+      alternatives (
+        , .(wanted: Type_list, _: Gather, _: Build, select: Select) {
+            __comptime_if_then_else__(ct) (
+              , __type_is_product_root__(ct, select(pattern))
+              , .() { specialize_projection(ct, clause, wanted, select, target, defer) }
+              , .() { specialize_miss() }
+              );
+          }
+        );
+    };
+  or_else (
+    , exact(target)
+    , .() {
+        or_else (
+          , __comptime_if_then_else__(ct) (
+              , __type_is_product_root__(ct, target)
+              , .() {
+                  first_specialization(ct, type_reverse(ct, reversed_factors(ct, target)), exact);
+                }
+              , .() { specialize_miss() }
+              )
+          , .() {
+              or_else(projected(__.f__(ct)), .() { projected(__.t__(ct)) });
+            }
+          );
+      }
+    );
+}
+
+pure fn clause_is_polymorphic(ct: __Comptime__, clause_type: __Type__) -> Comptime_bool {
+  __either__[Forall_view][.][Comptime_bool] (
+    , forall_view(ct, clause_type)
+    , .(_forall: Forall_view) -> Comptime_bool { __.t__(ct) }
+    , .() -> Comptime_bool { __.f__(ct) }
+    );
+}
+
+// The whole branch or one of its spine slots supplied the successful fit.
+type Clause_info = __Type__ & __Type__ & Slot;
+
+type Clause_result = Clause_info | __Diagnostic_text__;
+
+pure fn clause_info_slot(_ct: __Comptime__, info: Clause_info) -> Slot { __snd__(__snd__(info)) }
+
+pure fn clause_result_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Clause_result {
+  __right__[Clause_info][__Diagnostic_text__](message);
+}
+
+type Clause_select_step = Clause_result | .;
+
+pure fn clause_select_miss(_ct: __Comptime__) -> Clause_select_step {
+  __right__[Clause_result][.](());
+}
+
+pure fn selected_clause_step(arm_type: __Type__, param_type: __Type__, slot: Slot) -> Clause_select_step {
+  __left__[Clause_result][.](__left__[Clause_info][__Diagnostic_text__]((arm_type, param_type, slot)));
+}
+
+pure fn try_select_clause(ct: __Comptime__, arm_type: __Type__, clause_slot: Slot) -> Clause_select_step {
+  let clause_type = __term_type__(ct, slot_term(ct, clause_slot));
+  __either__[__Type__][__Diagnostic_text__][Clause_select_step] (
+    , clause_param_type(ct, clause_type)
+    , .(param_type: __Type__) -> Clause_select_step {
+        __comptime_if_then_else__(ct) (
+          , clause_is_polymorphic(ct, clause_type)
+          , .() -> Clause_select_step {
+              __either__[Slot][Clause_specialize_tail][Clause_select_step] (
+                , specialize_clause(ct, clause_slot, param_type, arm_type)
+                , .(specialized: Slot) -> Clause_select_step {
+                    __either__[__Type__][__Diagnostic_text__][Clause_select_step] (
+                      , clause_param_type(ct, slot_type(ct, specialized))
+                      , .(specialized_param: __Type__) -> Clause_select_step {
+                          __comptime_if_then_else__(ct) (
+                            , param_accepts_branch(ct, arm_type, specialized_param)
+                            , .() -> Clause_select_step {
+                                selected_clause_step(arm_type, specialized_param, specialized);
+                              }
+                            , .() -> Clause_select_step { clause_select_miss(ct) }
+                            );
+                        }
+                      , .(message: __Diagnostic_text__) -> Clause_select_step {
+                          __left__[Clause_result][.](clause_result_err(ct, message));
+                        }
+                      );
+                  }
+                , .(tail: Clause_specialize_tail) -> Clause_select_step {
+                    __either__[.][__Diagnostic_text__][Clause_select_step] (
+                      , tail
+                      , .(_miss: .) -> Clause_select_step { clause_select_miss(ct) }
+                      , .(message: __Diagnostic_text__) -> Clause_select_step {
+                          __left__[Clause_result][.](clause_result_err(ct, message));
+                        }
+                      );
+                  }
+                );
+            }
+          , .() -> Clause_select_step {
+              __comptime_if_then_else__(ct) (
+                , param_accepts_branch(ct, arm_type, param_type)
+                , .() -> Clause_select_step {
+                    selected_clause_step(arm_type, param_type, clause_slot);
+                  }
+                , .() -> Clause_select_step { clause_select_miss(ct) }
+                );
+            }
+          );
+      }
+    , .(_message: __Diagnostic_text__) -> Clause_select_step { clause_select_miss(ct) }
+    );
+}
+
+pure fn try_select_clause_for_branch(ct: __Comptime__, arm_type: __Type__, clause: Slot) -> Clause_select_step {
+  __either__[Clause_result][.][Clause_select_step] (
+    , try_select_clause(ct, arm_type, clause)
+    , .(result: Clause_result) -> Clause_select_step { __left__[Clause_result][.](result) }
+    , .(_miss: .) -> Clause_select_step {
+        __structural_recur__(ct)[Type_list][.][Clause_select_step] (
+          , product_spine(ct, arm_type)
+          , ()
+          , .(recur: (Type_list & .) -> Clause_select_step, factors: Type_list, _state: .) -> Clause_select_step {
+              __either__[.][__Type__ & Type_list][Clause_select_step] (
+                , Type_list.get(factors)
+                , .() -> Clause_select_step { clause_select_miss(ct) }
+                , .(cell: __Type__ & Type_list) -> Clause_select_step {
+                    __either__[Clause_result][.][Clause_select_step] (
+                      , try_select_clause(ct, __fst__[__Type__][Type_list](cell), clause)
+                      , .(result: Clause_result) -> Clause_select_step {
+                          __left__[Clause_result][.](result);
+                        }
+                      , .(_miss: .) -> Clause_select_step {
+                          recur(__snd__[__Type__][Type_list](cell), ());
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn uncovered_arm_message(ct: __Comptime__, arm: __Type__) -> __Diagnostic_text__ {
+  __diagnostic_concat__ (
+    , ct
+    , __"no match clause accepts `"__(ct)
+    , __diagnostic_concat__(ct, __type_short_name__(ct, arm), __"`"__(ct))
+    );
+}
+
+pure fn select_clause_for_branch(ct: __Comptime__, arm_type: __Type__, clauses: Slot_list) -> Clause_result {
+  __structural_recur__(ct)[Slot_list][.][Clause_result] (
+    , clauses
+    , ()
+    , .(recur: (Slot_list & .) -> Clause_result, remaining: Slot_list, _state: .) -> Clause_result {
+        __either__[.][Slot & Slot_list][Clause_result] (
+          , Slot_list.get(remaining)
+          , .() -> Clause_result { clause_result_err(ct, uncovered_arm_message(ct, arm_type)) }
+          , .(cell: Slot & Slot_list) -> Clause_result {
+              __either__[Clause_result][.][Clause_result] (
+                , try_select_clause_for_branch(ct, arm_type, __fst__[Slot][Slot_list](cell))
+                , .(result: Clause_result) -> Clause_result { result }
+                , .(_miss: .) -> Clause_result { recur(__snd__[Slot][Slot_list](cell), ()) }
+                );
+            }
+          );
+      }
+    );
+}
+
+type Coverage_result = Type_list | __Diagnostic_text__;
+
+type Coverage_state = Type_list & Comptime_bool;
+
+pure fn remove_clause_coverage(ct: __Comptime__, clause: Slot, remaining: Type_list) -> Coverage_result {
+  __structural_recur__(ct)[Type_list][Coverage_state][Coverage_result] (
+    , remaining
+    , (type_nil(), __.f__(ct))
+    , .(
+        , recur: (Type_list & Coverage_state) -> Coverage_result
+        , branches: Type_list
+        , state: Coverage_state
+        ) -> Coverage_result {
+        __either__[.][__Type__ & Type_list][Coverage_result] (
+          , Type_list.get(branches)
+          , .() -> Coverage_result {
+              __comptime_if_then_else__(ct) (
+                , __snd__[Type_list][Comptime_bool](state)
+                , .() -> Coverage_result {
+                    __left__[Type_list][__Diagnostic_text__] (
+                      , type_reverse(ct, __fst__[Type_list][Comptime_bool](state))
+                      );
+                  }
+                , .() -> Coverage_result {
+                    __right__[Type_list][__Diagnostic_text__](__"match clause is unreachable"__(ct));
+                  }
+                );
+            }
+          , .(cell: __Type__ & Type_list) -> Coverage_result {
+              let branch = __fst__[__Type__][Type_list](cell);
+              let tail = __snd__[__Type__][Type_list](cell);
+              __either__[Clause_result][.][Coverage_result] (
+                , try_select_clause_for_branch(ct, branch, clause)
+                , .(result: Clause_result) -> Coverage_result {
+                    __either__[Clause_info][__Diagnostic_text__][Coverage_result] (
+                      , result
+                      , .(_matched: Clause_info) -> Coverage_result {
+                          recur(tail, (__fst__[Type_list][Comptime_bool](state), __.t__(ct)));
+                        }
+                      , .(message: __Diagnostic_text__) -> Coverage_result {
+                          __right__[Type_list][__Diagnostic_text__](message);
+                        }
+                      );
+                  }
+                , .(_miss: .) -> Coverage_result {
+                    recur (
+                      , tail
+                      , (
+                          , type_cons(ct, branch, __fst__[Type_list][Comptime_bool](state))
+                          , __snd__[Type_list][Comptime_bool](state)
+                          )
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+type Coverage_check = . | __Diagnostic_text__;
+
+pure fn validate_clause_coverage(ct: __Comptime__, source_spine: Type_list, clauses: Slot_list) -> Coverage_check {
+  __structural_recur__(ct)[Slot_list][Type_list][Coverage_check] (
+    , clauses
+    , source_spine
+    , .(
+        , recur: (Slot_list & Type_list) -> Coverage_check
+        , remaining_clauses: Slot_list
+        , remaining_branches: Type_list
+        ) -> Coverage_check {
+        __either__[.][Slot & Slot_list][Coverage_check] (
+          , Slot_list.get(remaining_clauses)
+          , .() -> Coverage_check {
+              __either__[.][__Type__ & Type_list][Coverage_check] (
+                , Type_list.get(remaining_branches)
+                , .() -> Coverage_check { __left__[.][__Diagnostic_text__](()) }
+                , .((arm: __Type__, _: Type_list)) -> Coverage_check {
+                    __right__[.][__Diagnostic_text__](uncovered_arm_message(ct, arm));
+                  }
+                );
+            }
+          , .(cell: Slot & Slot_list) -> Coverage_check {
+              __either__[Type_list][__Diagnostic_text__][Coverage_check] (
+                , remove_clause_coverage(ct, __fst__[Slot][Slot_list](cell), remaining_branches)
+                , .(uncovered: Type_list) -> Coverage_check {
+                    recur(__snd__[Slot][Slot_list](cell), uncovered);
+                  }
+                , .(message: __Diagnostic_text__) -> Coverage_check {
+                    __right__[.][__Diagnostic_text__](message);
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+// A left product is one source spine slot. Exact reconstruction still has
+// to work when the parameter builder visits both children of that slot.
+pure fn argument_projection(ct: __Comptime__, source: __Type__, target: __Type__) -> Maybe_projection {
+  let exact =
+    projections(ct, target) (
+      , .(_: Type_list, _: Gather, build: Build, select: Select) {
+          __comptime_if_then_else__(ct) (
+            , __type_equal__(ct, source, select(target))
+            , .() {
+                projections(ct, source) (
+                  , .(_: Type_list, gather: Gather, _: Build, _: Select) {
+                      __left__[Projection][.] (
+                        , .(value: __Checked_term__) { __fst__(build(gather(value, slot_nil()))) }
+                        );
+                    }
+                  );
+              }
+            , .() { miss() }
+            );
+        }
+      );
+  __either__(exact, .(_: Projection) { exact }, .() { projection(ct, source, target) });
+}
+
+// Rebuilding a fitted DNF alternative can require the same grouped
+// projection as an original source branch.
+pure fn reconstruct(ct: __Comptime__, source: __Type__, target: __Type__, value: __Checked_term__) -> Macro_result {
+  let literal = materialize_dnf_branch(ct, target, source, value);
+  __either__ (
+    , literal
+    , .(_: __Checked_term__) { literal }
+    , .(_: __Diagnostic_text__) {
+        __either__ (
+          , argument_projection(ct, source, target)
+          , .(adapt: Projection) { ok(ct, adapt(value)) }
+          , .() { literal }
+          );
+      }
+    );
+}
+
+pure fn fit_param_branch (
+  , ct: __Comptime__
+  , source_type: __Type__
+  , param_type: __Type__
+  , value: __Checked_term__
+  ) -> __Checked_term__ {
+  __either__[__Type__][.][__Checked_term__] (
+    , select_param_branch(ct, source_type, param_type)
+    , .(branch_type: __Type__) -> __Checked_term__ {
+        __term_let__ (
+          , ct
+          , source_type
+          , value
+          , .(bound: __Checked_term__) -> __Checked_term__ {
+              let adapted =
+                __comptime_if_then_else__(ct) (
+                  , __type_equal__(ct, branch_type, __type_unit__(ct))
+                  , .() -> __Checked_term__ { __term_unit__(ct) }
+                  , .() -> __Checked_term__ { fit_or_raw(ct, source_type, branch_type, bound) }
+                  );
+              __term_let__ (
+                , ct
+                , branch_type
+                , adapted
+                , .(saved: __Checked_term__) {
+                    finish_macro_result(ct, reconstruct(ct, branch_type, param_type, saved));
+                  }
+                );
+            }
+          );
+      }
+    , .() -> __Checked_term__ {
+        __macro_error__(ct, __"matched source arm has no fitting parameter branch"__(ct));
+      }
+    );
+}
+
+pure fn apply_clause_with_param (
+  , ct: __Comptime__
+  , source_type: __Type__
+  , param_type: __Type__
+  , clause: Slot
+  , branch_value: __Checked_term__
+  ) -> __Checked_term__ {
+  let arg =
+    __either__ (
+      , reconstruct(ct, source_type, param_type, branch_value)
+      , .(materialized: __Checked_term__) { materialized }
+      , .(_: __Diagnostic_text__) {
+          __comptime_if_then_else__(ct) (
+            , fit_accepts(ct, source_type, param_type)
+            , .() { fit_or_raw(ct, source_type, param_type, branch_value) }
+            , .() { fit_param_branch(ct, source_type, param_type, branch_value) }
+            );
+        }
+      );
+  __term_call__(ct, slot_type(ct, clause), slot_term(ct, clause), arg);
+}
+
+pure fn dispatch_dnf_branch (
+  , ct: __Comptime__
+  , clause_slots: Slot_list
+  , branch_type: __Type__
+  , branch_value: __Checked_term__
+  ) -> __Checked_term__ {
+  __either__[Clause_info][__Diagnostic_text__][__Checked_term__] (
+    , select_clause_for_branch(ct, branch_type, clause_slots)
+    , .(selected: __Type__, param: __Type__, clause: Slot) -> __Checked_term__ {
+        // A single slot can determine the binders. Still prefer the entire
+        // branch when it fits the specialized parameter.
+        let whole = .() { apply_clause_with_param(ct, branch_type, param, clause, branch_value) };
+        __comptime_if_then_else__(ct) (
+          , __type_equal__(ct, selected, branch_type)
+          , whole
+          , .() {
+              __comptime_if_then_else__(ct) (
+                , param_accepts_branch(ct, branch_type, param)
+                , whole
+                , .() {
+                    let slot =
+                      pick_first_slot (
+                        , ct
+                        , selected
+                        , product_spine(ct, branch_type)
+                        , product_slots(ct, branch_type, branch_value)
+                        );
+                    apply_clause_with_param (
+                      , ct
+                      , selected
+                      , param
+                      , clause
+                      , finish_macro_result(ct, slot)
+                      );
+                  }
+                );
+            }
+          );
+      }
+    , .(message: __Diagnostic_text__) -> __Checked_term__ { __macro_error__(ct, message) }
+    );
+}
+
+pure fn match_dispatch (
+  , ct: __Comptime__
+  , source: __Type__
+  , scrutinee: __Checked_term__
+  , clause_slots: Slot_list
+  , source_spine: Type_list
+  , target: __Type__
+  ) -> Macro_result {
+  __either__[.][__Diagnostic_text__][Macro_result] (
+    , validate_clause_coverage(ct, source_spine, clause_slots)
+    , .() -> Macro_result {
+        ok (
+          , ct
+          , dnf_eliminate (
+              , ct
+              , source
+              , target
+              , scrutinee
+              , .(typ: __Type__, value: __Checked_term__) {
+                  dispatch_dnf_branch(ct, clause_slots, typ, value);
+                }
+              )
+          );
+      }
+    , .(message: __Diagnostic_text__) -> Macro_result { err(ct, message) }
+    );
+}
+
+type Fill_result = __Fill_ctx__ | __Diagnostic_text__;
+
+pure fn fill_ok(_ct: __Comptime__, fills: __Fill_ctx__) -> Fill_result {
+  __left__[__Fill_ctx__][__Diagnostic_text__](fills);
+}
+
+pure fn fill_err(_ct: __Comptime__, _fills: __Fill_ctx__, message: __Diagnostic_text__) -> Fill_result {
+  __right__[__Fill_ctx__][__Diagnostic_text__](message);
+}
+
+pure fn fill_raw_clause_result (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , append: (__Fill_ctx__ & __Type__) -> __Fill_ctx__
+  , clause_type: __Type__
+  ) -> Fill_result {
+  __either__[__Type__][__Diagnostic_text__][Fill_result] (
+    , clause_return_type(ct, clause_type)
+    , .(result: __Type__) -> Fill_result { fill_ok(ct, append(fills, result)) }
+    , .(message: __Diagnostic_text__) -> Fill_result { fill_err(ct, fills, message) }
+    );
+}
+
+type Clause_fill_state = __Fill_ctx__ & Comptime_bool;
+
+pure fn fill_polymorphic_clause_results (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , append: (__Fill_ctx__ & __Type__) -> __Fill_ctx__
+  , clause: Slot
+  , clause_type: __Type__
+  , source_spine: Type_list
+  ) -> Fill_result {
+  __structural_recur__(ct)[Type_list][Clause_fill_state][Fill_result] (
+    , source_spine
+    , (fills, __.f__(ct))
+    , .(
+        , loop_recur: (Type_list & Clause_fill_state) -> Fill_result
+        , loop_fuel: Type_list
+        , loop_state: Clause_fill_state
+        ) -> Fill_result {
+        __either__[.][__Type__ & Type_list][Fill_result] (
+          , Type_list.get(loop_fuel)
+          , .(_done: .) -> Fill_result {
+              __comptime_if_then_else__(ct) (
+                , __snd__[__Fill_ctx__][Comptime_bool](loop_state)
+                , .() -> Fill_result {
+                    fill_ok(ct, __fst__[__Fill_ctx__][Comptime_bool](loop_state));
+                  }
+                , .() -> Fill_result {
+                    fill_raw_clause_result (
+                      , ct
+                      , __fst__[__Fill_ctx__][Comptime_bool](loop_state)
+                      , append
+                      , clause_type
+                      );
+                  }
+                );
+            }
+          , .(source_cell: __Type__ & Type_list) -> Fill_result {
+              __either__[Clause_result][.][Fill_result] (
+                , try_select_clause_for_branch (
+                    , ct
+                    , __fst__[__Type__][Type_list](source_cell)
+                    , clause
+                    )
+                , .(selection: Clause_result) -> Fill_result {
+                    __either__[Clause_info][__Diagnostic_text__][Fill_result] (
+                      , selection
+                      , .(info: Clause_info) -> Fill_result {
+                          __either__[__Type__][__Diagnostic_text__][Fill_result] (
+                            , clause_return_type(ct, slot_type(ct, clause_info_slot(ct, info)))
+                            , .(result: __Type__) -> Fill_result {
+                                loop_recur (
+                                  , __snd__[__Type__][Type_list](source_cell)
+                                  , (
+                                      , append (
+                                          , __fst__[__Fill_ctx__][Comptime_bool](loop_state)
+                                          , result
+                                          )
+                                      , __.t__(ct)
+                                      )
+                                  );
+                              }
+                            , .(message: __Diagnostic_text__) -> Fill_result {
+                                fill_err (
+                                  , ct
+                                  , __fst__[__Fill_ctx__][Comptime_bool](loop_state)
+                                  , message
+                                  );
+                              }
+                            );
+                        }
+                      , .(message: __Diagnostic_text__) -> Fill_result {
+                          fill_err(ct, __fst__[__Fill_ctx__][Comptime_bool](loop_state), message);
+                        }
+                      );
+                  }
+                , .() -> Fill_result {
+                    loop_recur(__snd__[__Type__][Type_list](source_cell), loop_state);
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn fill_clause_results (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , append: (__Fill_ctx__ & __Type__) -> __Fill_ctx__
+  , clause: Slot
+  , source_spine: Type_list
+  ) -> Fill_result {
+  let clause_type = __term_type__(ct, slot_term(ct, clause));
+  __either__[__Type__][__Diagnostic_text__][Fill_result] (
+    , clause_param_type(ct, clause_type)
+    , .(_pattern: __Type__) -> Fill_result {
+        __comptime_if_then_else__(ct) (
+          , clause_is_polymorphic(ct, clause_type)
+          , .() -> Fill_result {
+              fill_polymorphic_clause_results(ct, fills, append, clause, clause_type, source_spine);
+            }
+          , .() -> Fill_result { fill_raw_clause_result(ct, fills, append, clause_type) }
+          );
+      }
+    , .(message: __Diagnostic_text__) -> Fill_result { fill_err(ct, fills, message) }
+    );
+}
+
+pure fn fill_match_results (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , append: (__Fill_ctx__ & __Type__) -> __Fill_ctx__
+  , clauses: Slot_list
+  , source_spine: Type_list
+  ) -> Fill_result {
+  __either__[.][Slot & Slot_list][Fill_result] (
+    , Slot_list.get(clauses)
+    , .(_empty: .) -> Fill_result { fill_err(ct, fills, __"match has no clauses"__(ct)) }
+    , .(_nonempty: Slot & Slot_list) -> Fill_result {
+        __structural_recur__(ct)[Slot_list][__Fill_ctx__][Fill_result] (
+          , clauses
+          , fills
+          , .(
+              , loop_recur: (Slot_list & __Fill_ctx__) -> Fill_result
+              , loop_fuel: Slot_list
+              , loop_fills: __Fill_ctx__
+              ) -> Fill_result {
+              __either__[.][Slot & Slot_list][Fill_result] (
+                , Slot_list.get(loop_fuel)
+                , .(_done: .) -> Fill_result { fill_ok(ct, loop_fills) }
+                , .(cell: Slot & Slot_list) -> Fill_result {
+                    __either__[__Fill_ctx__][__Diagnostic_text__][Fill_result] (
+                      , fill_clause_results (
+                          , ct
+                          , loop_fills
+                          , append
+                          , __fst__[Slot][Slot_list](cell)
+                          , source_spine
+                          )
+                      , .(next_fills: __Fill_ctx__) -> Fill_result {
+                          loop_recur(__snd__[Slot][Slot_list](cell), next_fills);
+                        }
+                      , .(message: __Diagnostic_text__) -> Fill_result {
+                          fill_err(ct, loop_fills, message);
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn match_packet_dispatch (
+  , ct: __Comptime__
+  , inputs: __Checked_term__
+  , source: __Type__
+  , clauses_type: __Type__
+  , source_spine: Type_list
+  , target: __Type__
+  ) -> __Checked_term__ {
+  let inputs_type = __term_type__(ct, inputs);
+  __term_let__ (
+    , ct
+    , inputs_type
+    , inputs
+    , .(bound: __Checked_term__) -> __Checked_term__ {
+        finish_macro_result (
+          , ct
+          , match_dispatch (
+              , ct
+              , source
+              , __intrinsic_fst__(ct, inputs_type, bound)
+              , product_slots(ct, clauses_type, __intrinsic_snd__(ct, inputs_type, bound))
+              , source_spine
+              , target
+              )
+          );
+      }
+    );
+}
+
+/// Evaluates the corresponding fills macro and returns its checked core result and context.
+pub pure fn match_checked (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , _source: __Type__
+  , _clauses_type: __Type__
+  , inputs: __Checked_term__
+  , target: __Type__
+  ) -> __Checked_term__ & __Fill_ctx__ {
+  let inputs_type = __term_type__(ct, inputs);
+  let scrutinee = __intrinsic_fst__(ct, inputs_type, inputs);
+  let clauses = __intrinsic_snd__(ct, inputs_type, inputs);
+  let source_actual = __term_type__(ct, scrutinee);
+  let clauses_actual = __term_type__(ct, clauses);
+  let clause_slots = product_slots(ct, clauses_actual, clauses);
+  let source_spine = dnf_branches_as_types(ct, dnf_branches(ct, source_actual));
+  __either__[__Fill_ctx__][__Diagnostic_text__][__Checked_term__ & __Fill_ctx__] (
+    , fill_match_results (
+        , ct
+        , fills
+        , .(context: __Fill_ctx__, candidate: __Type__) -> __Fill_ctx__ {
+            __fill__(ct, context, target, candidate);
+          }
+        , clause_slots
+        , source_spine
+        )
+    , .(final_fills: __Fill_ctx__) -> __Checked_term__ & __Fill_ctx__ {
+        (
+          , match_packet_dispatch(ct, inputs, source_actual, clauses_actual, source_spine, target)
+          , final_fills
+          );
+      }
+    , .(message: __Diagnostic_text__) -> __Checked_term__ & __Fill_ctx__ {
+        (__macro_error__(ct, message), fills);
+      }
+    );
+}
+
+pure fn natural_match_checked (
+  , ct: __Comptime__
+  , fills: __Fill_ctx__
+  , _source: __Type__
+  , _clauses_type: __Type__
+  , inputs: __Checked_term__
+  , _target: .
+  ) -> __Checked_term__ & __Fill_ctx__ {
+  let inputs_type = __term_type__(ct, inputs);
+  let scrutinee = __intrinsic_fst__(ct, inputs_type, inputs);
+  let clauses = __intrinsic_snd__(ct, inputs_type, inputs);
+  let source_actual = __term_type__(ct, scrutinee);
+  let clauses_actual = __term_type__(ct, clauses);
+  let clause_slots = product_slots(ct, clauses_actual, clauses);
+  let source_spine = dnf_branches_as_types(ct, dnf_branches(ct, source_actual));
+  __either__[__Fill_ctx__][__Diagnostic_text__][__Checked_term__ & __Fill_ctx__] (
+    , fill_match_results (
+        , ct
+        , fills
+        , .(context: __Fill_ctx__, candidate: __Type__) -> __Fill_ctx__ {
+            __fill_result__(ct, context, candidate);
+          }
+        , clause_slots
+        , source_spine
+        )
+    , .(final_fills: __Fill_ctx__) -> __Checked_term__ & __Fill_ctx__ {
+        let result =
+          __either__[.][__Type__ & Type_list][__Checked_term__] (
+            , Type_list.get(source_spine)
+            , .() -> __Checked_term__ { __macro_error__(ct, __"match source spine is empty"__(ct)) }
+            , .(first: __Type__ & Type_list) -> __Checked_term__ {
+                __either__[Clause_info][__Diagnostic_text__][__Checked_term__] (
+                  , select_clause_for_branch(ct, __fst__[__Type__][Type_list](first), clause_slots)
+                  , .(info: Clause_info) -> __Checked_term__ {
+                      __either__[__Type__][__Diagnostic_text__][__Checked_term__] (
+                        , clause_return_type(ct, slot_type(ct, clause_info_slot(ct, info)))
+                        , .(result_type: __Type__) -> __Checked_term__ {
+                            match_packet_dispatch (
+                              , ct
+                              , inputs
+                              , source_actual
+                              , clauses_actual
+                              , source_spine
+                              , result_type
+                              );
+                          }
+                        , .(message: __Diagnostic_text__) -> __Checked_term__ {
+                            __macro_error__(ct, message);
+                          }
+                        );
+                    }
+                  , .(message: __Diagnostic_text__) -> __Checked_term__ {
+                      __macro_error__(ct, message);
+                    }
+                  );
+              }
+            );
+        (result, final_fills);
+      }
+    , .(message: __Diagnostic_text__) -> __Checked_term__ & __Fill_ctx__ {
+        (__macro_error__(ct, message), fills);
+      }
+    );
+}
+
+/// Selects a clause by the type of its parameter.
+/// For a value of type `A | B`, write `match(value) { .(a: A) { handle_a(a) }; .(b: B) { handle_b(b) } }`.
+pub macro match : [Source][Clauses] (Source & Clauses) -> [Target] Target { block product; impl(fills) natural_match_checked }

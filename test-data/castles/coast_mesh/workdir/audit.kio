@@ -1,0 +1,72 @@
+mod audit;
+
+import coast as c;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/row_macros { macro select }
+import numbers { op _ + _; op _ - _; op _ <= _; op _ == _ }
+import regions as r;
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub type Result = { Perimeter: I32; Area: I32; Euler: I32; Verified: Bool };
+
+fn mark(seen: Array[Bool], index: I32) -> Bool {
+  if ((0 <= index) && ((index + 1) <= a.array_len(seen))) {
+    let fresh = not(a.array_get(seen, index));
+    a.array_set(seen, index, .t);
+    fresh;
+  } else {
+    .f;
+  };
+}
+
+rec(loop) fn check (
+  , rings: Array[c.Ring]
+  , islands: Array[Bool]
+  , lakes: Array[Bool]
+  , i: I32
+  , length: I32
+  , area: I32
+  , euler: I32
+  , valid: Bool
+  ) -> Result {
+  if (a.array_len(rings) <= i) {
+    let complete = i == (a.array_len(islands) + a.array_len(lakes));
+    (Perimeter.mk(length), Area.mk(area), Euler.mk(euler), Verified.mk(valid && complete));
+  } else {
+    let .(_, (land, water), trace) = a.array_get(rings, i);
+    let .(steps, signed, turn, closed) = trace.>select {
+      c.Length.get;
+      c.Area.get;
+      c.Turn.get;
+      c.Valid.get;
+    };
+    let outer = 1 <= signed;
+    let winding = if (outer) { 1[I32] } else { -1 };
+    let unique = if (outer) { mark(islands, land - 1) } else { mark(lakes, -2 - water) };
+    let oriented = if (outer) { turn == 4 } else { (turn == -4) && (signed <= -1) };
+    recur check (
+      , rings
+      , islands
+      , lakes
+      , i + 1
+      , length + steps
+      , area + signed
+      , euler + winding
+      , valid && closed && unique && oriented
+      );
+  };
+}
+
+pub fn verify(survey: r.Survey, rings: Array[c.Ring]) -> Result {
+  let .(land, water, cells, edges) =
+    survey.>select { r.Islands.get; r.Lakes.get; r.Area.get; r.Perimeter.get };
+  let islands = a.array_make_filled(land, .f[Bool]);
+  let lakes = a.array_make_filled(water, .f[Bool]);
+  let result = check(rings, islands, lakes, 0, 0, 0, 0, .t);
+  let .(length, area, euler, ok) =
+    result.>select { Perimeter.get; Area.get; Euler.get; Verified.get };
+  let agree = (length == edges) && (area == cells) && (euler == (land - water));
+  (Perimeter.mk(length), Area.mk(area), Euler.mk(euler), Verified.mk(ok && agree));
+}

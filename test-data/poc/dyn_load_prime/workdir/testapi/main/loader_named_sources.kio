@@ -9,6 +9,8 @@ import macros/match { macro match }
 import testapi { type Bool; type String }
 import testapi/text { fn string_concat; fn string_eq; fn string_len; fn string_slice }
 
+op _ ++ __ { impl string_concat }
+
 fn prefix(text: String, expected: String) -> Bool {
   string_eq(string_slice(text, 0, string_len(expected)), expected);
 }
@@ -107,23 +109,5 @@ pub fn named_sources_report() -> String {
         , .(_error: Lr_diag) { "loader crossed a source EOF\n"[String] }
         );
     };
-  string_concat (
-    , first
-    , string_concat (
-        , shifted
-        , string_concat (
-            , renamed
-            , string_concat (
-                , ordered
-                , string_concat (
-                    , truncated
-                    , string_concat (
-                        , downstream
-                        , string_concat(duplicate, string_concat(lexical, ok))
-                        )
-                    )
-                )
-            )
-        )
-    );
+  first ++ shifted ++ renamed ++ ordered ++ truncated ++ downstream ++ duplicate ++ lexical ++ ok;
 }

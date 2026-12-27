@@ -1,0 +1,46 @@
+mod district;
+
+import radio { type Grid; type Line; fn survey }
+import testapi { type I32; type String }
+import testapi/array { fn array_len as len; fn array_make_empty as empty; fn array_push as push }
+
+pub fn forest() -> Grid & I32 {
+  let towers = empty[String]();
+  push(towers, "Studio");
+  push(towers, "Fir");
+  push(towers, "Mill");
+  push(towers, "Fern");
+  push(towers, "Ridge");
+  push(towers, "Quarry");
+  push(towers, "Span");
+  push(towers, "Lake");
+  push(towers, "Hut");
+  push(towers, "Gate");
+  let lines = empty[Line]();
+  push(lines, Line.mk(2, 1, -3));
+  push(lines, Line.mk(1, 2, -1));
+  push(lines, Line.mk(2, 3, 2));
+  push(lines, Line.mk(3, 1, -2));
+  push(lines, Line.mk(5, 4, -1));
+  push(lines, Line.mk(6, 5, 1));
+  push(lines, Line.mk(4, 6, 2));
+  push(lines, Line.mk(6, 3, 5));
+  push(lines, Line.mk(1, 4, 1));
+  push(lines, Line.mk(0, 2, 7));
+  push(lines, Line.mk(0, 3, 10));
+  push(lines, Line.mk(0, 4, 7));
+  push(lines, Line.mk(0, 6, 6));
+  push(lines, Line.mk(0, 6, 6));
+  push(lines, Line.mk(5, 7, 0));
+  push(lines, Line.mk(7, 8, -1));
+  let back_feed = len(lines);
+  push(lines, Line.mk(8, 7, -2));
+  push(lines, Line.mk(8, 8, -50));
+  push(lines, Line.mk(8, 0, -20));
+  push(lines, Line.mk(0, 9, 1));
+  push(lines, Line.mk(3, 9, 1));
+  push(lines, Line.mk(3, 2, 1));
+  push(lines, Line.mk(6, 1, 2));
+  push(lines, Line.mk(3, 5, 4));
+  (survey(towers, 0, lines), back_feed);
+}

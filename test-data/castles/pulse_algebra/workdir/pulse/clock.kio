@@ -1,0 +1,76 @@
+mod pulse/clock;
+
+import list/core as list;
+import macros/control { macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import pulse/math as math;
+import testapi { type Bool; type I32 }
+import testapi/arith { fn add_i32 as add; fn leq_i32 as le; fn lt_i32 as lt; fn sub_i32 as sub }
+import testapi/iter { fn loop }
+
+pub type Hits = list.List[I32];
+
+pub type { Clock: I32 & Hits { mk; pub get } }
+
+pub fn pulse(stride: I32, phase: I32) -> Clock {
+  Clock.mk(stride, list.singleton(math.wraps(phase, stride)));
+}
+
+rec(loop) fn ascending(desc: Hits, acc: Hits) -> Hits {
+  match (list.uncons(desc)) {
+    .(t: I32, tail: Hits) { recur ascending(tail, list.cons(t, acc)) };
+    .() { acc };
+  };
+}
+
+rec(loop) fn prefix(hits: Hits, end: I32) -> Hits {
+  match (list.uncons(hits)) {
+    .(t: I32, tail: Hits) {
+      if (lt(t, end)) { list.cons(t, recur(cont) prefix(tail, end)) } else { list.nil[I32] };
+    };
+    .() { list.nil[I32] };
+  };
+}
+
+// Compare hits in [0, cycle - shift) with those in [shift, cycle) in lockstep.
+rec(loop) fn repeats(hits: Hits, shifted: Hits, shift: I32, cycle: I32) -> Bool {
+  match (list.uncons(hits)) {
+    .(x: I32, xs: Hits) {
+      let next = add(x, shift);
+      match (list.uncons(shifted)) {
+        .(y: I32, ys: Hits) {
+          if (math.equal(next, y)) { recur repeats(xs, ys, shift, cycle) } else { .f };
+        };
+        .() { le(cycle, next) };
+      };
+    };
+    .() { .t };
+  };
+}
+
+// A shorter period must send the first hit to another hit within the cycle.
+rec(loop) fn reduce(cycle: I32, hits: Hits, first: I32, previous: I32, candidates: Hits) -> Clock {
+  match (list.uncons(candidates)) {
+    .(t: I32, more: Hits) {
+      let shift = sub(t, first);
+      if (
+        , lt(previous, shift)
+            && math.divides(shift, cycle)
+            && repeats(hits, candidates, shift, cycle)
+        ) {
+        Clock.mk(shift, prefix(hits, shift));
+      } else {
+        recur reduce(cycle, hits, first, t, more);
+      };
+    };
+    .() { Clock.mk(cycle, hits) };
+  };
+}
+
+pub fn compile(cycle: I32, descending: Hits) -> Clock {
+  let hits = ascending(descending, list.nil[I32]);
+  match (list.uncons(hits)) {
+    .(first: I32, more: Hits) { reduce(cycle, hits, first, first, more) };
+    .() { Clock.mk(1, hits) };
+  };
+}

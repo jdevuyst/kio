@@ -1,0 +1,47 @@
+mod testapi/main;
+
+import hermite as h;
+import plane as v;
+import testapi { type F64; type String }
+import testapi/fmt as fmt;
+import testapi/io as io;
+
+fn number(value: F64) { io.print(fmt.f64_to_string(value)) }
+
+fn vector(value: v.Vec) {
+  let .(x, y) = value;
+  io.print("(");
+  number(x);
+  io.print(", ");
+  number(y);
+  io.print(")");
+}
+
+fn row(segment: h.Segment)(u: F64) {
+  let .(time, point, tangent) = h.sample(segment, u);
+  io.print("  t=");
+  number(time);
+  io.print("  p=");
+  vector(point);
+  io.print("  tangent=");
+  vector(tangent);
+  io.print("\n");
+}
+
+fn trace(label: String, visit: F64 -> .) { io.print(label); visit(0.0); visit(0.5); visit(1.0) }
+
+pub fn main() {
+  let whole = h.motion(((1.0, 2.0), (8.0, 12.0)), ((9.0, 6.0), (4.0, -8.0)));
+  let .(left, rest) = h.split(whole, 0.25);
+  let .(middle, right) = h.split(rest, 0.5);
+  let original = row(whole);
+  io.print("whole\n");
+  original(0.0);
+  original(0.25);
+  original(0.625);
+  original(1.0);
+  trace("left\n", row(left));
+  trace("rest\n", row(rest));
+  trace("middle\n", row(middle));
+  trace("right\n", row(right));
+}

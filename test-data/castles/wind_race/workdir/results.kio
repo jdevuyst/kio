@@ -1,0 +1,87 @@
+mod results;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 as add; fn eq_i32 as eq; fn lt_i32 as lt; fn mul_i32 as mul }
+import testapi/fmt { fn int_to_string as num }
+import testapi/io { fn print }
+import testapi/text as text;
+import umpire as u;
+
+op _ ++ __ { impl text.string_concat }
+
+pub type { Card: I32 & I32 & I32 }
+
+pub type Result = Card | .;
+
+pub fn record(log: u.Log) -> Result {
+  let .(stage, debt) = log;
+  match (stage) {
+    .(finish: u.Finished) {
+      let .(mark, line) = u.Finished.get(finish);
+      let total = add(line, mul(debt, 6));
+      print (
+        , "  mark="
+            ++ num(mark)
+            ++ "/6 line="
+            ++ num(line)
+            ++ "/6 penalty="
+            ++ num(debt)
+            ++ " total="
+            ++ num(total)
+            ++ "/6\n"
+        );
+      Card.mk(total, debt, mark).>widen_sum;
+    };
+    .() { print("  DNF penalty=" ++ num(debt) ++ "\n"); ().>widen_sum };
+  };
+}
+
+fn winner(name: String, reason: String) { print("Winner " ++ name ++ " (" ++ reason ++ ")\n") }
+
+fn compare(kite: I32, swift: I32, reason: String, on_tie: . -> .) {
+  if (eq(kite, swift)) {
+    on_tie();
+  } else {
+    winner(if (lt(kite, swift)) { "Kite" } else { "Swift" }, reason);
+  };
+}
+
+fn rank(a: Card, b: Card) {
+  let .(total_a, debt_a, mark_a) = Card.get(a);
+  let .(total_b, debt_b, mark_b) = Card.get(b);
+  compare (
+    , total_a
+    , total_b
+    , "corrected time"
+    , .{
+        compare (
+          , debt_a
+          , debt_b
+          , "fewer penalties"
+          , .{
+              compare(mark_a, mark_b, "earlier mark", .{ print("Dead heat\n") });
+            }
+          );
+      }
+    );
+}
+
+pub fn verdict(kite: Result, swift: Result) {
+  match (kite) {
+    .(a: Card) {
+      match (swift) {
+        .(b: Card) { rank(a, b) };
+        .() { winner("Kite", "only finisher") };
+      };
+    };
+    .() {
+      match (swift) {
+        .(_: Card) { winner("Swift", "only finisher") };
+        .() { print("No finishers\n") };
+      };
+    };
+  };
+}

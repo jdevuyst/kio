@@ -1,0 +1,45 @@
+mod valuation;
+
+import formula { fn name; op _ ++ __ }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn eq_i32 }
+import testapi/iter { fn loop }
+
+pub rec type Facts = { Binding: I32 & Bool & Facts } | .;
+
+pub fn empty() -> Facts { widen_sum(()) }
+
+pub fn bind(n: I32, sign: Bool, facts: Facts) -> Facts { widen_sum(Binding.mk(n, sign, facts)) }
+
+pub rec(loop) fn lookup(facts: Facts, n: I32) -> Bool | . {
+  match (facts) {
+    .(b: Binding) {
+      let .(id, sign, rest) = Binding.get(b);
+      if (eq_i32(n, id)) { widen_sum(sign) } else { recur lookup(rest, n) };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub fn complete(facts: Facts) -> I32 -> Bool {
+  .(n) {
+    match (lookup(facts, n)) {
+      .(assigned: Bool) { assigned };
+      .() { .f };
+    };
+  };
+}
+
+pub rec(loop) fn report(facts: Facts) -> String {
+  match (facts) {
+    .(b: Binding) {
+      let .(id, sign, rest) = Binding.get(b);
+      let truth = if (sign) { "T"[String] } else { "F" };
+      name(id) ++ "=" ++ truth ++ " " ++ recur(cont) report(rest);
+    };
+    .() { "(others F)" };
+  };
+}

@@ -1,0 +1,21 @@
+mod testapi/main;
+
+import formula { fn atom; fn both; fn either; fn implies; fn neg }
+import sequent { fn assume; fn deny; fn empty }
+import tableau { fn prove }
+
+pub fn main() {
+  let p = atom(1);
+  let q = atom(2);
+  let r = atom(3);
+  let cases = either(p, q);
+  let via_p = implies(p, r);
+  let via_q = implies(q, r);
+  prove(deny(r, assume(cases, assume(via_p, assume(via_q, empty())))));
+  prove(deny(r, assume(both(cases, via_p), empty())));
+  prove(deny(either(neg(p), neg(q)), assume(neg(both(p, q)), empty())));
+  prove(deny(both(p, q), assume(p, empty())));
+  prove(assume(neg(q), deny(implies(either(p, r), q), empty())));
+  prove(assume(implies(p, q), deny(neg(p), deny(q, empty()))));
+  prove(deny(implies(implies(implies(p, q), p), p), empty()));
+}

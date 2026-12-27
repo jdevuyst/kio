@@ -1,0 +1,62 @@
+mod testapi/main;
+
+import loom as loom;
+import macros/match { macro match }
+import testapi { type I32; type String }
+import testapi/arith { fn add_i32 }
+import testapi/fmt { fn i32_to_string }
+import testapi/io { fn print; fn read_ascii_line }
+import testapi/iter { fn loop }
+
+fn floats(warp: I32, weft: I32) {
+  print("  ");
+  print(i32_to_string(warp));
+  print("    ");
+  print(i32_to_string(weft));
+  print("\n");
+}
+
+rec(loop) fn weave(count: I32, runs: loom.Runs, warp_max: I32, weft_max: I32) {
+  match (read_ascii_line()) {
+    .(treadle: String) {
+      match (loom.tie_up(treadle)) {
+        .(shed: loom.Shed) {
+          let next = loom.lift(shed, runs);
+          let warp = loom.longest(next);
+          let .(row, weft) = loom.shuttle(shed);
+          print(treadle);
+          print(" ");
+          print(row);
+          floats(warp, weft);
+          recur weave (
+            , add_i32(count, 1)
+            , next
+            , loom.longer(warp_max, warp)
+            , loom.longer(weft_max, weft)
+            );
+        };
+        .(_: .) {
+          print("Unknown treadle ");
+          print(treadle);
+          print("\n");
+          recur weave(count, runs, warp_max, weft_max);
+        };
+      };
+    };
+    .(_: .) {
+      print(i32_to_string(count));
+      print(" picks, longest warp ");
+      print(i32_to_string(warp_max));
+      print(", longest weft ");
+      print(i32_to_string(weft_max));
+      print("\n");
+    };
+  };
+}
+
+pub fn main() {
+  print("Front face   # warp   . weft\n  ");
+  print(loom.threading());
+  print("  warp weft\n");
+  weave(0, (0, 0, 0, 0), 0, 0);
+}

@@ -1,0 +1,142 @@
+mod index/audit;
+
+import index/live as m;
+import index/math {
+  fn count;
+  fn max;
+  op _ * _;
+  op _ + __;
+  op _ - _;
+  op _ < _;
+  op _ <= _;
+  op _ == _;
+}
+import index/reference as r;
+import index/request as q;
+import index/table as t;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import testapi { type Array; type Bool; type I32 }
+import testapi/array as a;
+import testapi/iter { fn loop }
+
+pub fn due(source: m.Source) -> q.Value {
+  match (source) {
+    .(copy: m.Copy) {
+      let .(old, i) = m.Copy.get(copy);
+      match (a.array_get(old, i)) {
+        .(entry: t.Entry) { let .(k, _v) = t.Entry.get(entry); q.some(k) };
+        .() { q.none() };
+      };
+    };
+    .() { q.none() };
+  };
+}
+
+fn expected_motion(left: I32, key: q.Value, motion: m.Motion) -> Bool {
+  match (motion) {
+    .(_idle: m.Idle) { left == 0 };
+    .(_skip: m.Skipped) { (0 < left) && q.same(key, q.none()) };
+    .(move: m.Moved) {
+      let .(k, _recycled) = m.Moved.get(move);
+      (0 < left) && q.same(key, q.some(k));
+    };
+    .(_error: m.Conflict) { .f };
+  };
+}
+
+pub fn progress(before: m.Map, key: q.Value, motion: m.Motion, after: m.Map) -> Bool {
+  let .(table, source, _size) = before;
+  let .(active, remaining, size) = after;
+  let n = a.array_len(table);
+  let left = m.pending(source);
+  let todo = m.pending(remaining);
+  let capacity = a.array_len(active);
+  let clock =
+    if (1 < left) {
+      (capacity == n) && (todo == (left - 1));
+    } else if ((4 * size) < (3 * n)) {
+      (capacity == n) && (todo == 0);
+    } else {
+      (capacity == (2 * n)) && (todo == n);
+    };
+  clock
+    && ((size + todo) <= capacity)
+    && expected_motion(left, key, motion)
+    && q.same(due(source), q.none());
+}
+
+pub fn reply(actual: q.Answer, expected: q.Answer) -> Bool {
+  let .(before, changed) = actual;
+  let .(value, applied) = expected;
+  q.same(before, value) && (count(changed) == count(applied));
+}
+
+type Scan = I32 & I32 & I32 & Bool;
+
+fn reachable(table: t.Table, key: I32, index: I32) -> Bool {
+  match (t.find(table, key)) {
+    .(hit: t.Hit) { let .(_table, pos, _value) = t.Hit.get(hit); pos == index };
+    .() { .f };
+  };
+}
+
+fn visit (
+  , table: t.Table
+  , entry: t.Entry
+  , index: I32
+  , cursor: I32
+  , cells: Array[q.Value]
+  , seen: Array[Bool]
+  , scan: Scan
+  ) -> Scan {
+  let .(n, longest, wraps, ok) = scan;
+  let .(key, value) = t.Entry.get(entry);
+  let width = a.array_len(table);
+  let start = t.home(key, width);
+  let wrap = count(index < start);
+  let depth = (index - start) + (wrap * width) + 1;
+  let fresh = not(a.array_get(seen, key));
+  a.array_set(seen, key, .t);
+  let valid =
+    fresh
+      && (cursor <= index)
+      && reachable(table, key, index)
+      && q.same(a.array_get(cells, key), q.some(value));
+  (n + 1, max(longest, depth), wraps + wrap, ok && valid);
+}
+
+rec(loop) fn inspect (
+  , table: t.Table
+  , i: I32
+  , cursor: I32
+  , cells: Array[q.Value]
+  , seen: Array[Bool]
+  , scan: Scan
+  ) -> Scan {
+  if (i == a.array_len(table)) {
+    scan;
+  } else {
+    let next = match (a.array_get(table, i)) {
+      .(entry: t.Entry) { visit(table, entry, i, cursor, cells, seen, scan) };
+      .() { scan };
+    };
+    recur inspect(table, i + 1, cursor, cells, seen, next);
+  };
+}
+
+pub fn layout(map: m.Map, book: r.Book) -> I32 & I32 & Bool {
+  let .(active, source, size) = map;
+  let .(cells, expected) = book;
+  let seen = a.array_make_filled[Bool](a.array_len(cells), .f);
+  let current = inspect(active, 0, 0, cells, seen, (0, 0, 0, .t));
+  let .(n, depth, wrapped, valid) =
+    match (source) {
+      .(copy: m.Copy) {
+        let .(table, cursor) = m.Copy.get(copy);
+        inspect(table, 0, cursor, cells, seen, current);
+      };
+      .() { current };
+    };
+  (depth, wrapped, valid && (n == size) && (n == expected));
+}

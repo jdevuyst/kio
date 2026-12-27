@@ -1,0 +1,56 @@
+Initial layout  ok
+  strand  19 beads, 97 mm, 14 color runs  | jade6 jade4 coral9 coral6 onyx3 gold2 onyx3 amber7 amber5 pearl8 lapis5 lapis9 onyx3 gold2 coral4 jade6 jade5 pearl8 gold2
+  tray    0 beads, 0 mm, 0 color runs  | -
+bead #0 -> jade6 at #0, mm [0, 6)
+mm 5 -> jade6 at #0, mm [0, 6)
+mm 6 -> jade4 at #1, mm [6, 10)
+mm 9 -> jade4 at #1, mm [6, 10)
+mm 10 -> coral9 at #2, mm [10, 19)
+turn 19 from #0  ok
+bead #1 -> pearl8 at #1, mm [2, 10)
+mm 9 -> pearl8 at #1, mm [2, 10)
+turn 14 from #2  ok
+cut 8 from #5  ok
+  strand  11 beads, 55 mm, 9 color runs  | gold2 pearl8 coral6 onyx3 gold2 coral4 jade6 jade5 coral9 jade4 jade6
+  tray    8 beads, 42 mm, 6 color runs  | onyx3 amber7 amber5 pearl8 lapis5 lapis9 onyx3 gold2
+cut 1 from #0  tray occupied
+flip tray  ok
+shift clasp by -3  ok
+insert at gap 12  invalid gap
+insert at gap 1  ok
+  strand  19 beads, 97 mm, 15 color runs  | coral9 gold2 onyx3 lapis9 lapis5 pearl8 amber5 amber7 onyx3 jade4 jade6 gold2 pearl8 coral6 onyx3 gold2 coral4 jade6 jade5
+  tray    0 beads, 0 mm, 0 color runs  | -
+bead #5 -> pearl8 at #5, mm [28, 36)
+mm 30 -> pearl8 at #5, mm [28, 36)
+turn 5 from #14  ok
+turn 4 from #-1  invalid section
+turn 0 from #3  invalid section
+cut 2 from #18  invalid section
+cut 1 from #18  ok
+insert at gap 0  ok
+shift clasp by 43  ok
+mm 0 -> lapis5 at #0, mm [0, 5)
+bead #18 -> lapis9 at #18, mm [88, 97)
+cut 19 from #0  ok
+  strand  0 beads, 0 mm, 0 color runs  | -
+  tray    19 beads, 97 mm, 16 color runs  | lapis5 pearl8 amber5 amber7 onyx3 jade4 jade6 gold2 pearl8 coral6 jade5 jade6 coral4 gold2 onyx3 coral9 gold2 onyx3 lapis9
+shift clasp by 2  empty strand
+bead #0 -> outside strand
+flip tray  ok
+insert at gap 0  ok
+insert at gap 7  tray empty
+turn 1 from #4  ok
+cut 7 from #0  ok
+flip tray  ok
+insert at gap 12  ok
+  strand  19 beads, 97 mm, 16 color runs  | jade6 jade5 coral6 pearl8 gold2 jade6 jade4 onyx3 amber7 amber5 pearl8 lapis5 coral4 gold2 onyx3 coral9 gold2 onyx3 lapis9
+  tray    0 beads, 0 mm, 0 color runs  | -
+turn 15 from #0  ok
+shift clasp by -38  ok
+bead #19 -> outside strand
+mm -1 -> outside strand
+mm 96 -> lapis9 at #18, mm [88, 97)
+mm 97 -> outside strand
+Final layout
+  strand  19 beads, 97 mm, 16 color runs  | onyx3 gold2 coral4 lapis5 pearl8 amber5 amber7 onyx3 jade4 jade6 gold2 pearl8 coral6 jade5 jade6 coral9 gold2 onyx3 lapis9
+  tray    0 beads, 0 mm, 0 color runs  | -

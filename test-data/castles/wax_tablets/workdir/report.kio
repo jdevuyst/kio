@@ -1,0 +1,89 @@
+mod report;
+
+import archive as a;
+import macros/control { macro if }
+import testapi { type Bool; type I32; type String }
+import testapi/arith { fn lt_i32 as lt }
+import testapi/fmt { fn i32_to_string as number }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+import testapi/text { fn string_concat as cat; fn string_eq as same }
+import timeline as t;
+
+fn version(desk: a.Desk) -> String { cat("v", number(a.id(desk))) }
+
+fn interval(start: I32, stop: I32) -> String {
+  cat("[", cat(number(start), cat(",", cat(number(stop), ")"))));
+}
+
+fn line(text: String) { print(cat(text, "\n")) }
+
+fn commit(desk: a.Desk, tree: t.Timeline, text: String) -> a.Desk {
+  let next = a.publish(desk, tree);
+  line(cat(version(next), cat(" from ", cat(version(desk), cat("  ", text)))));
+  next;
+}
+
+pub fn paint(desk: a.Desk, time: I32, start: I32, stop: I32, color: String) -> a.Desk {
+  let key = cat(color, cat("@", number(time)));
+  let text = cat("paint ", cat(key, cat(" ", interval(start, stop))));
+  commit(desk, t.paint(a.tree(desk), time, start, stop, color), text);
+}
+
+pub fn erase(desk: a.Desk, time: I32) -> a.Desk {
+  commit(desk, t.erase(a.tree(desk), time), cat("erase @", number(time)));
+}
+
+pub fn move(action: String, target: a.Desk) { line(cat(action, cat(" -> ", version(target)))) }
+
+fn heading(desk: a.Desk, cutoff: I32) -> String {
+  cat(version(desk), cat(" before ", number(cutoff)));
+}
+
+pub fn at(desk: a.Desk, cutoff: I32, x: I32) {
+  let label = t.at(t.before(a.tree(desk), cutoff), x);
+  line(cat(heading(desk, cutoff), cat(" at ", cat(number(x), cat(" = ", label)))));
+}
+
+fn segment(start: I32, stop: I32, text: String) {
+  line(cat("  ", cat(interval(start, stop), cat(" ", text))));
+}
+
+rec(loop) fn runs(tree: t.Timeline, start: I32, stop: I32) {
+  if (lt(start, stop)) {
+    let .(label, bound) = t.span(tree, start, stop);
+    segment(start, bound, label);
+    recur runs(tree, bound, stop);
+  } else {
+    ();
+  };
+}
+
+pub fn show(desk: a.Desk, cutoff: I32, start: I32, stop: I32) {
+  line(cat(heading(desk, cutoff), cat(" on ", interval(start, stop))));
+  runs(t.before(a.tree(desk), cutoff), start, stop);
+}
+
+rec(loop) fn changes(old: t.Timeline, new: t.Timeline, start: I32, stop: I32, any: Bool) {
+  if (lt(start, stop)) {
+    let .(was, a_end) = t.span(old, start, stop);
+    let .(now, b_end) = t.span(new, start, stop);
+    let bound = if (lt(a_end, b_end)) { a_end } else { b_end };
+    if (same(was, now)) {
+      recur changes(old, new, bound, stop, any);
+    } else {
+      segment(start, bound, cat(was, cat(" -> ", now)));
+      recur changes(old, new, bound, stop, .t);
+    };
+  } else if (any) {
+    ();
+  } else {
+    line("  unchanged");
+  };
+}
+
+pub fn diff(base: a.Desk, desk: a.Desk, cutoff: I32, start: I32, stop: I32) {
+  print(cat(version(base), " -> "));
+  line(cat(heading(desk, cutoff), cat(" on ", interval(start, stop))));
+  changes(t.before(a.tree(base), cutoff), t.before(a.tree(desk), cutoff), start, stop, .f);
+}

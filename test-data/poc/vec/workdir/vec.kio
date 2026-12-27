@@ -25,11 +25,13 @@ import core {
   fn yes_bnd;
 }
 import list/core { type List; fn cons; fn nil; fn uncons }
-import macros/control { type Bool as Control_bool; macro if }
+import macros/control { macro if }
 import macros/match { macro match }
 import macros/spine_macros { macro widen_sum }
+import macros/types { type Bool as Library_bool }
 
-pub type Bool = Control_bool;
+/// Boolean values shared with the control library.
+pub type Bool = Library_bool;
 
 host type I32 role(i32);
 

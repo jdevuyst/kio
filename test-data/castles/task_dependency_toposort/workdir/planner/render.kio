@@ -16,6 +16,8 @@ import testapi { type Bool; type I32; type String }
 import testapi/fmt { fn bool_to_string; fn int_to_string }
 import testapi/text { fn string_concat }
 
+op _ ++ __ { impl string_concat }
+
 fn line(label: String, value: String) -> String { label.>string_concat(value).>string_concat("\n") }
 
 fn line_i32(label: String, value: I32) -> String { line(label, int_to_string(value)) }
@@ -23,25 +25,13 @@ fn line_i32(label: String, value: I32) -> String { line(label, int_to_string(val
 fn line_bool(label: String, value: Bool) -> String { line(label, bool_to_string(value)) }
 
 fn counts(result: Plan_result) -> String {
-  string_concat (
-    , line_i32("tasks: ", total())
-    , string_concat (
-        , line_i32("completed: ", completed(result_state(result)))
-        , string_concat (
-            , line_i32("rounds: ", result_rounds(result))
-            , string_concat (
-                , line_i32("ready-at-stop: ", result_stop_ready(result))
-                , string_concat (
-                    , line_i32("blocked-at-stop: ", result_stop_blocked(result))
-                    , string_concat (
-                        , line_i32("peak-ready: ", result_peak_ready(result))
-                        , line_i32("peak-blocked: ", result_peak_blocked(result))
-                        )
-                    )
-                )
-            )
-        )
-    );
+  line_i32("tasks: ", total())
+    ++ line_i32("completed: ", completed(result_state(result)))
+    ++ line_i32("rounds: ", result_rounds(result))
+    ++ line_i32("ready-at-stop: ", result_stop_ready(result))
+    ++ line_i32("blocked-at-stop: ", result_stop_blocked(result))
+    ++ line_i32("peak-ready: ", result_peak_ready(result))
+    ++ line_i32("peak-blocked: ", result_peak_blocked(result));
 }
 
 pub fn summary(result: Plan_result) -> String {

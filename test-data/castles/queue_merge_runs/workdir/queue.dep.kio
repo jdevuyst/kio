@@ -1,0 +1,8 @@
+dep queue;
+
+source {
+  path "../../../poc/queue/workdir/queue.pkg.kio";
+}
+
+rehost queue/macros/types to testapi;
+rehost queue/queue to queue_host;

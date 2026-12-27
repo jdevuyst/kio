@@ -1,6 +1,6 @@
 mod a;
 
-import macros/control { macro scope }
+import macros/sequence { macro scope }
 
 pub fn unrelated() {
   scope { () };

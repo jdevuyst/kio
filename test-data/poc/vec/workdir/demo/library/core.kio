@@ -2,8 +2,8 @@
 /// A ready-to-use library module for your own Kio package.
 mod library/core;
 
-import library/macros/control { macro scope }
 import library/macros/match { macro match }
+import library/macros/sequence { macro scope }
 import library/macros/spine_macros { macro widen_sum }
 
 // `Vec(A)` is a persistent vector — an indexed sequence with O(log n)

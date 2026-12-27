@@ -1,0 +1,61 @@
+first fit / 30 words
+new 1 4 -> @0 | ok free=26 largest=26 | 1*4 .26
+new 2 9 -> @4 | ok free=17 largest=17 | 1*4 2*9 .17
+new 3 4 -> @13 | ok free=13 largest=13 | 1*4 2*9 3*4 .13
+new 4 5 -> @17 | ok free=8 largest=8 | 1*4 2*9 3*4 4*5 .8
+new 5 8 -> @22 | ok free=0 largest=0 | 1*4 2*9 3*4 4*5 5*8
+free 2 -> released @4 | ok free=9 largest=9 | 1*4 .9 3*4 4*5 5*8
+free 4 -> released @17 | ok free=14 largest=9 | 1*4 .9 3*4 .5 5*8
+new 6 4 -> @4 | ok free=10 largest=5 | 1*4 6*4 .5 3*4 .5 5*8
+new 7 8 -> denied | ok free=10 largest=5 | 1*4 6*4 .5 3*4 .5 5*8
+free 7 -> absent | ok free=10 largest=5 | 1*4 6*4 .5 3*4 .5 5*8
+size 1 7 -> kept @0 | ok free=10 largest=5 | 1*4 6*4 .5 3*4 .5 5*8
+size 3 5 -> in place @13 | ok free=9 largest=5 | 1*4 6*4 .5 3*5 .4 5*8
+free 5 -> released @22 | ok free=17 largest=12 | 1*4 6*4 .5 3*5 .12
+size 6 10 -> moved @4 to @18 | ok free=11 largest=9 | 1*4 .9 3*5 6*10 .2
+size 1 2 -> in place @0 | ok free=13 largest=11 | 1*2 .11 3*5 6*10 .2
+new 1 6 -> busy | ok free=13 largest=11 | 1*2 .11 3*5 6*10 .2
+size 1 0 -> kept @0 | ok free=13 largest=11 | 1*2 .11 3*5 6*10 .2
+new 7 0 -> denied | ok free=13 largest=11 | 1*2 .11 3*5 6*10 .2
+new 7 5 -> @2 | ok free=8 largest=6 | 1*2 7*5 .6 3*5 6*10 .2
+free 7 -> released @2 | ok free=13 largest=11 | 1*2 .11 3*5 6*10 .2
+free 3 -> released @13 | ok free=18 largest=16 | 1*2 .16 6*10 .2
+free 6 -> released @18 | ok free=28 largest=28 | 1*2 .28
+size 1 30 -> in place @0 | ok free=0 largest=0 | 1*30
+size 1 31 -> kept @0 | ok free=0 largest=0 | 1*30
+free 1 -> released @0 | ok free=30 largest=30 | .30
+
+best fit / 30 words
+new 1 4 -> @0 | ok free=26 largest=26 | 1*4 .26
+new 2 9 -> @4 | ok free=17 largest=17 | 1*4 2*9 .17
+new 3 4 -> @13 | ok free=13 largest=13 | 1*4 2*9 3*4 .13
+new 4 5 -> @17 | ok free=8 largest=8 | 1*4 2*9 3*4 4*5 .8
+new 5 8 -> @22 | ok free=0 largest=0 | 1*4 2*9 3*4 4*5 5*8
+free 2 -> released @4 | ok free=9 largest=9 | 1*4 .9 3*4 4*5 5*8
+free 4 -> released @17 | ok free=14 largest=9 | 1*4 .9 3*4 .5 5*8
+new 6 4 -> @17 | ok free=10 largest=9 | 1*4 .9 3*4 6*4 .1 5*8
+new 7 8 -> @4 | ok free=2 largest=1 | 1*4 7*8 .1 3*4 6*4 .1 5*8
+free 7 -> released @4 | ok free=10 largest=9 | 1*4 .9 3*4 6*4 .1 5*8
+size 1 7 -> in place @0 | ok free=7 largest=6 | 1*7 .6 3*4 6*4 .1 5*8
+size 3 5 -> moved @13 to @7 | ok free=6 largest=5 | 1*7 3*5 .5 6*4 .1 5*8
+free 5 -> released @22 | ok free=14 largest=9 | 1*7 3*5 .5 6*4 .9
+size 6 10 -> in place @17 | ok free=8 largest=5 | 1*7 3*5 .5 6*10 .3
+size 1 2 -> in place @0 | ok free=13 largest=5 | 1*2 .5 3*5 .5 6*10 .3
+new 1 6 -> busy | ok free=13 largest=5 | 1*2 .5 3*5 .5 6*10 .3
+size 1 0 -> kept @0 | ok free=13 largest=5 | 1*2 .5 3*5 .5 6*10 .3
+new 7 0 -> denied | ok free=13 largest=5 | 1*2 .5 3*5 .5 6*10 .3
+new 7 5 -> @2 | ok free=8 largest=5 | 1*2 7*5 3*5 .5 6*10 .3
+free 7 -> released @2 | ok free=13 largest=5 | 1*2 .5 3*5 .5 6*10 .3
+free 3 -> released @7 | ok free=18 largest=15 | 1*2 .15 6*10 .3
+free 6 -> released @17 | ok free=28 largest=28 | 1*2 .28
+size 1 30 -> in place @0 | ok free=0 largest=0 | 1*30
+size 1 31 -> kept @0 | ok free=0 largest=0 | 1*30
+free 1 -> released @0 | ok free=30 largest=30 | .30
+
+audit probes / 8 words
+new 1 3 -> @0 | ok free=5 largest=5 | 1*3 .5
+broken header -> damaged block @0
+lost word -> damaged block @0
+duplicate handle -> extra handles
+split hole -> adjacent holes
+original -> ok free=5 largest=5 | 1*3 .5

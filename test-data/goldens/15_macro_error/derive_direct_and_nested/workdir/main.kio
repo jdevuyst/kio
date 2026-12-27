@@ -1,0 +1,15 @@
+mod main;
+
+import macros/derive { macro derive }
+
+pub type { Base: .; Wrap[T]: T }
+
+fn a() -> Base { Base.mk(()) }
+
+fn b() -> Base { Base.mk(()) }
+
+fn wrap(x: Base) -> Wrap[Base] { Wrap.mk[Base](x) }
+
+fn direct() -> Wrap[Base] { wrap(a()) }
+
+pub fn query() -> Wrap[Base] { derive((a, b, wrap, direct))[Wrap[Base]] }

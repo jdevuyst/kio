@@ -4,4 +4,4 @@ source {
   path "../../../../poc/macros/workdir/macros.pkg.kio";
 }
 
-rehost macros/control to provider;
+rehost macros/types to provider;

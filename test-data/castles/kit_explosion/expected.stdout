@@ -1,0 +1,34 @@
+coast day 7 accepted | change 0c | total 0c
+demo day 5 rejected | cycle 4 > 5 > 6 > 5
+trial day 6 rejected | missing 7 > 99
+upland day 6 accepted | change 532c | total 532c
+rush day 1 rejected | cell need 3 by day 1, capacity 0
+lake day 3 accepted | change 701c | total 1233c
+spares day 5 accepted | change 117c | total 1350c
+extension day 7 rejected | leg need 6 by day 5, capacity 5
+
+Movement for 4 accepted orders
+part | need | floor | depot | build/buy | left floor/depot
+station | 3 | 1 | 0 | 2 | 0/0
+field box | 3 | 0 | 0 | 3 | 0/0
+survey set | 1 | 0 | 0 | 1 | 0/0
+tripod | 3 | 0 | 0 | 3 | 0/0
+probe | 9 | 1 | 1 | 7 | 0/0
+panel | 5 | 0 | 1 | 4 | 0/0
+harness | 18 | 1 | 2 | 15 | 0/0
+leg | 11 | 5 | 1 | 5 | 0/0
+cell | 7 | 1 | 1 | 5 | 0/0
+screen | 4 | 0 | 1 | 3 | 0/0
+bolt | 54 | 8 | 7 | 39 | 0/0
+lead | 47 | 3 | 4 | 40 | 0/0
+plug | 35 | 1 | 2 | 32 | 0/0
+case | 3 | 1 | 2 | 0 | 0/3
+
+Purchase orders
+leg need 5 by day 5 | yard=5x1 | spare 0 | 225c
+cell need 5 by day 3 | lab=3x2 | spare 1 | 258c
+screen need 3 by day 3 | shop=3x1 | spare 0 | 375c
+bolt need 39 by day 3 | yard=7x5 shop=2x2 | spare 0 | 208c
+lead need 40 by day 3 | wire=4x10 | spare 0 | 164c
+plug need 32 by day 3 | wire=4x8 | spare 0 | 120c
+Total 1350c

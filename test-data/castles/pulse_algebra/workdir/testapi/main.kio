@@ -1,0 +1,5 @@
+mod testapi/main;
+
+import pulse/score as score;
+
+pub fn main() { score.read_score() }

@@ -1,0 +1,117 @@
+mod edition;
+
+import dict/dict as d;
+import folio { type Ids; type Leaf; type Table; fn code; fn compare; fn subjects }
+import list/core { type List; fn cons; fn nil }
+import list/list as l;
+import macros/control { fn not; macro if; op_macro _ && .__ }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Bool; type I32 }
+import testapi/arith { fn add_i32; fn eq_i32; fn leq_i32; fn sub_i32 }
+
+pub type { Edition: Ids & Table[Leaf] & Table[Ids] { mk; get } }
+
+pub fn order(book: Edition) -> Ids { let .(ids, _, _) = Edition.get(book); ids }
+
+pub fn pages(book: Edition) -> Table[Leaf] { let .(_, by_id, _) = Edition.get(book); by_id }
+
+pub fn postings(book: Edition) -> Table[Ids] { let .(_, _, by_topic) = Edition.get(book); by_topic }
+
+pub fn references(book: Edition, topic: I32) -> Ids {
+  d.get_or(compare, postings(book), topic, nil[_]);
+}
+
+fn omit(x: I32, xs: Ids) -> Ids {
+  l.filter(.(i) { not(eq_i32(i, x)) }, xs);
+}
+
+fn place(ids: Ids, id: I32, page: I32) -> Ids {
+  let offset = sub_i32(page, 1);
+  l.append(l.take(offset, ids), cons(id, l.drop(offset, ids)));
+}
+
+fn attach(id: I32, index: Table[Ids], topic: I32) -> Table[Ids] {
+  let hits = d.get_or(compare, index, topic, nil[_]);
+  d.insert(compare, index, topic, cons(id, hits));
+}
+
+fn detach(id: I32, index: Table[Ids], topic: I32) -> Table[Ids] {
+  let hits = omit(id, d.get_or(compare, index, topic, nil[_]));
+  if (l.null(hits)) {
+    d.delete(compare, index, topic);
+  } else {
+    d.insert(compare, index, topic, hits);
+  };
+}
+
+fn add_leaf(book: Edition, page: I32, item: Leaf) -> Edition {
+  let .(ids, by_id, by_topic) = Edition.get(book);
+  let id = code(item);
+  let updated = l.foldl(.(index, topic) { attach(id, index, topic) }, by_topic, subjects(item));
+  Edition.mk(place(ids, id, page), d.insert(compare, by_id, id, item), updated);
+}
+
+fn remove_leaf(book: Edition, item: Leaf) -> Edition {
+  let .(ids, by_id, by_topic) = Edition.get(book);
+  let id = code(item);
+  let updated = l.foldl(.(index, topic) { detach(id, index, topic) }, by_topic, subjects(item));
+  Edition.mk(omit(id, ids), d.delete(compare, by_id, id), updated);
+}
+
+fn relocate(book: Edition, id: I32, page: I32) -> Edition {
+  let .(ids, by_id, by_topic) = Edition.get(book);
+  Edition.mk(place(omit(id, ids), id, page), by_id, by_topic);
+}
+
+pub fn collate(manuscript: List[Leaf]) -> Edition {
+  let blank = Edition.mk(nil[_], d.empty[_][_], d.empty[_][_]);
+  l.foldr(.(item, book) { add_leaf(book, 1, item) }, blank, manuscript);
+}
+
+pub type Edit = { Insert: I32 & Leaf } | { Cut: I32 } | { Move: I32 & I32 };
+
+pub fn insert(page: I32, item: Leaf) -> Edit { widen_sum(Insert.mk(page, item)) }
+
+pub fn cut(id: I32) -> Edit { widen_sum(Cut.mk(id)) }
+
+pub fn move(id: I32, page: I32) -> Edit { widen_sum(Move.mk(id, page)) }
+
+pub type Decision = Edition | { Unknown: I32 } | { Duplicate: I32 } | { Outside: I32 };
+
+fn valid(page: I32, total: I32) -> Bool { leq_i32(1, page) && leq_i32(page, total) }
+
+pub fn revise(book: Edition, edit: Edit) -> Decision {
+  let leaves = pages(book);
+  let count = d.size(leaves);
+  match (edit) {
+    .(addition: Insert) {
+      let .(page, item) = Insert.get(addition);
+      let id = code(item);
+      if (d.has_key(compare, leaves, id)) {
+        widen_sum(Duplicate.mk(id));
+      } else if (valid(page, add_i32(count, 1))) {
+        widen_sum(add_leaf(book, page, item));
+      } else {
+        widen_sum(Outside.mk(page));
+      };
+    };
+    .(removal: Cut) {
+      let id = Cut.get(removal);
+      match (d.get(compare, leaves, id)) {
+        .(item: Leaf) { widen_sum(remove_leaf(book, item)) };
+        .() { widen_sum(Unknown.mk(id)) };
+      };
+    };
+    .(shift: Move) {
+      let .(id, page) = Move.get(shift);
+      if (not(d.has_key(compare, leaves, id))) {
+        widen_sum(Unknown.mk(id));
+      } else if (valid(page, count)) {
+        widen_sum(relocate(book, id, page));
+      } else {
+        widen_sum(Outside.mk(page));
+      };
+    };
+  };
+}

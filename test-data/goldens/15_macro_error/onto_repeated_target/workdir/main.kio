@@ -1,0 +1,5 @@
+mod main;
+
+import macros/algebraic_macros { macro onto }
+
+pub fn example[A](x: A) -> A | A { onto(x)[A | A] }

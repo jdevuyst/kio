@@ -1,0 +1,110 @@
+mod tile/layout;
+
+import cover/matrix as matrix;
+import index { fn each; op _ * _; op _ + _; op _ - _; op _ < _; op _ == _ }
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type Array; type I32 }
+import testapi/array {
+  fn array_get as at;
+  fn array_len as len;
+  fn array_make_empty as empty;
+  fn array_make_filled as filled;
+  fn array_push as push;
+  fn array_set as set;
+}
+import testapi/iter { fn loop }
+import tile/shape as shape;
+
+pub type { Board: I32 & I32 & Array[I32] & I32 { mk; pub get } }
+
+pub type Placement = I32 & shape.Point & shape.Mask;
+
+rec(loop) fn number(grid: Array[I32], i: I32, count: I32) -> I32 {
+  if (i == len(grid)) {
+    count;
+  } else if (at(grid, i) == 0) {
+    recur number(grid, i + 1, count);
+  } else {
+    set(grid, i, count + 1);
+    recur number(grid, i + 1, count + 1);
+  };
+}
+
+pub fn board(width: I32, height: I32, holes: Array[shape.Point]) -> Board {
+  let grid = filled(width * height, 1[I32]);
+  each(len(holes), .(i) { let .(x, y) = at(holes, i); set(grid, (y * width) + x, 0) });
+  let count = number(grid, 0, 0);
+  Board.mk(width, height, grid, count);
+}
+
+rec(loop) fn footprint (
+  , surface: Board
+  , origin: shape.Point
+  , cells: Array[shape.Point]
+  , at_cell: I32
+  , columns: Array[I32]
+  ) -> Array[I32] | . {
+  if (at_cell < len(cells)) {
+    let .(width, _, grid, _) = Board.get(surface);
+    let .(x, y) = origin;
+    let .(dx, dy) = at(cells, at_cell);
+    let column = at(grid, ((y + dy) * width) + (x + dx));
+    if (column == 0) {
+      widen_sum(());
+    } else {
+      push(columns, column);
+      recur footprint(surface, origin, cells, at_cell + 1, columns);
+    };
+  } else {
+    widen_sum(columns);
+  };
+}
+
+fn place (
+  , surface: Board
+  , piece: I32
+  , mask: shape.Mask
+  , table: matrix.Matrix
+  , placements: Array[Placement]
+  ) {
+  let .(width, height, _, count) = Board.get(surface);
+  let .(w, h, cells) = mask;
+  each (
+    , (height - h) + 1
+    , .(y) {
+        each (
+          , (width - w) + 1
+          , .(x) {
+              match (footprint(surface, (x, y), cells, 0, empty())) {
+                .(columns: Array[I32]) {
+                  push(columns, (count + piece) + 1);
+                  matrix.add_row(table, len(placements), columns);
+                  push(placements, (piece, (x, y), mask));
+                };
+                .() { () };
+              };
+            }
+          );
+      }
+    );
+}
+
+pub fn assemble(surface: Board, pieces: Array[shape.Piece], motion: shape.Motion) ->
+  & matrix.Matrix
+  & Array[Placement]
+  {
+  let .(_, _, _, count) = Board.get(surface);
+  let table = matrix.create(count + len(pieces));
+  let placements = empty[Placement]();
+  each (
+    , len(pieces)
+    , .(i) {
+        let .(_, points) = at(pieces, i);
+        let masks = shape.orientations(points, motion);
+        each(len(masks), .(j) { place(surface, i, at(masks, j), table, placements) });
+      }
+    );
+  (table, placements);
+}
