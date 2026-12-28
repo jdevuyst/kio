@@ -1,11 +1,17 @@
 sig collision v(6);
 
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn last(value: . | .);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
         pub type Last_value = . & .;
-        host fn last(value: . | .);
       };
     };
   };
@@ -25,16 +31,22 @@ v(2) {
 }
 
 v(3) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Number role(i32);
         host type Unused[T];
         host fn archive(value: Number & Number) -> Number & Number;
-        pub fn dispatch() -> Number | .;
         host fn read() -> Number | .;
         host fn score()(_pair: Number & Number) -> Number;
         host fn select(_unit: .)(_callback: [T] T -> T) -> Number;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub fn dispatch() -> Number | .;
       };
     };
   };

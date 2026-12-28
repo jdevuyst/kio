@@ -341,7 +341,7 @@ fn render_type(
             let mut head = if scoped && let Some(argument) = arguments.get(segments[0].as_str()) {
                 (*argument).to_owned()
             } else if !scoped && let Some(binding) = shapes.host_types().resolve(ty, module) {
-                format!("{} h", binding.assoc_name)
+                binding.family_head(args.len())?
             } else {
                 let head = Type::Path {
                     segments: segments.clone(),

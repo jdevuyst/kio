@@ -1,11 +1,17 @@
 sig collision v(5);
 
 v(1) {
+  breaking {
+    add {
+      mod collision/api {
+        host fn first(value: Epoch & . & .);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod collision/api {
         pub type { Epoch: . { pub mk; pub get } };
-        host fn first(value: Epoch & . & .);
       };
     };
   };
@@ -23,6 +29,8 @@ v(2) {
         pub type { Epoch: . & . { pub mk; pub get } };
       };
     };
+  };
+  nonbreaking {
     remove {
       collision/api.first;
     };
@@ -33,6 +41,10 @@ v(3) {
   breaking {
     remove {
       collision/api.Epoch;
+    };
+  };
+  nonbreaking {
+    remove {
       collision/api.second;
     };
   };

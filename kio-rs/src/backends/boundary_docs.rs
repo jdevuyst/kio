@@ -171,7 +171,7 @@ mod tests {
     fn retained_site_cannot_read_same_name_current_private_docs() {
         let package = package();
         let signature = crate::pass::parser::parse_signature_file(
-            "sig fixture v(3); v(1) { nonbreaking { add { mod a { host fn old() -> .; } } } } v(2) { breaking { remove {  a.old;  } } }",
+            "sig fixture v(3); v(1) { breaking { add { mod a { host fn old() -> .; } } } } v(2) { nonbreaking { remove {  a.old;  } } }",
             None,
         ).unwrap();
         let replayed = crate::sig::replay(&signature).unwrap();

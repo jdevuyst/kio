@@ -834,6 +834,13 @@ fn haskell_method(
                 where_clause: String::new(),
             }
         }
+        HostFnBodyKind::ChooseRight { i32 } => {
+            let value = format!("f ({0}, {0})", role(i32));
+            TraitMethod {
+                type_params: vec!["f".to_owned()],
+                ..method(vec![value.clone(); 2], value)
+            }
+        }
         HostFnBodyKind::BoxGet { box_type } => {
             let boxed = haskell_assoc_ref(owners, box_type, &["t"]);
             TraitMethod {
@@ -1011,6 +1018,7 @@ fn haskell_canonical_method(
         }
         HostFnBodyKind::MakeToken { .. }
         | HostFnBodyKind::TokenValue { .. }
+        | HostFnBodyKind::ChooseRight { .. }
         | HostFnBodyKind::BoxGet { .. }
         | HostFnBodyKind::BoxMake { .. }
         | HostFnBodyKind::CallStep { .. }
@@ -1894,7 +1902,11 @@ fn render_export_driver(
   kio <- {make} pkg
   {direct} pkg kio >>= printPair
   {relayed} pkg kio >>= printPair
+  {choose} pkg host kio >>= {direct} pkg >>= printPair
+  {choose_box} pkg kio host >>= printPair
 "#,
+            choose = pkg_export(owners, "testapi/main", "choose"),
+            choose_box = pkg_export(owners, "testapi/main", "choose_box"),
             direct = pkg_export(owners, "testapi/main", "direct"),
             relayed = pkg_export(owners, "testapi/main", "relayed"),
             make = pkg_export(owners, "testapi/main", "make"),
@@ -2244,14 +2256,6 @@ fn render_export_driver(
         )
             .replace("KioRunnerSelectedI32", &selected)
         }
-        // `make(String, I32, I32) -> Outer` exported in `testapi/main`,
-        // where the label-minted `Inner` wraps `(I32 & I32)` and `Outer`
-        // wraps `(String & Inner)`. Their transparent payloads are exposed
-        // through the stable typed `Outer.get` / `Inner.get` return-boundary
-        // patterns (the same shapes the
-        // newtype projectors read). Print all three leaf slots; the
-        // nested-named-product return is the nested-binder regression
-        // shape.
         ExportDriver::CompoundInputOnce => {
             let direct_view = owners.export_view("testapi/main", "direct");
             let callback_view = owners.export_view("testapi/main", "callback");
@@ -2526,6 +2530,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         HostFnBodyKind::ScalarIsTrue { .. } => CanonicalKind::ScalarIsTrue,
         HostFnBodyKind::MakeToken { .. }
         | HostFnBodyKind::TokenValue { .. }
+        | HostFnBodyKind::ChooseRight { .. }
         | HostFnBodyKind::BoxGet { .. }
         | HostFnBodyKind::BoxMake { .. }
         | HostFnBodyKind::CallStep { .. }
@@ -2579,6 +2584,7 @@ fn render_haskell_body_for_binding(
         }
         // `box_make` / `box_get` wrap and unwrap the runner's exact Box type.
         HostFnBodyKind::BoxMake { box_type: _ } => "\\arg0 -> pure (KioRunnerBox arg0)".to_owned(),
+        HostFnBodyKind::ChooseRight { .. } => "\\_ right -> putStrLn \"choose\" >> pure right".to_owned(),
         HostFnBodyKind::BoxGet { box_type: _ } => "\\(KioRunnerBox arg0) -> pure arg0".to_owned(),
         // The emitted polymorphic-function newtype crosses unchanged.
         HostFnBodyKind::RoundFunctor | HostFnBodyKind::RoundMonad | HostFnBodyKind::RoundPicker => {

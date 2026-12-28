@@ -669,15 +669,21 @@ pub fn serve(h: Handle) -> Handle { h }
         let sig_src = "sig app v(1);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Handle role(i32);
         host fn open() -> Handle;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn serve(h: Handle) -> Handle;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 ";
         let file =
@@ -1337,15 +1343,20 @@ pub fn close(h: Handle) -> Handle { h }
         let sig_src = "sig app v(1);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Handle role(i32);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn serve(h: Handle) -> Handle;
-      }
-    }
-
-  }
+      };
+    };
+  };
 }
 ";
         let file =
@@ -1466,15 +1477,21 @@ host fn todo_h() -> H;
         let sig_src = "sig app v(2);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(i32);
         host fn todo_h() -> H;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn f(x: H) -> H;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 
 v(2) {
@@ -1482,9 +1499,9 @@ v(2) {
     modify {
       mod api {
         pub fn f() -> H;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 ";
         let file =

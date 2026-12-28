@@ -582,6 +582,7 @@ mod tests {
                 pub fn delayed[A]() -> .;
                 pub fn adjacent[A][B] -> .;
                 pub fn mixed[A](value: A)[B] -> A;
+            } } }; breaking { add { mod api {
                 host fn required[A]() -> .;
             } } } }";
         let parsed = crate::pass::parser::parse_signature_file(source, None).unwrap();

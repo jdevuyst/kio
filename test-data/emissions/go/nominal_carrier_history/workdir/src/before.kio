@@ -1,3 +1,5 @@
 mod before;
 
+pub type Wrapped = . & .;
+
 pub type { Ticket: . { pub mk; get } }

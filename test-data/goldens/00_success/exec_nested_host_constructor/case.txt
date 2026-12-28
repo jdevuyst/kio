@@ -1,0 +1,3 @@
+Carrier takes a type constructor. Passing the host type Box to it
+leaves the element type open. Keep that application intact when
+constructing, passing and projecting a tag.

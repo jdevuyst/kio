@@ -25,7 +25,7 @@ v(2) {
 }
 
 v(3) {
-  nonbreaking {
+  breaking {
     remove {
       api/child.Record
     }

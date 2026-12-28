@@ -1,13 +1,19 @@
 sig realpack v(3);
 
 v(1) {
+  breaking {
+    add {
+      mod old {
+        host fn lookup() -> Name & Email;
+      };
+    };
+  };
   nonbreaking {
     add {
       mod old {
         pub type { Email: . { pub mk; pub get } };
         pub type { Name: . { pub mk; pub get } };
         pub fn find() -> Name & Email;
-        host fn lookup() -> Name & Email;
       };
     };
   };

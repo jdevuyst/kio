@@ -26,7 +26,7 @@ impl PartialOrd for GoIndexType {
 pub(super) struct GoIndexDeclarations {
     pub(super) shapes: BTreeSet<FacadeShellId>,
     declarations: BTreeMap<GoIdentifier, String>,
-    nominal_provenance: BTreeMap<GoIdentifier, GoDeclarationProvenance>,
+    nominal_provenance: BTreeMap<GoIdentifier, BoundaryFacadeSupportOrigin>,
     pub(super) parameters: BTreeMap<GoType, GoIndexType>,
 }
 
@@ -72,7 +72,7 @@ impl GoIndexDeclarations {
         names: &BTreeMap<QualifiedTypeName, String>,
         kind: Kind,
         native: Option<&GoType>,
-        provenance: GoDeclarationProvenance,
+        provenance: BoundaryFacadeSupportOrigin,
     ) -> Result<GoIndexType, GoFacadeError> {
         // Before allocation the exact owner distinguishes same-leaf declarations.
         // Body-only dependencies stay private to the generated package.
@@ -123,7 +123,7 @@ impl GoIndexDeclarations {
         &mut self,
         shell: &GoFacadeShell,
         indices: &[GoType],
-        provenance: GoDeclarationProvenance,
+        provenance: BoundaryFacadeSupportOrigin,
     ) -> Result<GoType, GoFacadeError> {
         self.shapes.insert(shell.id.clone());
         let marker = self.marker(

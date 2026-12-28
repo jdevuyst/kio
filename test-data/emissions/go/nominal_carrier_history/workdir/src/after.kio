@@ -1,3 +1,5 @@
 mod after;
 
+host type Wrapped[A];
+
 pub type { Ticket: . { pub mk; get }; Pass: . { pub mk; get } }

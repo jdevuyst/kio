@@ -1,7 +1,7 @@
 sig app v(6);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(str);
@@ -11,7 +11,7 @@ v(1) {
 }
 
 v(2) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn h_from_kio();
@@ -37,7 +37,7 @@ v(4) {
 }
 
 v(5) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn h_from_kio();

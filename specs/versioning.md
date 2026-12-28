@@ -261,7 +261,7 @@ omitting empty sections:
 sig app v(2);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod app {
         host type Str role(str);
@@ -351,9 +351,12 @@ A change is placed under `breaking` or `nonbreaking` by its **computed
 verdict** against the compatibility relation, not by which operation produced
 it. A `remove` of an export is breaking; an `add` of an export is nonbreaking;
 a `modify` is breaking or nonbreaking depending on whether the new type is
-compatible. The placement is *verified* against the variance rules, so a
-changelog that files a breaking change under `nonbreaking` is rejected. (The
-partition is keyed to the verdict, not the operation.)
+compatible.
+
+Replay checks each change in order, starting with the empty interface before
+`v(1)`. For example, adding a required host function in `v(1)` belongs under
+`breaking`. Filing it under `nonbreaking` is an error even if a later change
+removes the function. A second removal requires an intervening addition.
 
 ### Operation entries and version-local context
 
@@ -606,7 +609,8 @@ The mutating work is in subcommands:
 
 - **`kio sig log [--breaking] [--since <N>]`** — pretty-print the changelog. The
   file *is* the history, so this renders the recorded blocks, each version with
-  its `-m` commit message (its `///` doc slot). `--breaking` filters the display to
+  its `-m` commit message (its `///` doc slot). Kio validates the sealed history
+  before displaying any entries or applying filters. `--breaking` filters the display to
   versions that carry a `breaking { ... }` section; `--since <N>` scopes the
   display to versions after `N`. Both are **read-only display filters** — they
   change what is shown, never the file. A filtered block retains the minimal

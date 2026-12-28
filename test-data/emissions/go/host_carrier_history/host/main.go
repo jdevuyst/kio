@@ -8,10 +8,18 @@ import (
 
 func main() {
 	first, second := "first", "second"
+	// The retired method and type disagree on Parcel's arity. Neither
+	// reserves the name when the new owner declares Parcel.
+	var _ k.ParcelIndex
+	pkg := k.New[string](nil)
+	var parcel k.Parcel[k.AtomIndex[int]] = k.UnsafeParcelFromNative[k.AtomIndex[int]](&second)
+	parcelView := pkg.After.ParcelView[k.AtomIndex[int]]()
+	if parcelView.Unprepare(parcelView.Prepare(parcel)).UnsafeNative() != &second {
+		panic("the new owner's parcel lost its payload")
+	}
 	var _ k.UnsafeBoxFromNative
 	var original k.Box[int] = k.UnsafeBoxFromNative_[int](&first)
 	var added k.Box_[int] = k.UnsafeBoxFromNative__[int](&second)
-	pkg := k.New[string](nil)
 	if pkg.Before.Keep(original).UnsafeNative() != &first ||
 		pkg.After.Keep(added).UnsafeNative() != &second {
 		panic("native storage identity changed")

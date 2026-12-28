@@ -19,13 +19,19 @@ v(2) {
 }
 
 v(3) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn apply(callback: [T] T -> T);
+        host fn submit(first: .)(second: [A] A -> A)();
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn call();
         pub fn relay(first: [T] T -> T) -> [T] T -> T;
-        host fn submit(first: .)(second: [A] A -> A)();
       };
     };
   };

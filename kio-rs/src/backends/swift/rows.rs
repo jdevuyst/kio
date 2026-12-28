@@ -113,7 +113,7 @@ impl SourceAliases {
         // retained uses, then the earliest removal first.
         let mut rows = BTreeMap::<Option<u32>, ProductRows>::new();
         for site in prepared.sites() {
-            rows.entry(super::stages::origin(site).removed_at_version())
+            rows.entry(site.support_origin().removed_at_version())
                 .or_default()
                 .include_callable(site.plan(), site.presentation().head_stages(), is_nominal);
         }
@@ -309,7 +309,7 @@ impl SourceTypePresentation<'_, '_> {
         parameters: &mut [String],
         returned: &mut String,
     ) -> Result<(), EmitError> {
-        let origin = super::stages::origin(site);
+        let origin = site.support_origin();
         let display = super::stages::project(self.shapes.package(), site, |name| {
             self.names
                 .source_aliases
@@ -371,7 +371,7 @@ impl SourceTypePresentation<'_, '_> {
             plan: plan.value_plan(),
             shapes: self.shapes,
             retained_nominals: Some(site.nominals()),
-            origin: super::stages::origin(site),
+            origin: site.support_origin(),
         };
         let root = if constructor {
             let Some(root) = display.parameters.iter().flatten().next() else {

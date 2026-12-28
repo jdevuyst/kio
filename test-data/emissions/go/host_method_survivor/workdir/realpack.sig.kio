@@ -1,7 +1,7 @@
 sig realpack v(4);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod printer {
         host fn print();
@@ -11,11 +11,15 @@ v(1) {
 }
 
 v(2) {
-  nonbreaking {
+  breaking {
     add {
       mod audit {
         host fn print();
       };
+    };
+  };
+  nonbreaking {
+    add {
       mod main {
         pub fn run();
       };

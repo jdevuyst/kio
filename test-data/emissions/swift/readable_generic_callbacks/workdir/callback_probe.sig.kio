@@ -37,6 +37,9 @@ v(2) {
         pub type Old_value = [U] U -> U;
       };
     };
+    remove {
+      archived.Archived_identity;
+    };
   };
   nonbreaking {
     add {
@@ -45,7 +48,6 @@ v(2) {
       };
     };
     remove {
-      archived.Archived_identity;
       archived.old;
     };
   };

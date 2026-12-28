@@ -1,11 +1,17 @@
 sig callback v(5);
 
 v(1) {
+  breaking {
+    add {
+      mod contacts {
+        host fn preserved(value: [X][A] X -> X) -> [X] X -> X;
+      };
+    };
+  };
   nonbreaking {
     add {
       mod contacts {
         pub fn keep(first: [A] A -> A, pair: . & .) -> [A] A -> A;
-        host fn preserved(value: [X][A] X -> X) -> [X] X -> X;
         pub fn refill(value: [X][A] X -> X) -> [X] X -> X;
         pub fn relay(value: [X][A] X -> X) -> [X] X -> X;
       };
@@ -15,6 +21,11 @@ v(1) {
 
 v(2) {
   breaking {
+    add {
+      mod contacts/preserved {
+        host fn another(value: [T] T -> T) -> [T] T -> T;
+      };
+    };
     modify {
       mod contacts {
         pub fn relay(value: [X][A] X -> X, value_fn: [X] X -> X) -> [X] X -> X;
@@ -23,9 +34,6 @@ v(2) {
   };
   nonbreaking {
     add {
-      mod contacts/preserved {
-        host fn another(value: [T] T -> T) -> [T] T -> T;
-      };
       mod contacts/refill {
         pub fn another(value: [T] T -> T) -> [T] T -> T;
       };

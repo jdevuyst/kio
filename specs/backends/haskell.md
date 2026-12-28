@@ -382,6 +382,16 @@ current package signatures. Associated families use native
 the removed declaration and signature version. An exact identity that is live
 again is required, not deprecated: live provenance wins.
 
+A view module belongs to one callable. When only a removed method uses
+it, the module carries a `DEPRECATED` pragma covering its aliases, patterns
+and record selectors. The owner’s `Host` class is deprecated when all its
+methods have been removed. The `Types` class remains current while the
+owner has any live host type or method. Otherwise it too is deprecated.
+
+When a retained signature, view or type equation must refer to a retired
+type, Kio [suppresses deprecation warnings in the affected generated module](../../evidence/backend-decisions.md#haskell-deprecation-warnings-in-generated-modules).
+Application code still receives the deprecation notices.
+
 ### Incompatible retained declaration epochs are not source-stable on Haskell
 
 One Haskell nominal identity cannot represent incompatible exact declaration

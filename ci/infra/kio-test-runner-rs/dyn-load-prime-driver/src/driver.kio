@@ -1200,6 +1200,24 @@ fn serve_protocol(descriptor: Host_fn, dom: Value) -> Call_result {
     } else {
       serve_default(descriptor, dom);
     };
+  } else if (
+    , host_id_eq (
+        , host_fn_id(descriptor)
+        , mk_host_id("testapi/arith"[String], "choose_right"[String])
+        )
+    ) {
+    match (un_value(dom)) {
+      (
+        , .(pair: V_product) {
+            match (V_product.get(pair)) {
+              .(_left: Value, right: Value) { print("choose\n"[String]); call_done(right) };
+            };
+          }
+        , .(_other: V_closure | V_hostfn | V_sum | V_unit | V_host) {
+            call_stuck("choose_right expected two applications"[String]);
+          }
+        );
+    };
   } else if (string_eq(identity, "box_get"[String])) {
     if (host_id_eq(host_fn_id(descriptor), mk_host_id("testapi/arith"[String], "box_get"[String]))) {
       call_done(dom);
@@ -1968,6 +1986,7 @@ fn opaque_print_pair[P](surf: Surface[P], result: P | Diag) {
 // and box_get above are its explicit storage operations. Surface constructors
 // below therefore build the host-origin payload before it enters the guest.
 fn script_opaque_product[P](surf: Surface[P]) {
+  let unit = surf.>select { Unit_in.get[P] };
   let host =
     (surf.>select { Pair_in.get[P] }) (
       , ((surf.>select { I32_in.get[P] })(11[I32]), (surf.>select { I32_in.get[P] })(17[I32]))
@@ -1975,10 +1994,22 @@ fn script_opaque_product[P](surf: Surface[P]) {
   opaque_print_pair(surf, call_export(surf, "testapi/main.direct"[String], host));
   opaque_print_pair(surf, call_export(surf, "testapi/main.relayed"[String], host));
   compound_input_value (
-    , call_export(surf, "testapi/main.make"[String], surf.>select { Unit_in.get[P] })
+    , call_export(surf, "testapi/main.make"[String], unit)
     , .(kio: P) {
         opaque_print_pair(surf, call_export(surf, "testapi/main.direct"[String], kio));
         opaque_print_pair(surf, call_export(surf, "testapi/main.relayed"[String], kio));
+        let pair = surf.>select { Pair_in.get[P] };
+        let choose = call_export(surf, "testapi/main.choose"[String], unit);
+        compound_input_value (
+          , apply_result(surf, choose, pair(host, kio))
+          , .(chosen: P) {
+              opaque_print_pair(surf, call_export(surf, "testapi/main.direct"[String], chosen));
+            }
+          );
+        opaque_print_pair (
+          , surf
+          , call_export(surf, "testapi/main.choose_box"[String], pair(kio, host))
+          );
       }
     );
 }

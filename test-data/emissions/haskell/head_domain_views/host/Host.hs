@@ -10,6 +10,7 @@ import qualified App.Interface.Views.Exports.Modules.Api.Take as Take
 import qualified App.Modules.Api as Api
 
 data Context = Context
+instance Host.Types Context
 instance Host.Host Context IO where
   first _ (First.Input () () ()) = pure ()
 

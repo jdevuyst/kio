@@ -1,12 +1,18 @@
 sig app v(2);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Str role(str);
-        pub fn echo(s: Str) -> Str;
         host fn open() -> Str;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub fn echo(s: Str) -> Str;
       };
     };
   };

@@ -1787,7 +1787,7 @@ mod prepared_tests {
         let signature = parse_signature_file(
             r#"sig pkg v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn old(value: .) -> .;

@@ -434,6 +434,27 @@ type variable from renaming. For a partially applied module function
 only the remaining stages introduce binders. Thus the supplied arguments
 keep their meaning under each change of bound names.
 
+For an opaque newtype without existential parameters, the Haskell
+emitter applies the private constructor or projection helper to the
+checked type arguments in binder order, including those absent from
+the payload. Each application substitutes the corresponding
+argument in the remaining type. These applications have no value
+operands, so they leave the evaluation of the payload unchanged.
+For a host type constructor, applying the associated family to the
+host already saturates the family. Its result accepts the remaining
+arguments. Supplying a prefix therefore leaves exactly the kind of
+the unapplied suffix.
+
+A private declaration can reuse the name of a retired type. A body
+refers to the current declaration. A retained signature refers to
+the definition recorded for that signature. The two lookups use
+separate contexts, with distinct Haskell names when both types are
+needed. For a retained host type the internal type equation refers
+to the same associated family as the public method. Substitution of
+an older host's instance thus gives the same input type in the method
+and its public alias. Only live requirements contribute constraints
+to package creation.
+
 ### Carrying a numeric value into a host
 
 Start at [literal checking](../../../kio-rs/src/pass/typecheck_core/synth.rs).
@@ -1558,6 +1579,27 @@ operation rules. Every active export visible there has a legal name
 that reads back its own signature and code. In particular, no separate
 assumption of successful allocation or prior publication is required.
 The proof uses the same pages and writes for every export in a scope.
+
+The [Go replay](../../../kio-rs/src/backends/go/history.rs) must supply
+the inventory at each version. A removed method may still be the only
+use of a type. Conversely, two removed declarations may require
+incompatible definitions of the same type. Counting removal records
+would give the wrong owners in both cases.
+
+[Boundary preparation](../../../kio-rs/src/backends/boundary_facade.rs)
+compares declarations by qualified name. A current host type or public
+newtype determines which old methods still have compatible signatures.
+An alias of the same name does not supply a nominal identity. Without
+a current nominal declaration, the compiler compares
+the declarations needed by the old methods and any retained host type
+of the same name. A conflict rules out the type and methods that need
+it. A private declaration cannot settle that conflict. The same check
+runs on each sealed version and on the final package. Go reserves an
+index for each surviving type and requests its other names according
+to its representation. A type used only by an old method therefore
+keeps its index across versions, while a discarded type releases it.
+This is the argument for the inputs to the history proof. Lean does
+not reconstruct the inventories from Kio signatures.
 
 The model assumes a unique request per owner, priority order, stable
 native equivalence and a sound overlap test for the chosen site.

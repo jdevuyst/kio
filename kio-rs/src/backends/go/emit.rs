@@ -1078,23 +1078,23 @@ fn hidden() -> . { () }",
         let package = package("mod api;");
         let replayed = replayed_interface(
             r#"sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
-        host fn old(value: . & (. | .)) -> ((. | .) | (. & .));
-      }
-    }
-  }
+        host fn old(value: . & (. | .)) -> (. | .) | (. & .);
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#,
         );
@@ -1143,7 +1143,7 @@ v(2) {
         let replayed = replayed_interface(
             r#"sig pkg v(3);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Legacy role(i32);
@@ -1228,25 +1228,35 @@ v(2) {
         let package = package("mod api;");
         let replayed = replayed_interface(
             r#"sig pkg v(3);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn old(value: Token);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Token: . { pub mk; get; }; };
-        host fn old(value: Token) -> .;
-      }
-    }
-  }
+        pub type { Token: . { pub mk; get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Token;
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#,
         );

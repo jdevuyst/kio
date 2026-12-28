@@ -142,14 +142,6 @@ v(2) {
         host type H;
       };
     };
-  };
-  nonbreaking {
-    add {
-      api.Fresh;
-      // reference tail
-
-      // add close
-    };
     modify {
       mod api {
         pub type Old = !;
@@ -160,6 +152,14 @@ v(2) {
       // removed tail
 
       // removed close
+    };
+  };
+  nonbreaking {
+    add {
+      api.Fresh;
+      // reference tail
+
+      // add close
     };
   };
   // with tail

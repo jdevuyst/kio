@@ -7,6 +7,7 @@ struct PublicName {
     owner: String,
     module: String,
     leaf: String,
+    retired: bool,
 }
 
 pub(super) struct PublicTypeNames<'a> {
@@ -35,7 +36,7 @@ impl<'a> PublicTypeNames<'a> {
             let module = names.owner_module("export", package, owner);
             imports.insert(module.clone(), format!("import qualified {module}\n"));
         }
-        for nominal in nominals.iter().filter(|n| n.public) {
+        for nominal in nominals.iter().filter(|n| n.is_public()) {
             let public = names.owner_module("export", package, &nominal.owner);
             let internal = names.owner_module("nominal", package, &nominal.owner);
             references.insert(
@@ -44,6 +45,8 @@ impl<'a> PublicTypeNames<'a> {
                     owner: public.clone(),
                     module: public,
                     leaf: nominal.name.clone(),
+                    retired: nominal.visibility
+                        == super::super::native::NominalVisibility::Retained,
                 },
             );
         }
@@ -56,6 +59,7 @@ impl<'a> PublicTypeNames<'a> {
                     declaration.assoc_name.clone(),
                     PublicName {
                         owner: capability.clone(),
+                        retired: matches!(declaration.origin, crate::backends::boundary_facade::BoundaryHostBindingOrigin::Retained { .. }),
                         module: module.clone(),
                         leaf: super::super::layout::type_name(
                             &declaration.source_name,
@@ -106,6 +110,7 @@ impl<'a> PublicTypeNames<'a> {
             catalog: self,
             module,
             imports: BTreeSet::new(),
+            mentions_retired_type: false,
             shadowed_prelude: self.local_prelude_names.get(module),
         }
     }
@@ -115,6 +120,7 @@ pub(super) struct ModuleTypes<'a> {
     catalog: &'a PublicTypeNames<'a>,
     pub(super) module: &'a str,
     pub(super) imports: BTreeSet<String>,
+    pub(super) mentions_retired_type: bool,
     shadowed_prelude: Option<&'a BTreeSet<String>>,
 }
 
@@ -162,6 +168,10 @@ impl ModuleTypes<'_> {
             self.require(&names.fixed_module("core", "Internal.Core"));
             out.push_str(token);
         } else if let Some(reference) = self.catalog.references.get(token) {
+            // A callback can expose a Core alias whose definition names a
+            // retired type. Only the module writing that reference needs
+            // the warning exemption.
+            self.mentions_retired_type |= reference.retired;
             if reference.owner == self.module {
                 out.push_str("OwnerTypes");
             } else {

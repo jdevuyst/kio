@@ -6,9 +6,8 @@
 //! AST recursion.
 
 use crate::ast::{
-    CallArg, Expr, FnDef, HostFn, HostFnParam, HostType, Item, LitAnnotationExt, Lowered, Module,
-    Never, Newtype, Phase, Prime, Signature, SignatureParam, Type, TypeAlias, TypeParam,
-    UserMacroDef,
+    CallArg, Expr, HostFn, HostFnParam, HostType, Item, LitAnnotationExt, Lowered, Module, Never,
+    Newtype, Phase, Prime, Signature, SignatureParam, Type, TypeAlias, TypeParam, UserMacroDef,
 };
 use crate::pass::resolve::Package;
 use crate::span::Span;
@@ -130,8 +129,26 @@ where
     P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>,
     V: TypecheckVisitMut<P> + ?Sized,
 {
+    walk_item_with_body(visitor, item, |visitor, body| visitor.visit_expr(body));
+}
+
+/// Reuse declaration scopes for checked signatures, whose bodies are absent.
+pub(crate) fn walk_item_with_body<P, V>(
+    visitor: &mut V,
+    item: &mut Item<P>,
+    visit_body: impl FnOnce(&mut V, &mut P::FnBody),
+) where
+    P: TypecheckVisitPhase,
+    V: TypecheckVisitMut<P> + ?Sized,
+{
     match item {
-        Item::FnDef(def) => walk_fn_def(visitor, def),
+        Item::FnDef(def) => {
+            let scope = def.meta.span;
+            enter_signature(visitor, &mut def.sig, scope);
+            visitor.visit_type(&mut def.ret);
+            visit_body(visitor, &mut def.body);
+            exit_signature(visitor, &mut def.sig, scope);
+        }
         Item::TypeAlias(alias) => walk_type_alias(visitor, alias),
         Item::Newtype(newtype) => walk_newtype(visitor, newtype),
         Item::TypeRecGroup(group) => {
@@ -160,18 +177,6 @@ where
         | Item::Op(_, ext)
         | Item::VariadicOperator(_, ext) => match *ext {},
     }
-}
-
-fn walk_fn_def<P, V>(visitor: &mut V, def: &mut FnDef<P>)
-where
-    P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>,
-    V: TypecheckVisitMut<P> + ?Sized,
-{
-    let scope = def.meta.span;
-    enter_signature(visitor, &mut def.sig, scope);
-    visitor.visit_type(&mut def.ret);
-    visitor.visit_expr(&mut def.body);
-    exit_signature(visitor, &mut def.sig, scope);
 }
 
 fn walk_type_alias<P, V>(visitor: &mut V, alias: &mut TypeAlias<P>)

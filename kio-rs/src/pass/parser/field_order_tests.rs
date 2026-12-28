@@ -283,14 +283,14 @@ fn reordered_build_fields_preserve_repeated_entries_comments_and_spans() {
 fn reordered_signature_sections_preserve_semantic_replay() {
     let header = "sig app v(2); v(1) { nonbreaking { add { mod api { pub type Old = .; pub type Gone = .; } } } } v(2) {";
     let buckets = [
-        "add { api.Fresh; };",
+        "add { mod api { host type H; } };",
         "modify { mod api { pub type Old = !; } };",
         "remove {  api.Gone;  };",
     ];
     let with = "with { mod api { pub rec type { Fresh : . | Fresh { pub mk; pub get; }; }; } };";
-    let breaking = "breaking { add { mod api { host type H; } } };";
+    let nonbreaking = "nonbreaking { add { api.Fresh; } };";
     let canonical = format!(
-        "{header} {with} {breaking} nonbreaking {{ {} }} }}",
+        "{header} {with} breaking {{ {} }}; {nonbreaking} }}",
         buckets.join(" ")
     );
     let baseline = parse_signature_file(&canonical, None).expect("canonical history parses");
@@ -300,8 +300,8 @@ fn reordered_signature_sections_preserve_semantic_replay() {
     let mut visited = 0;
     let mut failures = Vec::new();
     for bucket_order in orders(&buckets) {
-        let nonbreaking = format!("nonbreaking {{ {} }};", bucket_order.join(" "));
-        for sections in orders(&[with, breaking, &nonbreaking]) {
+        let breaking = format!("breaking {{ {} }};", bucket_order.join(" "));
+        for sections in orders(&[with, &breaking, nonbreaking]) {
             visited += 1;
             let source = format!("{header} {} }}", sections.join(" "));
             let check: Result<(), String> = (|| {

@@ -772,14 +772,7 @@ where
         shapes: render.shapes,
         retained_nominals: Some(render.site.nominals()),
 
-        origin: render
-            .site
-            .retained()
-            .map_or(BoundaryFacadeSupportOrigin::Live, |metadata| {
-                BoundaryFacadeSupportOrigin::Retained {
-                    removed_at_version: metadata.removed_at_version(),
-                }
-            }),
+        origin: render.site.support_origin(),
     }
 }
 
@@ -4465,37 +4458,45 @@ mod tests {
 
     fn retained_carrier_signature() -> (u32, crate::sig::ReplayedInterface) {
         let source = r#"sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Box[A];
         host type Legacy role(str);
         host type Unused[A];
-    host type Unused_nullary;
-        type { Token[A]: A { pub mk; get; }; };
+        host type Unused_nullary;
         host fn old(value: Box[Token[.]] & (. -> .)) -> [A] A -> A;
         host fn old_text(value: Legacy) -> Legacy;
-      }
-    }
-
-
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Token[A]: A { pub mk; get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Box;
-        api.Legacy;
-        api.Unused;
-        api.Unused_nullary;
-        api.Token;
-        api.old;
-        api.old_text;
-
-    }
-  }
+      api.Box;
+      api.Legacy;
+      api.Unused;
+      api.Unused_nullary;
+      api.old;
+      api.old_text;
+    };
+  };
 }
 "#;
         let file = crate::pass::parser::parse_signature_file(source, None)
@@ -4524,7 +4525,7 @@ v(2) {
         let package =
             crate::pass::route::route_package(&structural_recovery::recover_package(&prime));
         let sig = crate::pass::parser::parse_signature_file(
-            "sig pkg v(3); v(1) { nonbreaking { add { mod extra { host type Text role(str); host fn old(value: Text) } } } } v(2) { breaking { remove { extra.Text; extra.old } } }",
+            "sig pkg v(3); v(1) { breaking { add { mod extra { host type Text role(str); host fn old(value: Text) } } } } v(2) { nonbreaking { remove { extra.Text; extra.old } } }",
             None,
         ).unwrap();
         let retained = (2, crate::sig::replay(&sig).unwrap());
@@ -4575,7 +4576,7 @@ v(2) {
             .join("\n");
         let signature = format!(
             "sig pkg v(3);
-v(1) {{ nonbreaking {{ add {{ mod api {{
+v(1) {{ breaking {{ add {{ mod api {{
 {additions}
 host fn old({parameters}) -> .;
 }} }} }} }}
@@ -5511,7 +5512,7 @@ v(2) {{ nonbreaking {{ remove {{
     #[test]
     fn retained_structural_callable_aliases_keep_origin_and_binder_hygiene() {
         let package = single_api_package("mod api; pub fn unit() -> . { () }");
-        let source = "sig pkg v(3); v(1) { nonbreaking { add { mod api { host fn old_field0[H](value: ([A] A -> H) | (. -> H)) -> .; } } } } v(2) { nonbreaking { remove {  api.old_field0;  } } }";
+        let source = "sig pkg v(3); v(1) { breaking { add { mod api { host fn old_field0[H](value: ([A] A -> H) | (. -> H)) -> .; } } } } v(2) { nonbreaking { remove {  api.old_field0;  } } }";
         let file = crate::pass::parser::parse_signature_file(source, None)
             .expect("parse retained alias signature");
         let sig = (
@@ -5555,16 +5556,41 @@ v(2) {{ nonbreaking {{ remove {{
             "mod api; pub type Old_value = [U] U -> U; pub fn unit() -> . { () }",
         );
         let signature = r#"sig pkg v(3);
+
 v(1) {
-  nonbreaking { add { mod api {
-    pub type Old_value = .;
-    pub type Archived_identity[P] = [T] (P & T) -> T;
-    host fn old(callback: Archived_identity[Old_value]) -> Archived_identity[Old_value];
-  } } }
+  breaking {
+    add {
+      mod api {
+        host fn old(callback: Archived_identity[Old_value]) -> Archived_identity[Old_value];
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type Archived_identity[P] = [T] (P & T) -> T;
+        pub type Old_value = .;
+      };
+    };
+  };
 }
+
 v(2) {
-  breaking { modify { mod api { pub type Old_value = [U] U -> U; } } };
-  nonbreaking { remove { api.old; api.Archived_identity; } }
+  breaking {
+    modify {
+      mod api {
+        pub type Old_value = [U] U -> U;
+      };
+    };
+    remove {
+      api.Archived_identity;
+    };
+  };
+  nonbreaking {
+    remove {
+      api.old;
+    };
+  };
 }
 "#;
         let file = crate::pass::parser::parse_signature_file(signature, None)

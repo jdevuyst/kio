@@ -829,6 +829,16 @@ fn swift_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trai
             ret_type: swift_host_carrier(box_type, &["t"]),
             where_clause: String::new(),
         },
+        HostFnBodyKind::ChooseRight { i32 } => {
+            let value = format!("KioApply1<F, Product<{0}, {0}>>", role(i32));
+            TraitMethod {
+                name: member,
+                type_params: vec!["F".to_owned()],
+                arg_types: vec![value.clone(); 2],
+                ret_type: value,
+                where_clause: String::new(),
+            }
+        }
         HostFnBodyKind::BoxGet { box_type } => TraitMethod {
             name: member,
             type_params: vec!["t".to_owned()],
@@ -960,6 +970,7 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
         HostFnBodyKind::ScalarIsTrue { bool_, .. } => m(vec!["Any".to_owned()], role(bool_)),
         HostFnBodyKind::MakeToken { .. }
         | HostFnBodyKind::TokenValue { .. }
+        | HostFnBodyKind::ChooseRight { .. }
         | HostFnBodyKind::BoxGet { .. }
         | HostFnBodyKind::BoxMake { .. }
         | HostFnBodyKind::CallStep { .. }
@@ -1837,6 +1848,10 @@ let host = RunnerPackage.Testapi.Box<Product<Int32, Int32>>(Product<Int32, Int32
 for value in [{main_ns}.direct(host), {main_ns}.relayed(host)] {{ print(value.head, value.tail) }}
 let kio = {main_ns}.make()
 for value in [{main_ns}.direct(kio), {main_ns}.relayed(kio)] {{ print(value.head, value.tail) }}
+let fromHost = {main_ns}.direct({main_ns}.choose(host, kio))
+print(fromHost.head, fromHost.tail)
+let fromKio = {main_ns}.chooseBox(kio, host)
+print(fromKio.head, fromKio.tail)
 "#
         ),
         ExportDriver::GenericNominalOpaqueRoundtrip => {
@@ -2008,9 +2023,6 @@ for value in [{main_ns}.readNominal(RunnerPackage.Testapi.Box(nominal)), {main_n
              precondition({types_ns}.makeRecursiveExistentialFunctionValue().value.specialize(asKioType: KioRunnerSelectedI32.self)(openRecursive).value == 92)\n\
              precondition(counts.spreadOpens == 1 && counts.recursiveOpens == 1)\n"
         ),
-        // `make(String, I32, I32) -> Outer` retains exact `Outer` and `Inner`
-        // carriers. Read each public payload, then access the
-        // positional and bare-newtype semantic fields.
         ExportDriver::CompoundInputOnce => format!(
             r#"let direct = {main_ns}.direct()
 print(direct.head)
@@ -2321,6 +2333,7 @@ fn render_swift_body_for_binding(
             "return { (n: Int32) -> Int32 in n + arg0 }".to_owned()
         }
         HostFnBodyKind::BoxMake { .. } => format!("return {}(arg0)", m.ret_type),
+        HostFnBodyKind::ChooseRight { .. } => "print(\"choose\"); return arg1".to_owned(),
         HostFnBodyKind::BoxGet { .. } => format!("return arg0.value(as: {}.self)", m.ret_type),
         HostFnBodyKind::MakeToken { .. } | HostFnBodyKind::TokenValue { .. } => {
             "return arg0".to_owned()
@@ -2442,6 +2455,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         HostFnBodyKind::ScalarIsTrue { .. } => CanonicalKind::ScalarIsTrue,
         HostFnBodyKind::MakeToken { .. }
         | HostFnBodyKind::TokenValue { .. }
+        | HostFnBodyKind::ChooseRight { .. }
         | HostFnBodyKind::BoxGet { .. }
         | HostFnBodyKind::BoxMake { .. }
         | HostFnBodyKind::CallStep { .. }

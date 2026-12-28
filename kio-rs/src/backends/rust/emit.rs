@@ -213,17 +213,6 @@ fn prepared_rust_recursion_limit(
     )
 }
 
-fn rust_site_support_origin(site: PreparedBoundaryCallableSite<'_>) -> BoundaryFacadeSupportOrigin {
-    match site.origin() {
-        PreparedBoundaryCallableOriginRef::Live(_) => BoundaryFacadeSupportOrigin::Live,
-        PreparedBoundaryCallableOriginRef::Retained(metadata) => {
-            BoundaryFacadeSupportOrigin::Retained {
-                removed_at_version: metadata.removed_at_version(),
-            }
-        }
-    }
-}
-
 fn insert_rust_support_origin<K: Ord>(
     origins: &mut BTreeMap<K, BoundaryFacadeSupportOrigin>,
     key: K,
@@ -9338,7 +9327,7 @@ fn render_prepared_facade_support(
         if rust_site_depends_on_retained_host_binding(site, shapes) {
             continue;
         }
-        let origin = rust_site_support_origin(site);
+        let origin = site.support_origin();
         collect_rust_marker_support(
             site.plan().facade(),
             site.presentation().root_uses(),
@@ -9773,7 +9762,7 @@ fn render_prepared_forall_declarations(
         if rust_site_depends_on_retained_host_binding(site, shapes) {
             continue;
         }
-        let origin = rust_site_support_origin(site);
+        let origin = site.support_origin();
         let mut scope = PreparedRustScope::default();
         for stage in site.plan().entry().head_stages {
             match stage {
@@ -10418,7 +10407,7 @@ fn emit_prepared_ffi_rs(
             members.push((
                 site.site(),
                 ffi_owner_claims(site.site()),
-                rust_site_support_origin(site),
+                site.support_origin(),
                 aliases,
             ));
         }
@@ -13955,7 +13944,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let pkg = build_package("mod api; fn unit() -> . { () }", Some("bridge { api; }"));
         let krate = lower_with_sig(
             &pkg,
-            "sig pkg v(3); v(1) { nonbreaking { add { mod api { host fn old_field0[H](value: ([A] A -> H) | (. -> H)) -> .; } } } } v(2) { nonbreaking { remove {  api.old_field0;  } } }",
+            "sig pkg v(3); v(1) { breaking { add { mod api { host fn old_field0[H](value: ([A] A -> H) | (. -> H)) -> .; } } } } v(2) { nonbreaking { remove {  api.old_field0;  } } }",
         );
         let ffi = &krate.ffi_rs;
         assert!(ffi.contains("pub mod old_field0 {"), "{ffi}");
@@ -14376,7 +14365,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let file = crate::pass::parser::parse_signature_file(
             "sig pkg v(3);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn keep() -> .;
@@ -14465,28 +14454,34 @@ v(2) {
         let retained = lower_with_sig(
             &pkg,
             "sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Host_pair[A][B];
-        type { Pair[A][B]: A & B { pub mk; pub get; }; };
-        type { Higher[*F]: . { pub mk; pub get; }; };
-        host fn old_host(value: Higher[Host_pair[.]]) -> .;
-        host fn old_new(value: Higher[Pair[.]]) -> .;
-      }
-    }
-  }
+        host fn old_host(value: Higher[Host_pair[.]]);
+        host fn old_new(value: Higher[Pair[.]]);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Higher[*F]: . { pub mk; pub get } };
+        pub type { Pair[A][B]: A & B { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.old_host;
-        api.old_new;
-
-    }
-  }
+      api.old_host;
+      api.old_new;
+    };
+  };
 }
 ",
         );
@@ -14542,29 +14537,29 @@ v(2) {
         let krate = lower_with_sig(
             &pkg,
             "sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod main {
-        import types {type Str};
+        import types { type Str };
         host type Handle;
+        host fn log(p0: Str);
         host fn open() -> Handle;
-        host fn log(p0: Str) -> .;
       };
       mod types {
         host type Str role(str);
-      }
-    }
-  }
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        main.log;
-
-    }
-  }
+      main.log;
+    };
+  };
 }
 ",
         );
@@ -14599,25 +14594,35 @@ v(2) {
         let krate = lower_with_sig(
             &pkg,
             "sig pkg v(3);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn old(value: Token[.][.]);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Token[A][A]: A { pub mk; get; }; };
-        host fn old(value: Token[.][ .]) -> .;
-      }
-    }
-  }
+        pub type { Token[A][A]: A { pub mk; get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Token;
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 ",
         );
@@ -14659,29 +14664,39 @@ v(2) {
         let krate = lower_with_sig(
             &pkg,
             "sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Gone;
-        type { Poly: [A] A -> A { pub mk; pub get; }; };
-        host fn a_bad(gone: Gone, value: Poly) -> .;
-        host fn z_good(value: Poly) -> .;
-      }
-    }
-  }
+        host fn a_bad(gone: Gone, value: Poly);
+        host fn z_good(value: Poly);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Poly: [A] A -> A { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Poly;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Gone;
-        api.Poly;
-        api.a_bad;
-        api.z_good;
-
-    }
-  }
+      api.Gone;
+      api.a_bad;
+      api.z_good;
+    };
+  };
 }
 ",
         );
@@ -14742,28 +14757,27 @@ v(2) {
                 .join(", ");
             let removals = (0..decoys)
                 .map(|index| format!("api.A{index:02};"))
-                .chain(["api.Zpoly;".to_owned(), "api.z_good;".to_owned()])
+                .chain(["api.Zpoly;".to_owned()])
                 .collect::<Vec<_>>()
                 .join("\n");
             format!(
                 "sig pkg v(3);
 v(1) {{
+  breaking {{ add {{ mod api {{ host fn z_good({parameters}) -> .; }} }} }};
   nonbreaking {{
     add {{
       mod api {{
 {declarations}
 type {{ Zpoly: [A] A -> [B] B -> A {{ pub mk; pub get; }}; }};
-host fn z_good({parameters}) -> .;
-}}
+      }}
     }}
   }}
 }}
 v(2) {{
-  nonbreaking {{
-    remove {{
+  breaking {{ remove {{
 {removals}
-    }}
-  }}
+  }} }};
+  nonbreaking {{ remove {{ api.z_good; }} }}
 }}
 "
             )
@@ -14885,35 +14899,45 @@ v(2) {{
         let krate = lower_with_sig(
             &pkg,
             "sig pkg v(3);
+
 v(1) {
+  breaking {
+    add {
+      mod main {
+        host type Gone;
+        host type Handle;
+        host type Oldbox[A];
+        host fn old(value: Gone);
+        host fn old_box(value: Oldbox[Handle]);
+        host fn old_token(value: Token);
+        host fn open() -> Handle;
+      };
+    };
+  };
   nonbreaking {
     add {
       mod main {
-        host type Handle;
-        host type Gone;
-        host type Oldbox[A];
-        type { Token: Gone { pub mk; pub get; }; };
-        host fn open() -> Handle;
-        host fn old(value: Gone) -> .;
-        host fn old_box(value: Oldbox[Handle]) -> .;
-        host fn old_token(value: Token) -> .;
-      }
-    }
-  }
+        pub type { Token: Gone { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      main.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        main.Gone;
-        main.Oldbox;
-        main.Token;
-        main.old;
-        main.old_box;
-        main.old_token;
-
-    }
-  }
+      main.Gone;
+      main.Oldbox;
+      main.old;
+      main.old_box;
+      main.old_token;
+    };
+  };
 }
 ",
         );
@@ -14975,7 +14999,7 @@ v(2) {
             &pkg,
             "sig pkg v(3);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Live role(i32);

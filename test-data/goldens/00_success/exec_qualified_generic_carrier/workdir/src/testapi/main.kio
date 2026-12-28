@@ -1,0 +1,14 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+import testapi/types as t;
+
+fn payload() -> String { print("built "[String]); "once\n"[String] }
+
+fn pass(x: t.Tag[[A] A -> A][String]) -> t.Tag[[A] A -> A][String] { x }
+
+pub fn main() {
+  let tag = t.Tag.mk[[A] A -> A][String](payload());
+  print(t.Tag.get[[A] A -> A][String](pass(tag)));
+}

@@ -173,13 +173,7 @@ impl<'p> PreparedSwiftShapes<'p> {
             .collect();
         let mut application_arities = BTreeMap::new();
         for site in prepared.sites() {
-            let origin = site
-                .retained()
-                .map_or(BoundaryFacadeSupportOrigin::Live, |metadata| {
-                    BoundaryFacadeSupportOrigin::Retained {
-                        removed_at_version: metadata.removed_at_version(),
-                    }
-                });
+            let origin = site.support_origin();
             collect_application_origins(site.plan().facade(), origin, &mut application_arities);
             for (_, declaration) in site.nominals().declarations() {
                 if let crate::backends::boundary_facade::BoundaryNominalDeclaration::Newtype {
@@ -195,12 +189,7 @@ impl<'p> PreparedSwiftShapes<'p> {
             .values()
             .filter(|binding| binding.type_arity > 0)
         {
-            let origin = match binding.origin {
-                BoundaryHostBindingOrigin::Live => BoundaryFacadeSupportOrigin::Live,
-                BoundaryHostBindingOrigin::Retained { removed_at_version } => {
-                    BoundaryFacadeSupportOrigin::Retained { removed_at_version }
-                }
-            };
+            let origin = BoundaryFacadeSupportOrigin::from(binding.origin);
             merge_support_origin(&mut application_arities, binding.type_arity, origin);
         }
         for entry in prepared

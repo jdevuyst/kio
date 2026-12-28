@@ -231,7 +231,7 @@ fn run_coexist(
             };
             host_impl.push_str(&format!(
                 "    {} {{\n        {body}\n    }}\n",
-                render_method_sig(method, name)
+                render_method_sig(method, name, binding.body)
             ));
         }
         driver.push_str(&format!("#[derive(Clone)]\nstruct Host{tag};\n"));
@@ -905,6 +905,15 @@ fn rust_host_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> 
         HostFnBodyKind::TokenValue { token, value_i32 } => {
             method(&[&assoc(token, HostTypeFixture::Token)], role(value_i32))
         }
+        HostFnBodyKind::ChooseRight { .. } => TraitMethod {
+            type_params: vec!["F".to_owned()],
+            arg_types: vec![
+                ffi_use("Left", &["Self", "F"]),
+                ffi_use("Right", &["Self", "F"]),
+            ],
+            ret_type: ffi_use("Output", &["Self", "F"]),
+            ..method(&[], "")
+        },
         HostFnBodyKind::BoxGet { box_type } => TraitMethod {
             type_params: vec!["t".to_owned()],
             arg_types: vec![native_container(box_type)],
@@ -1564,9 +1573,14 @@ fn build_driver_for_protocol(
                     let body = if driver == ExportDriver::OpaqueProductRoundtrip {
                         format!(r#"
     let host = boxed::<{shapes}::KioProduct<Number, Number>>(Product {{ _0: 11, _1: 17 }});
-    for value in [main.direct(host.clone()), main.relayed(host)] {{ println!("{{}} {{}}", value._0, value._1); }}
+    for value in [main.direct(host.clone()), main.relayed(host.clone())] {{ println!("{{}} {{}}", value._0, value._1); }}
     let kio = main.make();
-    for value in [main.direct(kio.clone()), main.relayed(kio)] {{ println!("{{}} {{}}", value._0, value._1); }}
+    for value in [main.direct(kio.clone()), main.relayed(kio.clone())] {{ println!("{{}} {{}}", value._0, value._1); }}
+    let selected = main.choose::<{shapes}::testapi::BoxConstructor<StubHost>>(host.clone(), kio.clone());
+    let from_host = main.direct(selected);
+    println!("{{}} {{}}", from_host._0, from_host._1);
+    let from_kio = main.choose_box(kio, host);
+    println!("{{}} {{}}", from_kio._0, from_kio._1);
 "#)
                     } else {
                         format!(r#"
@@ -2055,15 +2069,6 @@ fn build_driver_for_protocol(
 "#
                 ),
                 ExportDriver::NestedProductRoundtrip => {
-                    // `make(String, I32, I32) -> Outer` exported in
-                    // `testapi/main`, where the label-minted `Inner` wraps
-                    // `(I32 & I32)` and `Outer` wraps `(String & Inner)`. The
-                    // return is named through the `exp::testapi::main::make::Output`
-                    // alias; each newtype's payload product is recovered through
-                    // its emitted `get` projector and read off the canonical
-                    // `Product` facade's `_0` / `_1` fields. Each product nesting
-                    // level opens its own binding scope in the Out conversion —
-                    // the nested-binder regression shape.
                     let main_ns = match &export_root {
                         Some(r) => format!("pkg.{r}.main"),
                         None => "pkg.main".to_owned(),
@@ -2211,7 +2216,7 @@ fn build_driver(
     debug_assert_eq!(host.functions.len(), contract.host_fns.len());
     for (i, (m, binding)) in host.methods().zip(contract.host_fns).enumerate() {
         let impl_body = impl_bodies.entry(binding.module).or_default();
-        let mut sig = render_method_sig(m, crate_name);
+        let mut sig = render_method_sig(m, crate_name, binding.body);
         let mut body = rewrite_crate_paths(&render_rust_body_for_binding(binding, m), crate_name);
         sig = qualify_rust_host_projections(&sig, contract.host_types, crate_name);
         body = qualify_rust_host_projections(&body, contract.host_types, crate_name);
@@ -2475,7 +2480,7 @@ fn rust_native_for_fixture(role: RoleFixture) -> &'static str {
 /// at the emitted library crate; rewrite them to
 /// `<crate_name>::shapes::…` so they resolve from the driver crate
 /// the impl block lives in.
-fn render_method_sig(m: &TraitMethod, crate_name: &str) -> String {
+fn render_method_sig(m: &TraitMethod, crate_name: &str, body: HostFnBodyKind) -> String {
     let mut params = String::from("&self");
     for (i, ty) in m.arg_types.iter().enumerate() {
         let ty = rewrite_crate_paths(ty, crate_name);
@@ -2493,10 +2498,14 @@ fn render_method_sig(m: &TraitMethod, crate_name: &str) -> String {
     let type_params = if m.type_params.is_empty() {
         String::new()
     } else {
+        let bound = match body {
+            HostFnBodyKind::ChooseRight { .. } => "KioTypeConstructor1",
+            _ => "KioType",
+        };
         let bounded: Vec<String> = m
             .type_params
             .iter()
-            .map(|n| format!("{n}: {crate_name}::shapes::KioType"))
+            .map(|n| format!("{n}: {crate_name}::shapes::{bound}"))
             .collect();
         format!("<{}>", bounded.join(", "))
     };
@@ -2672,6 +2681,9 @@ fn render_rust_body_for_binding(binding: &HostFnBinding, m: &TraitMethod) -> Str
             return format!(
                 "{carrier}::from_storage(__BoxStorage(::std::rc::Rc::new(crate::shapes::KioValue::<{marker}>::pack(arg0).into_stored())))"
             );
+        }
+        HostFnBodyKind::ChooseRight { .. } => {
+            return "{ let _ = arg0; println!(\"choose\"); arg1 }".to_owned();
         }
         HostFnBodyKind::BoxGet { .. } => {
             let marker = m
@@ -3376,7 +3388,7 @@ mod tests {
         assert!(body.contains("_0: arg1"));
         assert!(body.contains("arg0.call(payload)"));
         assert!(!body.contains("arg0(payload)"));
-        let signature = render_method_sig(call_step, "test_pkg");
+        let signature = render_method_sig(call_step, "test_pkg", binding.body);
         assert!(signature.contains("testapi::arith::call_step::Step<Self>"));
         assert!(!signature.contains("impl Fn"));
         assert!(!signature.contains("Rc<dyn Fn"));
@@ -3399,7 +3411,7 @@ mod tests {
             apply_poly.arg_types,
             ["crate::ffi::env::testapi::arith::apply_poly::F"]
         );
-        let signature = render_method_sig(apply_poly, "test_pkg");
+        let signature = render_method_sig(apply_poly, "test_pkg", binding.body);
         assert!(signature.contains("testapi::arith::apply_poly::F"));
         assert!(!signature.contains("impl "));
         assert!(!signature.contains("KioForall"));
@@ -3619,18 +3631,16 @@ mod tests {
         let protocol = RunnerProtocol::HostInterleavedStageRoundtrip;
         let contract = protocol.contract();
         let api = host_api_for_protocol(protocol);
-        let staged = contract
+        let (binding, staged) = contract
             .host_fns
             .iter()
             .zip(api.methods())
-            .find_map(|(binding, method)| {
-                matches!(binding.body, HostFnBodyKind::StagedSecond { .. }).then_some(method)
-            })
+            .find(|(binding, _)| matches!(binding.body, HostFnBodyKind::StagedSecond { .. }))
             .expect("interleaved-stage contract declares staged");
 
         assert_eq!(staged.type_params, ["A", "B"]);
         assert_eq!(
-            render_method_sig(staged, "test_pkg"),
+            render_method_sig(staged, "test_pkg", binding.body),
             "fn staged<A: test_pkg::shapes::KioType, B: test_pkg::shapes::KioType>(&self, arg0: String, arg1: String) -> String"
         );
     }

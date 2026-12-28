@@ -1,6 +1,13 @@
 sig source_history v(4);
 
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn lookup(id: Name) -> Contact | Email;
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
@@ -10,7 +17,6 @@ v(1) {
         pub type Zipped[A] = A & Email;
         pub type Address = Zipped[Contact];
         pub fn address(value: Address) -> Address;
-        host fn lookup(id: Name) -> Contact | Email;
         pub fn run(id: Name) -> Contact | Email
       }
     }
@@ -27,6 +33,9 @@ v(2) {
 }
 v(3) {
   breaking {
-    remove { api.lookup; api.run }
+    remove { api.run; }
+  };
+  nonbreaking {
+    remove { api.lookup; }
   }
 }

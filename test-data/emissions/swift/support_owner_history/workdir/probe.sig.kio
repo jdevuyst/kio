@@ -1,7 +1,7 @@
 sig probe v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod foo_capabilities {
         host fn ping();

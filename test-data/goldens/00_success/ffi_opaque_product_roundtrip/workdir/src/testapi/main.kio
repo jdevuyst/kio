@@ -14,3 +14,11 @@ pub fn direct(value: t.Box[t.I32 & t.I32]) -> t.I32 & t.I32 { swap(a.box_get(val
 pub fn relayed(value: t.Box[t.I32 & t.I32]) -> t.I32 & t.I32 { swap(extract(relay(value))) }
 
 pub fn make() -> t.Box[t.I32 & t.I32] { a.box_make((31[t.I32], 37[t.I32])) }
+
+pub fn choose[*F](left: F[t.I32 & t.I32], right: F[t.I32 & t.I32]) -> F[t.I32 & t.I32] {
+  a.choose_right(left, right);
+}
+
+pub fn choose_box(left: t.Box[t.I32 & t.I32], right: t.Box[t.I32 & t.I32]) -> t.I32 & t.I32 {
+  direct(a.choose_right(left, right));
+}

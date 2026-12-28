@@ -1,0 +1,3 @@
+mod testapi/types;
+
+pub type { Tag[A][B]: B { pub mk; pub get } }

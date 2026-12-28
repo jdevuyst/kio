@@ -459,7 +459,6 @@ fn alias_shape_claims(
 struct FfiAliasHistory {
     candidates: BTreeSet<crate::sig::QualifiedName>,
     indices: BTreeSet<crate::sig::QualifiedName>,
-    host_carriers: BTreeSet<crate::sig::QualifiedName>,
     nominal_carriers: BTreeSet<crate::sig::QualifiedName>,
     view_hosts: BTreeSet<crate::sig::QualifiedName>,
     view_sources: BTreeSet<crate::sig::QualifiedName>,
@@ -486,7 +485,6 @@ impl FfiAliasHistory {
         let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
         let mut view_hosts = BTreeSet::new();
         let mut view_sources = BTreeSet::new();
-        let mut host_carriers = BTreeSet::new();
         let mut nominal_carriers = BTreeSet::new();
         crate::backends::name_candidates::visit_with_declarations(
             package,
@@ -499,12 +497,8 @@ impl FfiAliasHistory {
                     candidates.insert(name);
                 }
             },
-            |module, leaf, parameterized| {
-                let name = QualifiedName::new(module, leaf);
-                if parameterized {
-                    host_carriers.insert(name.clone());
-                }
-                view_hosts.insert(name);
+            |module, leaf, _| {
+                view_hosts.insert(QualifiedName::new(module, leaf));
             },
             |module, leaf| {
                 nominal_carriers.insert(QualifiedName::new(module, leaf));
@@ -515,7 +509,6 @@ impl FfiAliasHistory {
         Self {
             candidates,
             indices,
-            host_carriers,
             nominal_carriers,
             view_hosts,
             view_sources,
@@ -530,7 +523,6 @@ impl FfiAliasHistory {
         use crate::sig::{ContractKind, ContractSide};
         if (self.candidates.is_empty()
             && self.indices.is_empty()
-            && self.host_carriers.is_empty()
             && self.nominal_carriers.is_empty()
             && self.view_hosts.is_empty()
             && self.view_sources.is_empty()
@@ -585,50 +577,13 @@ impl FfiAliasHistory {
             claims.extend(projected.claims);
         }
 
-        for name in &self.indices {
-            let declaration = epoch.get(name).or_else(|| {
-                epoch
-                    .retired()
-                    .find(|old| old.entry.name == *name)
-                    .map(|old| &old.entry)
-            });
-            if declaration.is_some_and(|entry| {
-                matches!(
-                    entry.kind,
-                    ContractKind::HostType { .. } | ContractKind::Newtype { .. }
-                )
-            }) {
-                let claim = index_claim(&name.module_path, &name.leaf);
-                if epoch.reintroduced().contains(name) {
-                    renewed.insert(claim.id.clone());
-                }
-                claims.insert(claim.id.clone(), claim);
-            }
-        }
-        for name in &self.host_carriers {
-            let active = epoch.get(name);
-            let entry = active.or_else(|| {
-                epoch
-                    .retired()
-                    .find(|old| old.entry.name == *name)
-                    .map(|old| &old.entry)
-            });
-            if entry.is_some_and(|entry| {
-                entry.side == ContractSide::Env && matches!(&entry.kind, ContractKind::HostType { param_kinds, .. } if !param_kinds.is_empty())
-            }) {
-                for claim in host_carrier_claims(&name.module_path, &name.leaf) {
-                    if epoch.reintroduced().contains(name) {
-                        renewed.insert(claim.id.clone());
-                    }
-                    claims.insert(claim.id.clone(), claim);
-                }
-            }
-        }
         use crate::sig::PublicNewtypeSurface;
-        let retained = if !self.nominal_carriers.is_empty()
+        // A removed method can be the only reason a type survives, even
+        // when its original declaration was changed rather than removed.
+        let retained = if !self.indices.is_empty()
             && epoch
                 .retired()
-                .any(|old| self.nominal_carriers.contains(&old.entry.name))
+                .any(|old| old.entry.side == ContractSide::Env)
         {
             match epoch.retained_catalog() {
                 Ok(catalog) => Some(catalog),
@@ -640,29 +595,53 @@ impl FfiAliasHistory {
         } else {
             None
         };
-        for name in &self.nominal_carriers {
-            let active = epoch.get(name).is_some_and(|entry| {
-                entry.side == ContractSide::Export
-                    && matches!(&entry.kind, ContractKind::Newtype { surface, .. }
-                        if !matches!(surface, PublicNewtypeSurface::ConstructorAndProjector { .. }))
-            });
-            let retained = retained.as_ref().is_some_and(|catalog| {
-                let exact = crate::backends::boundary_facade::QualifiedTypeName::new(
-                    name.module_path.split('/').map(str::to_owned).collect(),
-                    &name.leaf,
-                )
-                .expect("a sealed nominal has a qualified declaration name");
-                catalog
-                    .retained_public_newtypes
-                    .get(&exact)
-                    .is_some_and(|(entry, _)| entry.surface().uses_nominal_carrier())
-            });
-            if active || retained {
-                let claim = nominal_carrier_claim(&name.module_path, &name.leaf);
+        for name in &self.indices {
+            let live = epoch.get(name);
+            // A removal alone does not reserve names. The same declaration
+            // must survive the compatibility checks used by final emission.
+            let (host, nominal) = retained
+                .map(|catalog| {
+                    let exact = crate::backends::boundary_facade::QualifiedTypeName::new(
+                        name.module_path.split('/').map(str::to_owned).collect(),
+                        &name.leaf,
+                    )
+                    .expect("a sealed type has a qualified declaration name");
+                    (
+                        catalog.bindings.get(&exact),
+                        catalog.retained_public_newtypes.get(&exact),
+                    )
+                })
+                .unwrap_or_default();
+            let mut reserve = |claim: PublicNameClaim| {
                 if epoch.reintroduced().contains(name) {
                     renewed.insert(claim.id.clone());
                 }
                 claims.insert(claim.id.clone(), claim);
+            };
+            if live.is_some_and(|entry| {
+                matches!(
+                    entry.kind,
+                    ContractKind::HostType { .. } | ContractKind::Newtype { .. }
+                )
+            }) || host.is_some()
+                || nominal.is_some()
+            {
+                reserve(index_claim(&name.module_path, &name.leaf));
+            }
+            if live.is_some_and(|entry| {
+                entry.side == ContractSide::Env && matches!(&entry.kind, ContractKind::HostType { param_kinds, .. } if !param_kinds.is_empty())
+            }) || host.is_some_and(|binding| !binding.type_params().is_empty()) {
+                for claim in host_carrier_claims(&name.module_path, &name.leaf) {
+                    reserve(claim);
+                }
+            }
+            if live.is_some_and(|entry| {
+                entry.side == ContractSide::Export
+                    && matches!(&entry.kind, ContractKind::Newtype { surface, .. }
+                        if !matches!(surface, PublicNewtypeSurface::ConstructorAndProjector { .. }))
+            }) || nominal.is_some_and(|(entry, _)| entry.surface().uses_nominal_carrier())
+            {
+                reserve(nominal_carrier_claim(&name.module_path, &name.leaf));
             }
         }
         if self.candidates.is_empty() && self.sites.is_empty() {

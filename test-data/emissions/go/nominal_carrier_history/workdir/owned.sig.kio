@@ -1,4 +1,4 @@
-sig owned v(4);
+sig owned v(5);
 
 v(1) {
   with {
@@ -6,27 +6,59 @@ v(1) {
       pub rec type { Pass: . | Pass { pub mk; pub get } };
     };
   };
+  breaking {
+    add {
+      mod before {
+        host fn consume(value: Wrapped);
+        host fn old(value: Pass);
+      };
+    };
+  };
   nonbreaking {
     add {
       before.Pass;
       mod before {
         pub type { Ticket: . { pub mk; get } };
-        host fn old(value: Pass);
+        pub type { Wrapped: . { pub mk; get } };
       };
     };
   };
 }
 
 v(2) {
+  breaking {
+    modify {
+      mod before {
+        pub type Wrapped = . & .;
+      };
+    };
+  };
   nonbreaking {
     remove {
-      before.Pass;
-      before.old;
+      before.consume;
     };
   };
 }
 
 v(3) {
+  breaking {
+    add {
+      mod after {
+        host type Wrapped[A];
+      };
+    };
+    remove {
+      before.Pass;
+    };
+  };
+  nonbreaking {
+    remove {
+      before.old;
+    };
+  };
+}
+
+v(4) {
   nonbreaking {
     add {
       mod after {

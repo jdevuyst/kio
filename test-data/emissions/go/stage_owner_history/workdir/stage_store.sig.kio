@@ -31,10 +31,16 @@ v(3) {
 }
 
 v(4) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Label;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub type Select_identity = . & .;
         pub fn expose_again() -> Identity;
         pub fn relay_first_view();

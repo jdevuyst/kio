@@ -1,21 +1,27 @@
 sig contract v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         import __comptime__;
+        host fn old(value: __Type__) -> Comptime_bool;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn keep();
-        host fn old(value: __Type__) -> Comptime_bool
-      }
-    }
-  }
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
-      api.old
-    }
-  }
+      api.old;
+    };
+  };
 }

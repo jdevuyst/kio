@@ -1878,6 +1878,17 @@ pub(crate) enum BoundaryFacadeSupportOrigin {
     Retained { removed_at_version: u32 },
 }
 
+impl From<BoundaryHostBindingOrigin> for BoundaryFacadeSupportOrigin {
+    fn from(origin: BoundaryHostBindingOrigin) -> Self {
+        match origin {
+            BoundaryHostBindingOrigin::Live => Self::Live,
+            BoundaryHostBindingOrigin::Retained { removed_at_version } => {
+                Self::Retained { removed_at_version }
+            }
+        }
+    }
+}
+
 impl BoundaryFacadeSupportOrigin {
     pub(crate) fn join(self, incoming: Self) -> Self {
         match (self, incoming) {
@@ -4280,6 +4291,19 @@ struct PreparedBoundaryCallable {
     origin: PreparedBoundaryCallableOrigin,
 }
 
+impl PreparedBoundaryCallable {
+    fn support_origin(&self) -> BoundaryFacadeSupportOrigin {
+        match &self.origin {
+            PreparedBoundaryCallableOrigin::Live(_) => BoundaryFacadeSupportOrigin::Live,
+            PreparedBoundaryCallableOrigin::Retained(metadata) => {
+                BoundaryFacadeSupportOrigin::Retained {
+                    removed_at_version: metadata.removed_at_version(),
+                }
+            }
+        }
+    }
+}
+
 /// Deterministic storage owned by the package-complete preparation transaction.
 ///
 /// The catalog is private so a semantic plan cannot be detached from the
@@ -4338,6 +4362,10 @@ impl<'a> PreparedBoundaryCallableSite<'a> {
 
     pub(crate) fn nominals(self) -> &'a BoundaryNominalDependencies {
         &self.callable.nominals
+    }
+
+    pub(crate) fn support_origin(self) -> BoundaryFacadeSupportOrigin {
+        self.callable.support_origin()
     }
 
     pub(crate) fn origin(self) -> PreparedBoundaryCallableOriginRef<'a> {
@@ -5304,18 +5332,12 @@ impl PreparedBoundaryCallableSitesCollector {
             }
             merge_live_nominal_snapshots(&mut live_snapshots, &callable.nominals);
         }
-        record_retained_nominal_conflicts(
+        reconcile_retained_nominals(
             &live_snapshots,
             callables,
+            &mut self.catalog.host_bindings,
             &mut self.catalog.suppressed_retained_nominals,
         );
-        for name in &self.catalog.suppressed_retained_nominals {
-            if self.catalog.host_bindings.get(name).is_some_and(|binding| {
-                matches!(binding.origin(), BoundaryHostBindingOrigin::Retained { .. })
-            }) {
-                self.catalog.host_bindings.remove(name);
-            }
-        }
         self.catalog.retained_live_nominals = live_snapshots;
     }
 
@@ -5407,14 +5429,7 @@ impl PreparedBoundaryCallableSitesCollector {
             .into());
         }
 
-        let origin = match &callable.origin {
-            PreparedBoundaryCallableOrigin::Live(_) => BoundaryFacadeSupportOrigin::Live,
-            PreparedBoundaryCallableOrigin::Retained(metadata) => {
-                BoundaryFacadeSupportOrigin::Retained {
-                    removed_at_version: metadata.removed_at_version(),
-                }
-            }
-        };
+        let origin = callable.support_origin();
         for shell in prepared_callable_support_shells(&callable) {
             self.catalog
                 .shells
@@ -5549,12 +5564,30 @@ fn merge_live_nominal_snapshots(
     }
 }
 
-fn record_retained_nominal_conflicts(
+fn reconcile_retained_nominals(
     live: &BTreeMap<QualifiedTypeName, NominalCompatibilitySnapshot>,
     callables: &[PreparedRetainedBoundaryCallable],
+    bindings: &mut BTreeMap<QualifiedTypeName, BoundaryHostBinding>,
     suppressed: &mut BTreeSet<QualifiedTypeName>,
 ) {
-    let mut retained = BTreeMap::<QualifiedTypeName, BoundaryNominalDeclaration>::new();
+    // A removed host type is itself a retained declaration even when no
+    // method names it. Only a live public identity can settle a conflict
+    // between frozen declarations. Check each method against it separately.
+    suppressed.retain(|name| !live.contains_key(name));
+    let mut retained = BTreeMap::new();
+    for (name, binding) in bindings.iter() {
+        if matches!(binding.origin(), BoundaryHostBindingOrigin::Retained { .. })
+            && !live.contains_key(name)
+        {
+            retained.insert(
+                name.clone(),
+                BoundaryNominalDeclaration::HostType {
+                    type_params: binding.type_params().to_vec(),
+                    binding: binding.binding(),
+                },
+            );
+        }
+    }
     for callable in callables {
         for (name, declaration) in callable.nominals.declarations() {
             if live.contains_key(name) {
@@ -5573,6 +5606,10 @@ fn record_retained_nominal_conflicts(
             }
         }
     }
+    bindings.retain(|name, binding| {
+        matches!(binding.origin(), BoundaryHostBindingOrigin::Live)
+            || (!live.contains_key(name) && !suppressed.contains(name))
+    });
 }
 
 fn retained_callable_nominals_are_compatible(
@@ -6492,6 +6529,74 @@ fn live_nominal_dependencies(
     })
 }
 
+fn runtime_erasure(
+    segments: &[crate::ast::PathSegment],
+    scope: &[String],
+) -> Option<crate::comptime::ComptimeRuntimeErasure> {
+    let [name] = segments else { return None };
+    if scope.iter().rev().any(|bound| bound == name.as_str()) {
+        return None;
+    }
+    crate::comptime::ComptimeBuiltin::from_public_name(name.as_str())
+        .filter(|builtin| builtin.is_type_name())
+        .and_then(crate::comptime::ComptimeBuiltin::runtime_erasure)
+}
+
+/// Lower imported types in their declaration scope, before expanding an
+/// alias under a caller's potentially identically named type parameter.
+/// Replay has already qualified all ordinary nominal references.
+pub(crate) fn prepare_epoch_types(package: &mut Package<crate::pass::contract::Contract>) {
+    use crate::pass::contract::Contract;
+    use crate::pass::visit_mut::{self, TypecheckVisitMut};
+
+    struct Erase {
+        scope: Vec<String>,
+    }
+
+    impl TypecheckVisitMut<Contract> for Erase {
+        fn enter_type_binder(&mut self, param: &mut crate::ast::TypeParam, _: crate::span::Span) {
+            self.scope.push(param.name.clone());
+        }
+
+        fn exit_type_binder(&mut self, _: &mut crate::ast::TypeParam, _: crate::span::Span) {
+            self.scope.pop();
+        }
+
+        fn visit_type(&mut self, ty: &mut Type<Contract>) {
+            if let Type::Path {
+                segments,
+                args,
+                meta,
+            } = ty
+                && args.is_empty()
+                && let Some(erasure) = runtime_erasure(segments, &self.scope)
+            {
+                *ty = match erasure {
+                    crate::comptime::ComptimeRuntimeErasure::Bottom => {
+                        Type::Bottom { meta: meta.clone() }
+                    }
+                };
+                return;
+            }
+            visit_mut::walk_type(self, ty);
+        }
+    }
+
+    let mut visitor = Erase { scope: Vec::new() };
+    for entry in package.modules_mut() {
+        if entry
+            .module
+            .imports
+            .iter()
+            .any(|i| matches!(i.kind, ImportKind::Comptime))
+        {
+            for item in &mut entry.module.items {
+                visit_mut::walk_item_with_body(&mut visitor, item, |_, _| {});
+            }
+        }
+    }
+}
+
 fn erase_live_comptime_type_names(ty: Type<Routed>, scope: Vec<String>) -> Type<Routed> {
     map_live_contract_type(ty, scope, |_| {})
 }
@@ -6513,12 +6618,7 @@ fn map_live_contract_type(
                 meta,
             } => {
                 if args.is_empty()
-                    && let [single] = segments.as_slice()
-                    && !scope.iter().rev().any(|bound| bound == single.as_str())
-                    && let Some(builtin) =
-                        crate::comptime::ComptimeBuiltin::from_public_name(single.as_str())
-                    && builtin.is_type_name()
-                    && let Some(erasure) = builtin.runtime_erasure()
+                    && let Some(erasure) = runtime_erasure(&segments, scope)
                 {
                     return match erasure {
                         crate::comptime::ComptimeRuntimeErasure::Bottom => Type::Bottom { meta },
@@ -7169,10 +7269,7 @@ pub(crate) fn checked_epoch_retained_catalog(
             }
         }
     }
-    record_retained_nominal_conflicts(&live, &prepared, &mut suppressed);
-    bindings.retain(|name, binding| {
-        !suppressed.contains(name) || matches!(binding.origin(), BoundaryHostBindingOrigin::Live)
-    });
+    reconcile_retained_nominals(&live, &prepared, &mut bindings, &mut suppressed);
     let mut retained_public_newtypes = RetainedNewtypes::new();
     let sites = prepared
         .into_iter()
@@ -11602,28 +11699,31 @@ mod tests {
 
         let retained = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn consume[A](value: Payload[A]);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type Capture[X] = [A_n2][A] (X & A_n2 & A);
-        type { Payload[A]: Capture[A] {
-          pub mk;
-          pub get;
-        }; };
-        host fn consume[A](value: Payload[A]) -> .;
-      }
-    }
-  }
+        type Capture[X] = [A_n2][A] X & A_n2 & A;
+        pub type { Payload[A]: Capture[A] { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.consume;
-
-    }
-  }
+      api.consume;
+    };
+  };
 }
 "#,
         );
@@ -12478,18 +12578,28 @@ v(2) {
     fn product_views_follow_values_and_live_uses_win_over_retained_sites() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
-        host fn old(a: ., b: ., c: ., d: ., e: .) -> (. & . & .);
         host fn callback(call: (. & . & . & .) -> .);
+        host fn old(a: ., b: ., c: ., d: ., e: .) -> . & . & .;
         host fn pair(value: . & .);
-      }
-    }
-  }
+      };
+    };
+  };
 }
-v(2) { nonbreaking { remove { api.old; api.callback; api.pair; } } }
+
+v(2) {
+  nonbreaking {
+    remove {
+      api.callback;
+      api.old;
+      api.pair;
+    };
+  };
+}
 "#,
         );
         let package = package_with_items(
@@ -12519,27 +12629,27 @@ v(2) { nonbreaking { remove { api.old; api.callback; api.pair; } } }
     fn collect_package_adds_retained_host_fn_and_retained_only_shells_without_execution() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type A;
         host type B;
-        host fn retired() -> ((A & B) | A);
-      }
-    }
-  }
+        host fn retired() -> (A & B) | A;
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.A;
-        api.B;
-        api.retired;
-
-    }
-  }
+      api.A;
+      api.B;
+      api.retired;
+    };
+  };
 }
 "#,
         );
@@ -12588,7 +12698,7 @@ v(2) {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod legacy {
         host type Removed[A];
@@ -12671,7 +12781,7 @@ v(2) {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(str);
@@ -12729,7 +12839,7 @@ v(2) {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod legacy {
         host type H;
@@ -12822,36 +12932,43 @@ v(2) {
     fn retained_nominal_projection_preserves_roles_kinds_and_newtype_closure() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host type Box[A];
+        host type Count role(i32);
+        host type Token;
+        host fn old(value: Count & Token & Box[.] & Wrapper[.]);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        host type Count role(i32);
-        host type Token;
-        host type Box[A];
-        type { Inner: Token | . { pub mk; pub get; }; };
-        type { Wrapper[A] <Hidden>: (A & Inner & Hidden) {
-          pub mk;
-          pub get;
-        }; };
-        host fn old(value: (Count & Token & Box[.] & Wrapper[.])) -> .;
-      }
-    }
-  }
+        pub type { Inner: Token | . { pub mk; pub get } };
+        pub type { Wrapper[A] <Hidden>: A & Inner & Hidden { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Inner;
+      api.Wrapper;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Count;
-        api.Token;
-        api.Box;
-        api.Inner;
-        api.Wrapper;
-        api.old;
-
-    }
-  }
+      api.Box;
+      api.Count;
+      api.Token;
+      api.old;
+    };
+  };
 }
 "#,
         );
@@ -12932,25 +13049,35 @@ v(2) {
     fn retained_host_signature_keeps_its_frozen_nominal_carrier_inventory() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn old(value: Token[.]);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Token[A]: A { pub mk; get; }; };
-        host fn old(value: Token[.]) -> .;
-      }
-    }
-  }
+        pub type { Token[A]: A { pub mk; get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Token;
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#,
         );
@@ -12982,28 +13109,38 @@ v(2) {
     fn retained_host_signature_inventories_transparent_newtype_constructor_witness() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Str role(str);
-        type { Box[A]: A { pub mk; pub get; }; };
-        type { Lift[*F]: F[Str] { pub mk; pub get; }; };
         host fn old(value: Lift[Box]) -> Lift[Box];
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Box[A]: A { pub mk; pub get } };
+        pub type { Lift[*F]: F[Str] { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Box;
+      api.Lift;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Box;
-        api.Lift;
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#,
         );
@@ -13024,6 +13161,135 @@ v(2) {
         assert_eq!(
             prepared.retained_public_newtype_removed_at(carrier.name()),
             Some(2)
+        );
+    }
+
+    fn public_box() -> Item<Routed> {
+        let Item::Newtype(mut decl) = public_newtype("Box", unit()) else {
+            unreachable!()
+        };
+        decl.constructor = member("mk", Visibility::Public);
+        decl.projector = member("get", Visibility::Public);
+        Item::Newtype(decl)
+    }
+
+    #[test]
+    fn retained_conflicting_host_and_public_types_cannot_share_a_name() {
+        let replay = replayed_interface(
+            r#"sig fixture v(5);
+v(1) {
+  breaking { add { mod api { host type Box; }; }; };
+}
+v(2) {
+  nonbreaking { remove { api.Box; }; };
+}
+v(3) {
+  nonbreaking { add { mod api { pub type { Box: . { pub mk; pub get } }; }; }; };
+  breaking { add { mod api { host fn take(value: Box); }; }; };
+}
+v(4) {
+  breaking { remove { api.Box; }; };
+  nonbreaking { remove { api.take; }; };
+}"#,
+        );
+        let package = package_with_items("api", vec![]);
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replay)).unwrap();
+        assert!(prepared.host_bindings().next().is_none());
+        assert!(prepared.retained_public_newtypes().next().is_none());
+        assert!(prepared.site(&host_site("api", "take")).is_none());
+    }
+
+    #[test]
+    fn current_public_type_resolves_an_older_conflict_for_compatible_methods() {
+        let replay = replayed_interface(
+            r#"sig fixture v(7);
+v(1) {
+  breaking { add { mod api { host type Box; host fn first(value: Box); }; }; };
+}
+v(2) {
+  nonbreaking { remove { api.first; }; };
+}
+v(3) {
+  breaking { modify { mod api { host type Box[A]; }; }; };
+}
+v(4) {
+  nonbreaking { remove { api.Box; }; };
+}
+v(5) {
+  nonbreaking { add { mod api { pub type { Box: . { pub mk; pub get } }; }; }; };
+  breaking { add { mod api { host fn take(value: Box); }; }; };
+}
+v(6) {
+  nonbreaking { remove { api.take; }; };
+}"#,
+        );
+        let package = package_with_items("api", vec![public_box()]);
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replay)).unwrap();
+        assert!(prepared.host_bindings().next().is_none());
+        assert!(prepared.site(&host_site("api", "first")).is_none());
+        assert!(prepared.site(&host_site("api", "take")).is_some());
+    }
+
+    #[test]
+    fn retired_host_type_yields_to_a_new_public_type_but_not_a_private_one() {
+        const REMOVED: &str = r#"v(1) {
+  breaking { add { mod api { host type Box; host type Other; }; }; };
+}
+v(2) {
+  nonbreaking { remove { api.Box; api.Other; }; };
+}
+"#;
+        let source = format!(
+            "sig fixture v(4);\n{REMOVED}{}",
+            r#"v(3) {
+  nonbreaking { add { mod api { pub type { Box: . { pub mk; pub get } }; }; }; };
+}"#
+        );
+        let file = crate::pass::parser::parse_signature_file(&source, None).unwrap();
+        let mut epochs = Vec::new();
+        crate::sig::validate_signature_prefix_observed(&file, &mut |version, epoch| {
+            if version >= 2 {
+                let catalog = epoch.retained_catalog().unwrap();
+                epochs.push((
+                    version,
+                    catalog
+                        .bindings
+                        .keys()
+                        .map(|name| name.name().to_owned())
+                        .collect::<Vec<_>>(),
+                ));
+            }
+        })
+        .unwrap();
+        let expected = vec!["Other".to_owned()];
+        let old = vec!["Box".to_owned(), "Other".to_owned()];
+        let replay = replayed_interface(&source);
+        let package = package_with_items("api", vec![public_box()]);
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replay)).unwrap();
+        let current = prepared
+            .host_bindings()
+            .map(|binding| binding.name().name().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(current, expected);
+        assert_eq!(epochs, [(2, old.clone()), (3, current)]);
+
+        let before_reuse = format!("sig fixture v(3);\n{REMOVED}");
+        let replay = replayed_interface(&before_reuse);
+        let private = newtype_with_visibility(
+            "Box",
+            unit(),
+            Visibility::Private,
+            Visibility::Private,
+            Visibility::Private,
+        );
+        let package = package_with_items("api", vec![private]);
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replay)).unwrap();
+        assert_eq!(
+            prepared
+                .host_bindings()
+                .map(|binding| binding.name().name().to_owned())
+                .collect::<Vec<_>>(),
+            old
         );
     }
 
@@ -13060,26 +13326,91 @@ v(2) {
 
         check(
             r#"sig fixture v(3);
-v(1) { nonbreaking { add { mod api {
-  type { Box: . { pub mk; pub get; }; };
-  host fn old(value: Box) -> .;
-} } } }
-v(2) { nonbreaking { remove { api.Box; api.old; } } }"#,
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn old(value: Box);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Box: . { pub mk; pub get } };
+      };
+    };
+  };
+}
+
+v(2) {
+  breaking {
+    remove {
+      api.Box;
+    };
+  };
+  nonbreaking {
+    remove {
+      api.old;
+    };
+  };
+}"#,
             vec![],
             &[("Box", 2)],
         );
         check(
             r#"sig fixture v(4);
-v(1) { nonbreaking { add { mod api {
-  type { Epoch: . { pub mk; pub get; }; };
-  host fn first(value: Epoch) -> .;
-} } } }
-v(2) { breaking {
-  add { mod api { host fn second(value: Epoch) -> .; } };
-  modify { mod api { type { Epoch: (. & .) { pub mk; pub get; }; }; } };
-  remove { api.first; }
-} }
-v(3) { breaking { remove { api.Epoch; api.second; } } }"#,
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn first(value: Epoch);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Epoch: . { pub mk; pub get } };
+      };
+    };
+  };
+}
+
+v(2) {
+  breaking {
+    add {
+      mod api {
+        host fn second(value: Epoch);
+      };
+    };
+    modify {
+      mod api {
+        pub type { Epoch: . & . { pub mk; pub get } };
+      };
+    };
+  };
+  nonbreaking {
+    remove {
+      api.first;
+    };
+  };
+}
+
+v(3) {
+  breaking {
+    remove {
+      api.Epoch;
+    };
+  };
+  nonbreaking {
+    remove {
+      api.second;
+    };
+  };
+}"#,
             vec![],
             &[],
         );
@@ -13090,11 +13421,31 @@ v(3) { breaking { remove { api.Epoch; api.second; } } }"#,
         live_box.projector.name = "get".into();
         check(
             r#"sig fixture v(3);
-v(1) { nonbreaking { add { mod api {
-  type { Box: . { pub mk; pub get; }; };
-  host fn old(value: Box) -> .;
-} } } }
-v(2) { nonbreaking { remove { api.old; } } }"#,
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn old(value: Box);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Box: . { pub mk; pub get } };
+      };
+    };
+  };
+}
+
+v(2) {
+  nonbreaking {
+    remove {
+      api.old;
+    };
+  };
+}"#,
             vec![Item::Newtype(live_box)],
             &[],
         );
@@ -13104,27 +13455,37 @@ v(2) { nonbreaking { remove { api.old; } } }"#,
     fn retained_projection_fails_when_a_transitive_frozen_leaf_is_missing() {
         let mut replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Raw;
-        type { Wrapper: Raw { pub mk; pub get; }; };
-        host fn old(value: Wrapper) -> .;
-      }
-    }
-  }
+        host fn old(value: Wrapper);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Wrapper: Raw { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Wrapper;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Raw;
-        api.Wrapper;
-        api.old;
-
-    }
-  }
+      api.Raw;
+      api.old;
+    };
+  };
 }
 "#,
         );
@@ -13148,27 +13509,37 @@ v(2) {
     fn retained_carrier_does_not_require_or_publish_its_hidden_payload_closure() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Secret;
+        host fn old(value: Carrier);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         type { Carrier: (Secret & .) { mk; get; }; };
-        host fn old(value: Carrier) -> .;
-      }
-    }
-  }
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Carrier;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Secret;
-        api.Carrier;
-        api.old;
-
-    }
-  }
+      api.Secret;
+      api.old;
+    };
+  };
 }
 "#,
         );
@@ -13212,7 +13583,7 @@ v(2) {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn same() -> .;
@@ -13262,7 +13633,7 @@ v(2) {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn same(value: .) -> .;
@@ -13300,7 +13671,7 @@ v(2) {
         let mut replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn old() -> .;
@@ -13335,7 +13706,7 @@ v(2) {
         let original = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Payload;
@@ -13441,33 +13812,41 @@ v(2) {
     fn retained_alias_epoch_does_not_bind_live_same_name_newtype() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn consume(value: Wrapped);
+      };
+    };
+  };
   nonbreaking {
     add {
-      mod old {
-        type { Nominal: . { pub mk; pub get; }; };
-      };
       mod api {
-        import old {type Nominal};
+        import old { type Nominal };
         type Wrapped = Nominal;
-        host fn consume(value: Wrapped) -> .;
-      }
-    }
-  }
+      };
+      mod old {
+        pub type { Nominal: . { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
     modify {
       mod api {
-        type { Wrapped: . { pub mk; pub get; }; };
-      }
+        pub type { Wrapped: . { pub mk; pub get } };
+      };
     };
+  };
+  nonbreaking {
     remove {
-
-        api.consume;
-
-    }
-  }
+      api.consume;
+    };
+  };
 }
 "#,
         );
@@ -13511,30 +13890,38 @@ v(2) {
     fn retained_newtype_epoch_does_not_unfold_live_same_name_alias() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Raw;
-        type { Wrapped: Raw { pub mk; pub get; }; };
-        host fn consume(value: Wrapped) -> (Wrapped & Raw);
-      }
-    }
-  }
+        host fn consume(value: Wrapped) -> Wrapped & Raw;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Wrapped: Raw { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
     modify {
       mod api {
-        type Wrapped = (. & .);
-      }
+        type Wrapped = . & .;
+      };
     };
+  };
+  nonbreaking {
     remove {
-
-        api.consume;
-
-    }
-  }
+      api.consume;
+    };
+  };
 }
 "#,
         );
@@ -13593,44 +13980,55 @@ v(2) {
     fn retained_roots_omit_incompatible_same_name_newtype_epochs() {
         let replayed = replayed_interface(
             r#"sig fixture v(3);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn first(value: Epoch);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Epoch: . { pub mk; pub get; }; };
-        host fn first(value: Epoch) -> .;
-      }
-    }
-  }
+        pub type { Epoch: . { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
     add {
       mod api {
-        host fn second(value: Epoch) -> .;
-      }
+        host fn second(value: Epoch);
+      };
     };
     modify {
       mod api {
-        type { Epoch: (. & .) { pub mk; pub get; }; };
-      }
+        pub type { Epoch: . & . { pub mk; pub get } };
+      };
     };
+  };
+  nonbreaking {
     remove {
-
-        api.first;
-
-    }
-  }
+      api.first;
+    };
+  };
 }
+
 v(3) {
   breaking {
     remove {
-
-        api.Epoch;
-        api.second;
-
-    }
-  }
+      api.Epoch;
+    };
+  };
+  nonbreaking {
+    remove {
+      api.second;
+    };
+  };
 }
 "#,
         );
@@ -13647,24 +14045,30 @@ v(3) {
     fn retained_root_keeps_semantically_equal_live_newtype_despite_source_spans() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn old(value: Box[.]);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Box[A]: A { pub mk; pub get; }; };
-        host fn old(value: Box[.]) -> .;
-      }
-    }
-  }
+        pub type { Box[A]: A { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#,
         );
@@ -13699,29 +14103,55 @@ v(2) {
     fn retained_roots_keep_alpha_renamed_newtype_epochs() {
         let replayed = replayed_interface(
             r#"sig fixture v(3);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn first(value: Box[.]);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Box[A]: A { pub mk; pub get; }; };
-        host fn first(value: Box[.]) -> .;
-      }
-    }
-  }
+        pub type { Box[A]: A { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
-    add { mod api { host fn second(value: Box[.]) -> .; } };
+    add {
+      mod api {
+        host fn second(value: Box[.]);
+      };
+    };
+  };
+  nonbreaking {
     modify {
       mod api {
-        type { Box[B]: B { pub mk; pub get; }; };
-      }
+        pub type { Box[B]: B { pub mk; pub get } };
+      };
     };
-    remove {  api.first;  }
-  }
+    remove {
+      api.first;
+    };
+  };
 }
+
 v(3) {
-  breaking { remove {  api.Box; api.second;  } }
+  breaking {
+    remove {
+      api.Box;
+    };
+  };
+  nonbreaking {
+    remove {
+      api.second;
+    };
+  };
 }
 "#,
         );
@@ -13737,24 +14167,30 @@ v(3) {
     fn retained_root_omits_incompatible_live_opaque_newtype_arity() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn old(value: Token[.]);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
         type { Token[A]: A { mk; get; }; };
-        host fn old(value: Token[.]) -> .;
-      }
-    }
-  }
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#,
         );
@@ -13797,38 +14233,56 @@ v(2) {
     fn retained_root_keeps_live_compatible_epoch_while_omitting_older_conflict() {
         let replayed = replayed_interface(
             r#"sig fixture v(4);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Str role(str);
-        type { Token: . { pub mk; pub get; }; };
-        host fn a_old(value: Token) -> .;
-      }
-    }
-  }
+        host fn a_old(value: Token);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Token: . { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
     modify {
       mod api {
-        type { Token: Str { pub mk; pub get; }; };
-      }
+        pub type { Token: Str { pub mk; pub get } };
+      };
     };
+  };
+  nonbreaking {
     remove {
-
-        api.a_old;
-
-    }
-  }
+      api.a_old;
+    };
+  };
 }
+
 v(3) {
   breaking {
-    add { mod api { host fn z_recent(value: Token) -> .; } }
-  }
+    add {
+      mod api {
+        host fn z_recent(value: Token);
+      };
+    };
+  };
 }
+
 v(4) {
-  nonbreaking { remove {  api.z_recent;  } }
+  nonbreaking {
+    remove {
+      api.z_recent;
+    };
+  };
 }
 "#,
         );
@@ -13855,25 +14309,44 @@ v(4) {
     fn retained_root_keeps_live_compatible_host_type_epoch() {
         let replayed = replayed_interface(
             r#"sig fixture v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(str);
-        host fn a_old(value: H) -> .;
-      }
-    }
-  }
+        host fn a_old(value: H);
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
-    add { mod api { host fn z_recent(value: H) -> .; } };
-    modify { mod api { host type H role(i32); } };
-    remove {  api.a_old;  }
-  }
+    add {
+      mod api {
+        host fn z_recent(value: H);
+      };
+    };
+    modify {
+      mod api {
+        host type H role(i32);
+      };
+    };
+  };
+  nonbreaking {
+    remove {
+      api.a_old;
+    };
+  };
 }
+
 v(3) {
-  nonbreaking { remove {  api.z_recent;  } }
+  nonbreaking {
+    remove {
+      api.z_recent;
+    };
+  };
 }
 "#,
         );
@@ -13888,31 +14361,35 @@ v(3) {
     fn retained_alias_body_uses_its_own_frozen_imports() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
+      mod api {
+        import defs { type Wrapped };
+        host fn consume(value: Wrapped);
+      };
       mod types {
         host type Payload;
       };
+    };
+  };
+  nonbreaking {
+    add {
       mod defs {
         import types as t;
         type Wrapped = t.Payload;
       };
-      mod api {
-        import defs {type Wrapped};
-        host fn consume(value: Wrapped) -> .;
-      }
-    }
-  }
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.consume;
-
-    }
-  }
+      api.consume;
+    };
+  };
 }
 "#,
         );
@@ -13957,44 +14434,53 @@ v(2) {
     fn public_aliases_keep_only_compatible_frozen_names() {
         let replayed = replayed_interface(
             r#"sig fixture v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
-        type Shape = (. & .);
-        type Spare = (. & .);
         host fn first(value: Shape) -> Shape;
         host fn single(value: Spare) -> Spare;
-      }
-    }
-  }
-}
-v(2) {
-  breaking {
-    modify {
-      mod api {
-        type Shape = (. | .);
-      }
-    }
+      };
+    };
   };
   nonbreaking {
     add {
       mod api {
-        host fn second(value: Shape) -> Shape;
-      }
+        type Shape = . & .;
+        type Spare = . & .;
+      };
     };
+  };
+}
+
+v(2) {
+  breaking {
+    add {
+      mod api {
+        host fn second(value: Shape) -> Shape;
+      };
+    };
+    modify {
+      mod api {
+        type Shape = . | .;
+      };
+    };
+  };
+  nonbreaking {
     remove {
       api.first;
       api.single;
-    }
-  }
+    };
+  };
 }
+
 v(3) {
   nonbreaking {
     remove {
       api.second;
-    }
-  }
+    };
+  };
 }
 "#,
         );
@@ -14033,15 +14519,35 @@ v(3) {
     fn retained_alias_redirect_trace_alone_does_not_prove_argument_survival() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
-v(1) { nonbreaking { add { mod api {
-  host type X;
-  host type Y;
-  type A = X;
-  type B = Y;
-  type Keep[T][U] = T;
-  host fn consume(value: Keep[A][B]) -> .;
-} } } }
-v(2) { nonbreaking { remove { api.consume; } } }
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        host type X;
+        host type Y;
+        host fn consume(value: Keep[A][B]);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        type A = X;
+        type B = Y;
+        type Keep[T][U] = T;
+      };
+    };
+  };
+}
+
+v(2) {
+  nonbreaking {
+    remove {
+      api.consume;
+    };
+  };
+}
 "#,
         );
         let package = package_with_items("api", Vec::new());
@@ -14083,13 +14589,33 @@ v(2) { nonbreaking { remove { api.consume; } } }
     fn retained_alias_substitution_records_duplicated_formal_grafts() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
-v(1) { nonbreaking { add { mod api {
-  host type X;
-  type A = X;
-  type Pair[T] = T & T;
-  host fn old(value: Pair[A]) -> .;
-} } } }
-v(2) { nonbreaking { remove { api.old; } } }
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        host type X;
+        host fn old(value: Pair[A]);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        type A = X;
+        type Pair[T] = T & T;
+      };
+    };
+  };
+}
+
+v(2) {
+  nonbreaking {
+    remove {
+      api.old;
+    };
+  };
+}
 "#,
         );
         let package = package_with_items("api", Vec::new());
@@ -14125,17 +14651,42 @@ v(2) { nonbreaking { remove { api.old; } } }
     fn retained_alias_arguments_use_frozen_binders_and_admitted_dependencies() {
         let replayed = replayed_interface(
             r#"sig fixture v(3);
-v(1) { nonbreaking { add { mod api {
-    host type Hidden;
-    type Reused[A] = A;
-    type Archived[A] = A & .;
-    type Ignored[A] = . & .;
-    host fn old[A](value: Archived[Reused[A]], ignored: Ignored[Hidden]) -> Archived[Reused[A]];
-} } } }
-v(2) { breaking {
-    modify { mod api { type Reused[A] = .; } };
-    remove { api.old; api.Hidden; }
-} }
+
+v(1) {
+  breaking {
+    add {
+      mod api {
+        host type Hidden;
+        host fn old[A](value: Archived[Reused[A]], ignored: Ignored[Hidden]) -> Archived[Reused[A]];
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        type Archived[A] = A & .;
+        type Ignored[A] = . & .;
+        type Reused[A] = A;
+      };
+    };
+  };
+}
+
+v(2) {
+  breaking {
+    modify {
+      mod api {
+        type Reused[A] = .;
+      };
+    };
+  };
+  nonbreaking {
+    remove {
+      api.Hidden;
+      api.old;
+    };
+  };
+}
 "#,
         );
         let package = package_with_items("api", Vec::new());
@@ -14178,25 +14729,31 @@ v(2) { breaking {
     fn retained_generic_alias_substitution_preserves_the_root_binder() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Box[A];
-        type Wrapped[A] = Box[A];
         host fn consume[A](value: Wrapped[A]) -> Wrapped[A];
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        type Wrapped[A] = Box[A];
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.consume;
-
-    }
-  }
+      api.consume;
+    };
+  };
 }
 "#,
         );
@@ -14277,25 +14834,31 @@ v(2) {
     fn retained_higher_kinded_alias_accepts_a_partial_nominal_application() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Pair[A][B];
+        host fn old(value: Apply[Pair[.]]);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         type Apply[*F] = F[.];
-        host fn old(value: Apply[Pair[.]]) -> .;
-      }
-    }
-  }
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#,
         );
@@ -14331,7 +14894,7 @@ v(2) {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn old()[*F] -> .;
@@ -14597,11 +15160,64 @@ v(2) {
     }
 
     #[test]
+    fn checked_epoch_erases_imports_before_alias_expansion_under_a_shadowing_binder() {
+        let file = crate::pass::parser::parse_signature_file(
+            "sig fixture v(3);
+v(1) { nonbreaking { add { mod api {
+  import __comptime__;
+  pub type A = Comptime_bool;
+  pub type { B[Comptime_bool] : A & Comptime_bool { pub mk; pub get; }; };
+  pub fn staged(before: Comptime_bool)[Comptime_bool](after: Comptime_bool) -> Comptime_bool;
+} } } }
+v(2) { breaking { remove { api.A; api.B; api.staged; } } }",
+            None,
+        )
+        .unwrap();
+        let mut observed = Vec::new();
+        crate::sig::validate_signature_prefix_observed(&file, &mut |version, epoch| {
+            if version != 1 {
+                return;
+            }
+            let package = epoch.package;
+            let module = package.module("api").unwrap();
+            let nominals = checked_epoch_semantic_nominals(epoch, package);
+            for item in &module.module.items {
+                let planned = match item {
+                    Item::Newtype(ty) => {
+                        plan_checked_epoch_member(package, "api", ty, true, &nominals).unwrap()
+                    }
+                    Item::FnDef(def) => plan_checked_epoch_export(package, def, &nominals).unwrap(),
+                    Item::TypeAlias(alias) => {
+                        let plan =
+                            plan_checked_epoch_alias(package, module, alias, &nominals).unwrap();
+                        assert!(matches!(plan.uses(), [FacadeUse::Bottom { .. }]));
+                        observed.push("alias");
+                        continue;
+                    }
+                    _ => unreachable!(),
+                };
+                let uses = planned.plan().facade().uses();
+                assert!(uses.iter().any(|u| matches!(u, FacadeUse::Bound { .. })));
+                assert_eq!(
+                    uses.iter()
+                        .filter(|u| matches!(u, FacadeUse::Bottom { .. }))
+                        .count(),
+                    1
+                );
+                observed.push("callable");
+            }
+        })
+        .unwrap();
+        observed.sort();
+        assert_eq!(observed, ["alias", "callable", "callable"]);
+    }
+
+    #[test]
     fn retained_comptime_type_names_use_their_runtime_erasure() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         import __comptime__;
@@ -14654,7 +15270,7 @@ v(2) {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn old[Comptime_bool](value: Comptime_bool) -> Comptime_bool;
@@ -14699,7 +15315,7 @@ v(2) {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Comptime_bool;
@@ -14802,26 +15418,32 @@ v(2) {{
     fn retained_roots_never_union_frozen_nominals() {
         let mut forward = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn first(value: Onlyone);
+        host fn second(value: Onlyone);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Onlyone: . { pub mk; pub get; }; };
-        host fn first(value: Onlyone) -> .;
-        host fn second(value: Onlyone) -> .;
-      }
-    }
-  }
+        pub type { Onlyone: . { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.first;
-        api.second;
-
-    }
-  }
+      api.first;
+      api.second;
+    };
+  };
 }
 "#,
         );
@@ -14852,26 +15474,26 @@ v(2) {
     fn retained_interleaved_head_cut_is_exact_and_returned_callable_is_not_a_head() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type R;
         host type X;
         host type Y;
-        host fn staged[A](callback: (A & X) -> R)[B](value: B) -> (X) -> Y;
-      }
-    }
-  }
+        host fn staged[A](callback: (A & X) -> R)[B](value: B) -> X -> Y;
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.staged;
-
-    }
-  }
+      api.staged;
+    };
+  };
 }
 "#,
         );
@@ -14953,27 +15575,27 @@ v(2) {
     fn retained_collection_is_order_independent_and_deduplicates_shells() {
         let forward = replayed_interface(
             r#"sig fixture v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type A;
         host type B;
-        host fn first() -> (A | B);
-        host fn second() -> (A | B);
-      }
-    }
-  }
+        host fn first() -> A | B;
+        host fn second() -> A | B;
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.first;
-        api.second;
-
-    }
-  }
+      api.first;
+      api.second;
+    };
+  };
 }
 "#,
         );

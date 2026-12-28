@@ -6,5 +6,5 @@ scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 printf 'packages: out/haskell ../host\nactive-repositories: :none\n' > cabal.project
-cabal v2-build --offline exe:history-host-view-reintroduction >"$scratch/build.log" 2>&1 || { cat "$scratch/build.log" >&2; exit 1; }
+cabal v2-build --offline --ghc-options=-Werror=deprecations exe:history-host-view-reintroduction >"$scratch/build.log" 2>&1 || { cat "$scratch/build.log" >&2; exit 1; }
 "$(cabal list-bin --offline exe:history-host-view-reintroduction)"

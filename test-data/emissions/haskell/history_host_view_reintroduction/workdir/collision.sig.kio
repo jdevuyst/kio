@@ -1,7 +1,7 @@
-sig collision v(3);
+sig collision v(4);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod collision/api {
         host fn foo(value: . & . & .);
@@ -12,15 +12,24 @@ v(1) {
 
 v(2) {
   breaking {
-    remove {
-      collision/api.foo;
+    modify {
+      mod collision/api {
+        host fn foo();
+      };
+    };
+  };
+}
+
+v(3) {
+  breaking {
+    modify {
+      mod collision/api {
+        host fn foo(value: . & . & .);
+      };
     };
   };
   nonbreaking {
     add {
-      mod collision/api {
-        host fn foo(value: . & . & .);
-      };
       mod collision/interface/views/host/api/foo {
         pub fn marker(value: .);
       };

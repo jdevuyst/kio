@@ -6,8 +6,13 @@ scratch=$PWD
 cp -R reintroduced "$scratch/next"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-printf 'packages: out/haskell ../host\nactive-repositories: :none\n' > cabal.project
+printf 'packages: out/haskell ../host\nactive-repositories: :none\npackage archive\n  ghc-options: -Werror=deprecations\n' > cabal.project
 cabal v2-build --offline exe:nominal-row-history >"$scratch/build.log" 2>&1 || { cat "$scratch/build.log" >&2; exit 1; }
+grep -Fq 'type class retained for removed host declarations' "$scratch/build.log" || {
+  printf 'the retired owner type class did not warn\n' >&2
+  cat "$scratch/build.log" >&2
+  exit 1
+}
 "$(cabal list-bin --offline exe:nominal-row-history)"
 cp "$scratch/next/records.kio" src/records.kio
 "$KIO_BIN" sig stage --force >&2

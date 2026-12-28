@@ -223,6 +223,7 @@ pub(super) fn render_owner_types_module(
     prepared: &crate::backends::boundary_facade::PreparedBoundaryCallableSites,
     module_name: &str,
     declarations: &[&super::skin::HaskellHostType],
+    origin: crate::backends::boundary_facade::BoundaryFacadeSupportOrigin,
     standard_names: &super::naming::StandardNames,
 ) -> String {
     let declarations: Vec<_> = declarations
@@ -276,6 +277,11 @@ pub(super) fn render_owner_types_module(
     }
     output.push('\n');
     output.push_str(&body);
+    if origin.removed_at_version().is_some() {
+        output.push_str(
+            "\n{-# DEPRECATED Types \"type class retained for removed host declarations\" #-}\n",
+        );
+    }
     output
 }
 

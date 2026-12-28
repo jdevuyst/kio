@@ -21,26 +21,28 @@ cat > app.sig.kio <<'SIG'
 sig app v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Str role(str);
         host fn open() -> Str;
         host fn log(p0: Str) -> .;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn echo(s: Str) -> Str;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
-    remove {
-
-        api.log;
-
-    }
-  }
+    remove { api.log; };
+  };
 }
 SIG
 

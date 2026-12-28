@@ -1,0 +1,16 @@
+mod main;
+
+type { Box[A]: A { mk; get } }
+
+type { Badge[A]: A { mk; get } }
+
+type { Token: . { mk; get } }
+
+fn keep(x: Box[.]) -> Box[.] { x }
+
+fn use_badge(badge: Badge[.]) { Badge.get[.](badge) }
+
+pub fn main() {
+  let value = Box.get[.](keep(Box.mk[.](())));
+  use_badge(Badge.mk[.](Token.get(Token.mk(value))));
+}

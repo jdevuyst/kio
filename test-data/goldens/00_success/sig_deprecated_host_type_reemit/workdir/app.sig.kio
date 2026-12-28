@@ -1,13 +1,19 @@
 sig app v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Array[A];
         host type Legacy[A][B];
         host type Scalar;
         host type Transformer[A][B];
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn unit();
       };
     };

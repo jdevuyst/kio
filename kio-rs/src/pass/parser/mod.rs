@@ -11804,8 +11804,8 @@ v(1) { nonbreaking { add { mod app { pub fn f() -> .; } } }; breaking { add { mo
     #[test]
     fn sig_change_buckets_accept_remove_before_add() {
         let src = "sig app v(2);
-v(1) { nonbreaking { add { mod app { pub fn f() -> .; } } } }
-v(2) { nonbreaking { remove {  app.f;  }; add { mod app { pub fn g() -> .; } } } }
+v(1) { breaking { add { mod app { host fn f() -> .; } } } }
+v(2) { nonbreaking { remove { app.f; }; add { mod app { pub fn g() -> .; } } } }
 ";
         let parsed = sig(src);
         let set = parsed.versions[1].nonbreaking.as_ref().unwrap();

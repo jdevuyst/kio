@@ -1,7 +1,7 @@
 sig retention v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod retired/deep {
         host type Gone;

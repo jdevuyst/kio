@@ -1,6 +1,13 @@
 sig access v(3);
 
 v(1) {
+  breaking {
+    add {
+      mod records {
+        host type Text role(str);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod clash {
@@ -10,7 +17,6 @@ v(1) {
         pub type { Clash: . { pub mk; get } };
         pub type { Late: . { pub mk; get } };
         pub type { Receipt: Text { mk; pub get } };
-        host type Text role(str);
         pub type { Ticket: Text { pub mk; get } };
         pub fn deliver(ticket: Ticket) -> Receipt;
       };

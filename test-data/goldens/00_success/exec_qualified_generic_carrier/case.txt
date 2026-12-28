@@ -1,0 +1,4 @@
+Tag takes two type arguments. Only the second occurs in the payload.
+The first is a polymorphic function type. Project the result of a call
+through the qualified getter and check that constructing the tag ran
+the payload's effect exactly once.

@@ -30,6 +30,14 @@ pub(crate) struct CanonicalDeclaration {
     pub(crate) comptime_import: Option<Import>,
 }
 
+impl CanonicalDeclaration {
+    pub(super) fn entry(&self, name: &QualifiedName) -> super::ContractEntry {
+        super::surface::entry_from_sig_item(&name.module_path, &self.item, &|segments| {
+            segments.to_vec()
+        })
+    }
+}
+
 pub(crate) type CanonicalEpoch = BTreeMap<QualifiedName, CanonicalDeclaration>;
 
 #[derive(Debug, Clone)]
@@ -116,68 +124,131 @@ pub(crate) fn canonicalize_pending(
             },
         );
     }
+    for_each_origin(&candidate, &lowered, |origins| {
+        epoch.extend(origins);
+        Ok(())
+    })?;
+    Ok(epoch)
+}
+
+fn for_each_origin(
+    candidate: &CanonicalEpoch,
+    lowered: &BTreeMap<QualifiedName, PendingPrimeDeclaration>,
+    mut visit: impl FnMut(CanonicalEpoch) -> Result<(), Error>,
+) -> Result<(), Error> {
     let candidate_modules = candidate
         .keys()
         .map(|name| name.module_path.clone())
         .collect::<BTreeSet<_>>();
 
+    // Each group supplies its unchanged peers too. Install those before
+    // any standalone replacements, regardless of alphabetical order.
     let mut completed_groups = BTreeSet::new();
-    for (name, declaration) in &lowered {
-        if let Some(context) = &declaration.recursive_context {
-            let key = Arc::as_ptr(context) as usize;
-            if !completed_groups.insert(key) {
-                continue;
+    for context in lowered
+        .values()
+        .filter_map(|d| d.recursive_context.as_ref())
+    {
+        if !completed_groups.insert(Arc::as_ptr(context)) {
+            continue;
+        }
+        let canonical = canonicalize_section(context, candidate, &candidate_modules)?;
+        let mut origins = CanonicalEpoch::new();
+        install_context(&mut origins, &canonical);
+        visit(origins)?;
+    }
+    for (name, declaration) in lowered {
+        if declaration.recursive_context.is_some() {
+            continue;
+        }
+        let section = SigModuleSection {
+            leading_trivia: Vec::new(),
+            trailing_trivia: Vec::new(),
+            path: module_path(name),
+            imports: declaration.imports.clone(),
+            items: vec![declaration.item.clone()],
+            span: item_span(&declaration.item),
+        };
+        let canonical = canonicalize_section(&section, candidate, &candidate_modules)?;
+        let item = canonical
+            .items
+            .into_iter()
+            .next()
+            .expect("a one-declaration validation section stays non-empty");
+        visit(CanonicalEpoch::from([(
+            name.clone(),
+            CanonicalDeclaration {
+                item,
+                recursive_context: None,
+                comptime_import: canonical.imports.first().cloned(),
+            },
+        )]))?;
+    }
+    Ok(())
+}
+
+/// A version can write a declaration and replace it again. Check the
+/// earlier spelling in its own scope against the same type catalog used
+/// for freezing. Its consumers may already require the replacement.
+pub(super) fn displaced_entries(
+    pending: &BTreeMap<QualifiedName, PendingDeclaration>,
+    types: &CanonicalEpoch,
+) -> Result<BTreeMap<QualifiedName, super::ContractEntry>, Error> {
+    let mut entries = BTreeMap::new();
+    if !pending.is_empty() {
+        let mut functions = CanonicalEpoch::new();
+        for_each_origin(types, &lower_pending(pending)?, |origins| {
+            for (name, origin) in &origins {
+                if pending.contains_key(name) {
+                    entries.insert(name.clone(), origin.entry(name));
+                }
             }
-            let canonical = canonicalize_section(
-                context,
-                &declaration.imports,
-                &candidate,
-                &candidate_modules,
-            )?;
-            install_context(&mut epoch, &canonical);
-        } else {
-            let section = SigModuleSection {
-                leading_trivia: Vec::new(),
-                trailing_trivia: Vec::new(),
-                path: module_path(name),
-                imports: declaration.imports.clone(),
-                items: vec![declaration.item.clone()],
-                span: item_span(&declaration.item),
-            };
-            let canonical = canonicalize_section(
-                &section,
-                &declaration.imports,
-                &candidate,
-                &candidate_modules,
-            )?;
-            let item = canonical
-                .items
-                .into_iter()
-                .next()
-                .expect("a one-declaration validation section stays non-empty");
-            epoch.insert(
-                name.clone(),
-                CanonicalDeclaration {
-                    item,
-                    recursive_context: None,
-                    comptime_import: canonical.imports.first().cloned(),
-                },
-            );
+            // Functions use the same type environment. Traverse shared
+            // dependencies once, independently of any displaced type heads.
+            if origins
+                .values()
+                .all(|d| matches!(d.item, SigItem::HostFn(_) | SigItem::ExportFn(_)))
+            {
+                functions.extend(origins);
+                Ok(())
+            } else {
+                validate_origins(origins, types)
+            }
+        })?;
+        validate_origins(functions, types)?;
+    }
+    Ok(entries)
+}
+
+pub(super) fn validate_origins(
+    mut origins: CanonicalEpoch,
+    types: &CanonicalEpoch,
+) -> Result<(), Error> {
+    if origins.is_empty() {
+        return Ok(());
+    }
+    let mut todo = origins.keys().cloned().collect::<Vec<_>>();
+    while let Some(key) = todo.pop() {
+        let refs = origin_type_references(std::slice::from_ref(&origins[&key].item));
+        for path in refs.qualified {
+            if let Some((leaf, module)) = path.split_last() {
+                let target = QualifiedName::new(module.join("/"), leaf);
+                if !origins.contains_key(&target)
+                    && let Some(origin) = types.get(&target)
+                {
+                    origins.insert(target.clone(), origin.clone());
+                    todo.push(target);
+                }
+            }
         }
     }
-    Ok(epoch)
+    validate_recursive_context_partition(&origins)?;
+    validate_epoch(&origins)?;
+    Ok(())
 }
 
 /// Validate one complete, fully-qualified interface epoch through the same
 /// package resolver and signature checker used for ordinary source packages.
-pub(crate) fn validate_epoch(epoch: &CanonicalEpoch) -> Result<(), Error> {
-    validate_epoch_observed(epoch, &mut |_| {})
-}
-
-pub(super) fn validate_epoch_observed(
-    epoch: &CanonicalEpoch,
-    observer: &mut impl FnMut(&Package<Contract>),
-) -> Result<(), Error> {
+pub(super) fn validate_epoch(epoch: &CanonicalEpoch) -> Result<Package<Contract>, Error> {
     let package = build_package(epoch, None, &[])?;
     for (_, entry) in package.modules() {
         for item in &entry.module.items {
@@ -189,8 +260,7 @@ pub(super) fn validate_epoch_observed(
     crate::pass::typecheck_core::check_no_alias_only_cycles(&package)
         .map_err(|error| error.error)?;
     crate::pass::typecheck_core::check_package_signatures(&package).map_err(|error| error.error)?;
-    observer(&package);
-    Ok(())
+    Ok(package)
 }
 
 /// Verify that every live canonical recursive component is represented by
@@ -476,7 +546,6 @@ fn lower_item(
 
 fn canonicalize_section(
     section: &SigModuleSection<Prime>,
-    imports: &[Import],
     candidate: &CanonicalEpoch,
     candidate_modules: &BTreeSet<String>,
 ) -> Result<SigModuleSection<Prime>, Error> {
@@ -488,7 +557,7 @@ fn canonicalize_section(
     let provider = NominalProvider::new(Some(&owner.module), Some(&package));
     let scope = provider.root();
     let mut canonical = section.clone();
-    canonical.imports = comptime_import(imports).into_iter().collect();
+    canonical.imports = comptime_import(&section.imports).into_iter().collect();
     for item in &mut canonical.items {
         canonicalize_sig_item(item, &provider, scope)?;
     }
@@ -1336,6 +1405,7 @@ mod tests {
             "sig app v(1); v(1) { nonbreaking { add { mod api {
                 pub pure fn direct[A] -> A -> A;
                 pub fn staged[A]()(value: A)[B] -> A;
+            } } }; breaking { add { mod api {
                 host fn callback[A](value: A) -> A;
             } } } }",
             Some("app"),
@@ -1364,7 +1434,12 @@ mod tests {
             let stub = resolution_stub(&section.items[index]);
             assert!(matches!(stub, Item::FnDef(ref function) if function.purity.is_pure() == pure));
         }
-        assert!(matches!(&items[2], Item::HostFn(_)));
+        let hosts = lower_section(&parsed.versions[0].breaking.as_ref().unwrap().add[0])
+            .expect("lower host declaration");
+        assert!(matches!(
+            sig_item_as_contract_item(hosts.items[0].clone()),
+            Item::HostFn(_)
+        ));
         let replayed = crate::sig::replay(&parsed).expect("fresh ordinary signatures validate");
         assert_eq!(replayed.current.items.len(), 3);
     }
@@ -1378,7 +1453,7 @@ mod tests {
             .keys()
             .map(|name| name.module_path.clone())
             .collect();
-        let sliced = canonicalize_section(section, &section.imports, candidate, &candidate_modules);
+        let sliced = canonicalize_section(section, candidate, &candidate_modules);
         let full = (|| {
             let resolution =
                 build_package_from_modules(full_resolution_modules(section, candidate))?;

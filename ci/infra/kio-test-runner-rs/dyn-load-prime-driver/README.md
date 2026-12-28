@@ -6,13 +6,13 @@ The dyn-load-prime runner interprets each golden's Kio' (Prime) image through
 `dyn_load_prime`'s `prime_eval` evaluator. Architecturally the runner is a
 `dyn_load_prime` *host*: it drives a small pure-Kio driver package that vendors
 `dyn_load_prime` and loads a guest image at runtime — the same
-load-and-call flow `test-data/poc/dyn_load_prime/workdir/testapi/main.kio`
+load-and-call flow `test-data/poc/dyn_load_prime/workdir/src/testapi/main.kio`
 proves, generalized to follow the exact shared protocol's load-only,
 construct-only, module-qualified-main, or export-script execution mode.
 
 ## What's here
 
-- `driver.kio` — the driver module. Its `main` reads a guest's emitted
+- `src/driver.kio` — the driver module. Its `main` reads a guest's emitted
   Kio' image through the named-source host capabilities — the whole
   `kio build kio-prime` output tree as named source units, host modules and the
   `.pkg.kio` manifest included — loads it with `load_package_fuel`, and dispatches

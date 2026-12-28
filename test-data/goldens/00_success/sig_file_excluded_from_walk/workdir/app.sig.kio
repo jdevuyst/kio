@@ -1,11 +1,17 @@
 sig app v(2);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Handle role(i32);
         host fn open() -> Handle;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn serve(h: Handle) -> Handle;
       };
     };

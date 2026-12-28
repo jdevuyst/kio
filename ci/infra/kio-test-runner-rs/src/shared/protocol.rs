@@ -558,6 +558,9 @@ pub enum HostFnBodyKind {
     BoxMake {
         box_type: HostTypeIdentity,
     },
+    ChooseRight {
+        i32: HostRoleRef,
+    },
     CallStep {
         i32: HostRoleRef,
         string: HostRoleRef,
@@ -810,6 +813,7 @@ impl HostFnBodyKind {
             | Self::SumToString { i32, string } => [Some(i32), Some(string), None],
             Self::MakeStep { i32 }
             | Self::UnreachableI32Print { i32 }
+            | Self::ChooseRight { i32 }
             | Self::ObservePacked { i32 } => [Some(i32), None, None],
             Self::Loop
             | Self::LoopReentry
@@ -971,6 +975,11 @@ impl HostFnBodyKind {
             Self::BoxMake { box_type } => {
                 format!("[#0] (#0) -> {}(#0)", host(box_type))
             }
+            Self::ChooseRight { i32 } => {
+                let i32 = role(i32);
+                let applied = format!("#0(({i32} & {i32}))");
+                format!("[*#0] ({applied} & {applied}) -> {applied}")
+            }
             Self::CallStep { i32, string, bool_ } => {
                 let i32 = role(i32);
                 format!(
@@ -1059,6 +1068,7 @@ impl HostFnBodyKind {
             | Self::MakeScalar { .. }
             | Self::Loop
             | Self::LoopReentry
+            | Self::ChooseRight { .. }
             | Self::CallStep { .. }
             | Self::MakePairCallback { .. }
             | Self::MakePairStructural { .. } => &[2],
@@ -1501,33 +1511,14 @@ pub enum RunnerProtocol {
     /// one callable with a single 255-slot stage. The host invokes both and
     /// prints each returned first, middle, and last triple.
     ExportWideCallable,
-    /// `00_success/ffi_export_newtype_sum_roundtrip` — a testapi-conformed
-    /// export roundtrip whose subject is a **sum arm that is a newtype over
-    /// a product**: `Tagged = Pr | .` where the label-minted `Pr` wraps
-    /// `(I32 & String)`. The package exports `pack(I32, String) -> Tagged`
-    /// (Out) and `first_or(I32, Tagged) -> I32` (In). The driver calls
-    /// `first_or(0, pack(7, "hi"))` and prints the recovered first field.
-    /// The In conversion of `Tagged` reads the `Pr` arm's product fields,
-    /// so the boundary representation must retain the typed product payload
-    /// rather than erase it to the universal value. Empty
-    /// env; the driver only chains the two exports. Cross-backend: js / ts /
-    /// python / java / rust / go.
+    /// The host passes the `Pr` arm of `Tagged` back to Kio. Both fields
+    /// cross the boundary. `first_or(0, pack(7, "hi"))` checks the integer.
     ExportNewtypeSumRoundtrip,
-    /// `00_success/ffi_export_newtype_scalar_roundtrip` — a
-    /// testapi-conformed export roundtrip whose subject is a **bare
-    /// scalar-payload newtype** (`type { Wrap: I32 }`) crossing a `pub fn`
-    /// in **both** directions: the package exports `bump(Wrap) -> Wrap`,
-    /// taking the newtype as a param (In) and returning it (Out). The
-    /// driver builds a `Wrap` through its public ctor, calls `bump`, and
-    /// reads the result back through its public projector. The erased
-    /// body boxes the newtype's *payload*, so each wrapper must bridge the
-    /// nominal struct ↔ erased payload via `convert_newtype_value`; a bare
-    /// `as_any(struct)` / `from_any::<struct>` would panic at the FFI
-    /// boundary. Empty env; the driver only round-trips the one export.
-    /// Cross-backend: js / ts / python / java / rust / go / swift / haskell.
+    /// Pass a host-created `Wrap` to `bump` and read the integer back
+    /// through the public API of the returned value.
     ExportNewtypeScalarRoundtrip,
     /// `00_success/ffi_export_newtype_ignored_argument_roundtrip` — a
-    /// recursive-looking instantiation `Wrap : Const(Wrap)` where
+    /// recursive-looking instantiation `Wrap: Const[Wrap]` where
     /// `Const[A]` ignores `A` and carries exactly one I32. The driver chains
     /// `from_i32` into `to_i32`, proving the public boundary remains the
     /// finite scalar-backed newtype rather than a recursive carrier.
@@ -1551,21 +1542,8 @@ pub enum RunnerProtocol {
     /// newtypes in distinct module namespaces. It covers natural positive host
     /// use without inspecting or reconstructing the emitted interface.
     NewtypeVisibilityFacade,
-    /// `00_success/ffi_export_nested_product_roundtrip` — a
-    /// testapi-conformed export roundtrip whose subject is a **named
-    /// newtype product nested inside another named product**: the
-    /// label-minted `Inner` wraps `(I32 & I32)` and `Outer` wraps
-    /// `(String & Inner)`. The package exports
-    /// `make(String, I32, I32) -> Outer`; the driver calls
-    /// `make("nest", 7, 9)` and prints the outer string slot and both
-    /// inner integer slots. The Out conversion opens one binding scope
-    /// per product nesting level, so the skin must mint a fresh binder
-    /// per level — the focused regression for the JS skin's
-    /// temporal-dead-zone `__slots` shadowing (the inner conversion's
-    /// binder captured the enclosing binder it reads in its own
-    /// initializer). Empty env; the driver only reads one export's
-    /// fields. Cross-backend: js / ts / python / java / rust / go /
-    /// swift / haskell.
+    /// Read the outer string and both inner integers of the nested product
+    /// returned by `make("nest", 7, 9)`.
     ExportNestedProductRoundtrip,
     /// Count direct host and callback pair producers, then round-trip nested
     /// products, every sum arm, and an atomic value through public exports.
@@ -3671,6 +3649,17 @@ const TYPES_OPAQUE_COMPOUND: &[HostTypeBinding] = &[
     HostTypeBinding::selected_role("testapi", "I32", RoleFixture::I32),
     HostTypeBinding::opaque("testapi", "Box", 1, HostTypeFixture::Box),
 ];
+const FNS_OPAQUE_PRODUCT: &[HostFnBinding] = &[
+    FNS_HOST_BOX[0],
+    FNS_HOST_BOX[1],
+    host_fn(
+        "testapi/arith",
+        "choose_right",
+        HostFnBodyKind::ChooseRight {
+            i32: TESTAPI_I32_ROLE,
+        },
+    ),
+];
 const FNS_OPAQUE_COMPOUND: &[HostFnBinding] = &[FNS_HOST_BOX[0], FNS_HOST_BOX[1]];
 const TYPES_GENERIC_NOMINAL_OPAQUE: &[HostTypeBinding] = &[
     HostTypeBinding::selected_role("testapi", "I32", RoleFixture::I32),
@@ -4717,7 +4706,7 @@ impl RunnerProtocol {
             Self::OpaqueProductRoundtrip => invoke_contract(
                 ExportDriver::OpaqueProductRoundtrip,
                 TYPES_OPAQUE_PRODUCT,
-                FNS_OPAQUE_COMPOUND,
+                FNS_OPAQUE_PRODUCT,
                 true,
             ),
             Self::OpaqueCompoundRoundtrip => invoke_contract(
@@ -5023,12 +5012,35 @@ mod tests {
     }
 
     #[test]
+    fn opaque_product_selects_an_abstract_constructor_and_keeps_its_box_operations() {
+        let protocol = RunnerProtocol::OpaqueProductRoundtrip;
+        let contract = protocol.contract();
+        assert_eq!(
+            contract.execution,
+            ProtocolExecution::Invoke(ExportDriver::OpaqueProductRoundtrip)
+        );
+        assert_eq!(contract.host_types, TYPES_OPAQUE_PRODUCT);
+        assert_eq!(contract.host_types.len(), 2);
+        let [get, make, choose] = contract.host_fns else {
+            panic!("expected just the Box operations and choose_right")
+        };
+        assert_eq!([*get, *make], [FNS_HOST_BOX[0], FNS_HOST_BOX[1]]);
+        assert_eq!(
+            (choose.module, choose.leaf),
+            ("testapi/arith", "choose_right")
+        );
+        assert_eq!(choose.body.canonical_prime_group_slots(), &[2]);
+        assert_eq!(
+            choose.body.canonical_prime_signature(),
+            "[*#0] (#0((h{testapi.I32} & h{testapi.I32})) & #0((h{testapi.I32} & h{testapi.I32}))) -> #0((h{testapi.I32} & h{testapi.I32}))"
+        );
+        assert!(protocol.supports_dyn_load_prime());
+        assert_eq!(RunnerProtocol::parse(protocol.name()), Ok(protocol));
+    }
+
+    #[test]
     fn opaque_compound_protocols_reuse_only_the_box_operations() {
         for (protocol, driver) in [
-            (
-                RunnerProtocol::OpaqueProductRoundtrip,
-                ExportDriver::OpaqueProductRoundtrip,
-            ),
             (
                 RunnerProtocol::OpaqueCompoundRoundtrip,
                 ExportDriver::OpaqueCompoundRoundtrip,
@@ -5044,13 +5056,6 @@ mod tests {
             assert!(protocol.supports_dyn_load_prime());
             assert_eq!(RunnerProtocol::parse(protocol.name()), Ok(protocol));
         }
-        assert_eq!(
-            RunnerProtocol::OpaqueProductRoundtrip
-                .contract()
-                .host_types
-                .len(),
-            2
-        );
         assert_eq!(
             TESTAPI_I32_ROLE
                 .resolve(

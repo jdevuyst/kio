@@ -1,14 +1,12 @@
 sig app v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Box[A];
         host type Str role(str);
-        pub type { Token[A]: A { pub mk; pub get } };
         host type Unused[A];
-        pub fn echo(value: Str) -> Str;
         host fn old(head: Str, value: Str & Box[Token[.]]) -> Box[Token[.]];
         host fn open() -> Str;
       };
@@ -18,13 +16,25 @@ v(1) {
       };
     };
   };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Token[A]: A { pub mk; pub get } };
+        pub fn echo(value: Str) -> Str;
+      };
+    };
+  };
 }
 
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
       api.Box;
-      api.Token;
       api.Unused;
       api.old;
       legacy.Gone;

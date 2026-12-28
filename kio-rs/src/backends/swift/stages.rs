@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 
 use crate::backends::boundary_facade::{
     BoundaryAliasUses, BoundaryCallablePlan, BoundaryFacadePlan, BoundaryFacadeSiteId,
-    BoundaryFacadeSiteOwner, BoundaryFacadeSupportOrigin, FacadeBinderId,
-    PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName,
+    BoundaryFacadeSiteOwner, FacadeBinderId, PreparedBoundaryCallableSite,
+    PreparedBoundaryCallableSites, QualifiedTypeName,
 };
 use crate::backends::public_names::{FacadeSelector, PublicNameClaim};
 use crate::backends::value_plan::{ValuePlan, ValueUse, ValueUseId};
@@ -317,7 +317,7 @@ pub(super) fn render_structures(
             plan: site.plan().value_plan(),
             shapes,
             retained_nominals: Some(site.nominals()),
-            origin: origin(site),
+            origin: site.support_origin(),
         };
         writeln!(out, "\nextension {owner} {{").unwrap();
         for alias in aliases {
@@ -483,7 +483,7 @@ pub(super) fn render(
         if aliases.is_empty() {
             continue;
         }
-        let origin = origin(site);
+        let origin = site.support_origin();
         let values = Types {
             plan: site.plan().value_plan(),
             shapes,
@@ -498,13 +498,4 @@ pub(super) fn render(
         writeln!(out, "}}").unwrap();
     }
     Ok(())
-}
-
-pub(super) fn origin(site: PreparedBoundaryCallableSite<'_>) -> BoundaryFacadeSupportOrigin {
-    site.retained()
-        .map_or(BoundaryFacadeSupportOrigin::Live, |metadata| {
-            BoundaryFacadeSupportOrigin::Retained {
-                removed_at_version: metadata.removed_at_version(),
-            }
-        })
 }

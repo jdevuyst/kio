@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use crate::ast::{Meta, Routed, Type, TypeParam};
 use crate::backends::boundary_facade::{
     BoundaryCallableHeadStage, BoundaryFacadeExecutionPlan, BoundaryFacadeExecutionUse,
-    BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner, BoundaryNewtypePayloadPlan,
-    BoundaryNominalDeclaration, BoundaryNominalDependencies, CallableExecutionStage,
-    CallableSourceParamAdapter, CallableValueStageLayout, FacadeBinderId, FacadeKind, FacadeUse,
-    FacadeUseId, PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName,
-    SemanticKey,
+    BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner, BoundaryFacadeSupportOrigin,
+    BoundaryNewtypePayloadPlan, BoundaryNominalDeclaration, BoundaryNominalDependencies,
+    CallableExecutionStage, CallableSourceParamAdapter, CallableValueStageLayout, FacadeBinderId,
+    FacadeKind, FacadeUse, FacadeUseId, PreparedBoundaryCallableSite,
+    PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
 
 use super::naming::{BoundaryId, BoundaryRoot, BoundaryStep, ItemId, ModuleId, StructuralKey};
@@ -110,7 +110,7 @@ impl HaskellFacadeSlot {
 pub(crate) struct HaskellCallableEntry {
     stages: Vec<HaskellCallableHeadStage>,
     returned: HaskellFacadeSlot,
-    live: bool,
+    origin: BoundaryFacadeSupportOrigin,
 }
 
 impl HaskellCallableEntry {
@@ -123,7 +123,11 @@ impl HaskellCallableEntry {
     }
 
     pub(crate) fn is_live(&self) -> bool {
-        self.live
+        self.origin == BoundaryFacadeSupportOrigin::Live
+    }
+
+    pub(crate) fn origin(&self) -> BoundaryFacadeSupportOrigin {
+        self.origin
     }
 
     pub(crate) fn source_parameters(&self, slots: &[String]) -> Vec<String> {
@@ -880,7 +884,7 @@ impl HaskellFacadeCatalog {
                     boundary: returned_boundary,
                     ty: returned_ty,
                 },
-                live: execution.is_some(),
+                origin: prepared.support_origin(),
             },
         }
     }

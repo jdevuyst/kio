@@ -6772,13 +6772,19 @@ mk; }; };",
 
     #[test]
     fn bodyless_signature_comments_leave_contract_digest_unchanged() {
-        for declaration in [
-            "/// Export docs.\npub // visibility\npure // purity\nfn // name\nf[ // first binder\nA // first\n][ // second binder\nB // second\n] // empty value args\n( // inside empty\n) // type application\n[C](value // colon\n: // type\nC // close value\n) -> C;",
-            "/// Host docs.\nhost // modifier\nfn // name\nf[ // first binder\nA // first\n][ // second binder\nB // second\n] // empty value args\n( // inside empty\n) // type application\n[C](value // colon\n: // type\nC // close value\n) -> C;",
-            "pub // modifier\nfn f[ // binder\nA];",
+        for (partition, declaration) in [
+            (
+                "nonbreaking",
+                "/// Export docs.\npub // visibility\npure // purity\nfn // name\nf[ // first binder\nA // first\n][ // second binder\nB // second\n] // empty value args\n( // inside empty\n) // type application\n[C](value // colon\n: // type\nC // close value\n) -> C;",
+            ),
+            (
+                "breaking",
+                "/// Host docs.\nhost // modifier\nfn // name\nf[ // first binder\nA // first\n][ // second binder\nB // second\n] // empty value args\n( // inside empty\n) // type application\n[C](value // colon\n: // type\nC // close value\n) -> C;",
+            ),
+            ("nonbreaking", "pub // modifier\nfn f[ // binder\nA];"),
         ] {
             let source = format!(
-                "sig app v(1); v(1) {{ nonbreaking {{ add {{ mod api {{ {declaration} }} }} }} }}"
+                "sig app v(1); v(1) {{ {partition} {{ add {{ mod api {{ {declaration} }} }} }} }}"
             );
             let parsed = crate::pass::parser::parse_signature_file(&source, None).unwrap();
             let printed = crate::sig::emit_signature_file(&parsed);
@@ -7282,14 +7288,23 @@ pub type { B : A { pub mk; pub get; }; };
     #[test]
     #[cfg(feature = "surface")]
     fn signature_type_declaration_comments_survive() {
-        for declaration in [
-            "host type // first\nT // second\nrole(// third\nstr // last\n)",
-            "host type T[// first\nA // last\n]",
-            "pub type // first\n{ T : // second\n. // third\n{ pub // fourth\n// fifth\nmk; pub // last\nget }; }",
-            "type T = [// first\nA] A // second\n-> // last\nA",
+        for (partition, declaration) in [
+            (
+                "breaking",
+                "host type // first\nT // second\nrole(// third\nstr // last\n)",
+            ),
+            ("breaking", "host type T[// first\nA // last\n]"),
+            (
+                "nonbreaking",
+                "pub type // first\n{ T : // second\n. // third\n{ pub // fourth\n// fifth\nmk; pub // last\nget }; }",
+            ),
+            (
+                "nonbreaking",
+                "type T = [// first\nA] A // second\n-> // last\nA",
+            ),
         ] {
             let source = format!(
-                "sig app v(1); v(1) {{ nonbreaking {{ add {{ mod api {{\n/// Type documentation.\n{declaration}\n}} }} }} }}"
+                "sig app v(1); v(1) {{ {partition} {{ add {{ mod api {{\n/// Type documentation.\n{declaration}\n}} }} }} }}"
             );
             let parsed = crate::pass::parser::parse_signature_file(&source, None).unwrap();
             let printed = crate::sig::emit_signature_file(&parsed);
@@ -7491,9 +7506,12 @@ A;
     #[test]
     #[cfg(feature = "surface")]
     fn grouped_signature_return_comments_survive() {
-        for declaration in ["pub fn exported", "host fn supplied"] {
+        for (partition, declaration) in [
+            ("nonbreaking", "pub fn exported"),
+            ("breaking", "host fn supplied"),
+        ] {
             let source = format!(
-                "sig app v(1); v(1) {{ nonbreaking {{ add {{ mod api {{ {declaration}() -> (// before result\n. // after result\n); }} }} }} }}"
+                "sig app v(1); v(1) {{ {partition} {{ add {{ mod api {{ {declaration}() -> (// before result\n. // after result\n); }} }} }} }}"
             );
             let parsed = crate::pass::parser::parse_signature_file(&source, None).unwrap();
             let printed = crate::sig::emit_signature_file(&parsed);

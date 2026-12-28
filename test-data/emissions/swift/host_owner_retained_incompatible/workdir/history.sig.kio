@@ -1,7 +1,7 @@
 sig history v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api_child {
         import types { type H };
@@ -26,6 +26,8 @@ v(2) {
         host type H role(i32);
       };
     };
+  };
+  nonbreaking {
     remove {
       api_child.old;
     };

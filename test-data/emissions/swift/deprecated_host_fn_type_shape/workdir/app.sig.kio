@@ -1,14 +1,20 @@
 sig app v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Live role(str);
         host type Retired role(str);
         host fn archived(value: Retired) -> Retired;
-        pub fn echo(value: Live) -> Live;
         host fn open() -> Live;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub fn echo(value: Live) -> Live;
       };
     };
   };

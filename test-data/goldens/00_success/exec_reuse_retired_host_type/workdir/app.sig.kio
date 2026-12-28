@@ -1,0 +1,36 @@
+sig app v(3);
+
+v(1) {
+  breaking {
+    add {
+      mod main {
+        host type Box[A];
+        host fn old(value: Box[.] & Badge[.] & Token[.] & ([A] A -> A));
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod main {
+        pub type { Badge[A]: A { pub mk; pub get } };
+        pub type { Token[A]: A { pub mk; pub get } };
+        pub fn main();
+      };
+    };
+  };
+}
+
+v(2) {
+  breaking {
+    remove {
+      main.Badge;
+      main.Token;
+    };
+  };
+  nonbreaking {
+    remove {
+      main.Box;
+      main.old;
+    };
+  };
+}

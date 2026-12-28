@@ -1,10 +1,16 @@
 sig app v(4);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn get_class[A](value: A);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn native();
         pub fn notify();
         pub fn to_string[A](value: A);
@@ -14,10 +20,16 @@ v(1) {
 }
 
 v(2) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn get_class_();
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn native_[T](value: T) -> T;
         pub fn notify_[T](value: T) -> T;
         pub fn to_string_() -> . & .;

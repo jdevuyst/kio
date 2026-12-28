@@ -2,4 +2,6 @@ mod after;
 
 host type Box[T];
 
+host type Parcel[A];
+
 pub fn keep[T](value: Box[T]) -> Box[T] { value }

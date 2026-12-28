@@ -106,30 +106,39 @@ pub fn compare(baseline: &ContractSnapshot, current: &ContractSnapshot) -> Compa
 
     // The set of nominal-type reference tokens still present in the
     // current surface, used by the closure re-check.
-    let referenced = referenced_nominals(current);
+    let referenced = referenced_nominals(current.items.values());
 
     let mut names: BTreeSet<&QualifiedName> = BTreeSet::new();
     names.extend(baseline.items.keys());
     names.extend(current.items.keys());
 
     for name in names {
-        match (baseline.items.get(name), current.items.get(name)) {
-            (None, Some(cur)) => {
-                changes.push(added_change(name, cur));
-            }
-            (Some(base), None) => {
-                changes.push(removed_change(name, base, &referenced));
-            }
-            (Some(base), Some(cur)) => {
-                if let Some(change) = retained_change(name, base, cur) {
-                    changes.push(change);
-                }
-            }
-            (None, None) => unreachable!("name came from one of the two maps"),
+        let after = current.items.get(name);
+        if let Some(change) = classify(
+            name,
+            baseline.items.get(name),
+            after,
+            after.is_none() && referenced.contains(&nominal_token(name)),
+        ) {
+            changes.push(change);
         }
     }
 
     CompatReport { changes }
+}
+
+pub(super) fn classify(
+    name: &QualifiedName,
+    before: Option<&ContractEntry>,
+    after: Option<&ContractEntry>,
+    strands_reference: bool,
+) -> Option<Change> {
+    match (before, after) {
+        (None, Some(cur)) => Some(added_change(name, cur)),
+        (Some(base), None) => Some(removed_change(name, base, strands_reference)),
+        (Some(base), Some(cur)) => retained_change(name, base, cur),
+        (None, None) => unreachable!("a change must have a source or a destination"),
+    }
 }
 
 /// An added item. Env side (host requirement added) is breaking; export
@@ -157,13 +166,7 @@ fn added_change(name: &QualifiedName, cur: &ContractEntry) -> Change {
 /// (host requirement removed) is compatible at the language level —
 /// unless the removal strands a still-referenced type (closure
 /// re-check), which is breaking regardless of side.
-fn removed_change(
-    name: &QualifiedName,
-    base: &ContractEntry,
-    referenced: &BTreeSet<String>,
-) -> Change {
-    let token = nominal_token(name);
-    let strands = referenced.contains(&token);
+fn removed_change(name: &QualifiedName, base: &ContractEntry, strands: bool) -> Change {
     if strands {
         return Change {
             name: name.clone(),
@@ -383,9 +386,9 @@ fn nominal_token(name: &QualifiedName) -> String {
 
 /// Every nominal-type reference token appearing in any current contract
 /// signature — the closure re-check's "still referenced" set.
-fn referenced_nominals(current: &ContractSnapshot) -> BTreeSet<String> {
+fn referenced_nominals<'a>(entries: impl Iterator<Item = &'a ContractEntry>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for entry in current.items.values() {
+    for entry in entries {
         collect_tokens(&entry.kind, &mut out);
     }
     out

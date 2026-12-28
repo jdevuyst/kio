@@ -26,13 +26,13 @@ use crate::ast::Role;
 use crate::backends::boundary_facade::{
     BoundaryCallableHeadStage, BoundaryCallablePlan, BoundaryFacadeExecutionPlan,
     BoundaryFacadeExecutionUse, BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner,
-    BoundaryHostBinding, BoundaryHostBindingOrigin, BoundaryHostTypeBinding,
-    BoundaryNewtypePayloadPlan, BoundaryNewtypeSurface, BoundaryNominalDeclaration,
-    BoundaryNominalDependencies, BoundaryNominalTypeParam, BoundaryPublicNewtypeInventoryEntry,
-    CallableExecutionLayout, CallableExecutionStage, CallableSourceParamAdapter,
-    CallableTypeStageAction, CallableValueStageLayout, FacadeBinder, FacadeBinderId, FacadeKind,
-    FacadeShellId, FacadeUse, FacadeUseId, PreparedBodyFacade, PreparedBoundaryCallableSite,
-    PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
+    BoundaryFacadeSupportOrigin, BoundaryHostBinding, BoundaryHostBindingOrigin,
+    BoundaryHostTypeBinding, BoundaryNewtypePayloadPlan, BoundaryNewtypeSurface,
+    BoundaryNominalDeclaration, BoundaryNominalDependencies, BoundaryNominalTypeParam,
+    BoundaryPublicNewtypeInventoryEntry, CallableExecutionLayout, CallableExecutionStage,
+    CallableSourceParamAdapter, CallableTypeStageAction, CallableValueStageLayout, FacadeBinder,
+    FacadeBinderId, FacadeKind, FacadeShellId, FacadeUse, FacadeUseId, PreparedBodyFacade,
+    PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
 use crate::backends::public_names::{PublicNameClaim, readable_role_adapter_identity};
 
@@ -50,50 +50,10 @@ const SUM_CASE_MARKER: &str = "kioCaseMarker";
 const SUM_ROW_CONSTRAINT: &str = "kioSumRow";
 const SUM_VALUE_ACCESSOR: &str = "Value";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum GoDeclarationProvenance {
-    Live,
-    Retained { removed_at_version: u32 },
-}
-
-impl GoDeclarationProvenance {
-    fn from_host_binding(origin: BoundaryHostBindingOrigin) -> Self {
-        match origin {
-            BoundaryHostBindingOrigin::Live => Self::Live,
-            BoundaryHostBindingOrigin::Retained { removed_at_version } => {
-                Self::Retained { removed_at_version }
-            }
-        }
-    }
-
-    fn join(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Live, _) | (_, Self::Live) => Self::Live,
-            (
-                Self::Retained {
-                    removed_at_version: left,
-                },
-                Self::Retained {
-                    removed_at_version: right,
-                },
-            ) => Self::Retained {
-                removed_at_version: left.min(right),
-            },
-        }
-    }
-
-    fn removed_at_version(self) -> Option<u32> {
-        match self {
-            Self::Live => None,
-            Self::Retained { removed_at_version } => Some(removed_at_version),
-        }
-    }
-}
-
 fn record_declaration_provenance<K: Clone + Ord>(
-    provenance: &mut BTreeMap<K, GoDeclarationProvenance>,
+    provenance: &mut BTreeMap<K, BoundaryFacadeSupportOrigin>,
     key: &K,
-    incoming: GoDeclarationProvenance,
+    incoming: BoundaryFacadeSupportOrigin,
 ) {
     provenance
         .entry(key.clone())
@@ -461,13 +421,13 @@ impl GoNewtypeCarrier {
 
     #[cfg(test)]
     fn render_declaration(&self, out: &mut String) {
-        self.render_declaration_with_provenance(out, GoDeclarationProvenance::Live);
+        self.render_declaration_with_provenance(out, BoundaryFacadeSupportOrigin::Live);
     }
 
     fn render_declaration_with_provenance(
         &self,
         out: &mut String,
-        provenance: GoDeclarationProvenance,
+        provenance: BoundaryFacadeSupportOrigin,
     ) {
         render_deprecation_comment(out, provenance.removed_at_version());
         let parameters = if self.parameter_kinds.is_empty() {
@@ -547,13 +507,13 @@ impl GoSumKey {
 
     #[cfg(test)]
     fn render_declaration(&self, out: &mut String) {
-        self.render_declaration_with_provenance(out, GoDeclarationProvenance::Live);
+        self.render_declaration_with_provenance(out, BoundaryFacadeSupportOrigin::Live);
     }
 
     fn render_declaration_with_provenance(
         &self,
         out: &mut String,
-        provenance: GoDeclarationProvenance,
+        provenance: BoundaryFacadeSupportOrigin,
     ) {
         render_deprecation_comment(out, provenance.removed_at_version());
         writeln!(out, "type {}[P any] struct {{}}\n", self.slot_witness)
@@ -815,14 +775,14 @@ pub(crate) struct GoHostTypeCarrier {
     public_type: GoIdentifier,
     identity_field: GoIdentifier,
     from_native: GoIdentifier,
-    provenance: GoDeclarationProvenance,
+    provenance: BoundaryFacadeSupportOrigin,
 }
 
 impl GoHostTypeCarrier {
     fn new(
         name: &QualifiedTypeName,
         kinds: Vec<crate::ast::Kind>,
-        provenance: GoDeclarationProvenance,
+        provenance: BoundaryFacadeSupportOrigin,
         names: &BTreeMap<String, String>,
     ) -> Result<Self, GoFacadeError> {
         let frame = encode_qualified_type_frame(name);
@@ -1040,7 +1000,7 @@ impl GoHostBindingPlan {
                             .iter()
                             .map(|parameter| parameter.kind().clone())
                             .collect(),
-                        GoDeclarationProvenance::Live,
+                        BoundaryFacadeSupportOrigin::Live,
                         &BTreeMap::new(),
                     )?,
                 );
@@ -1159,7 +1119,7 @@ impl GoHostBindingPlan {
             &self.index_names,
             kind,
             native,
-            GoDeclarationProvenance::from_host_binding(binding.origin()),
+            BoundaryFacadeSupportOrigin::from(binding.origin()),
         )?;
         let mut indices = Vec::new();
         let mut arguments = Vec::new();
@@ -1202,7 +1162,7 @@ impl GoHostBindingPlan {
         let mut plan = Self::default();
         let mut parameter_names = parameter_names.into_iter();
         for binding in bindings {
-            let provenance = GoDeclarationProvenance::from_host_binding(binding.origin());
+            let provenance = BoundaryFacadeSupportOrigin::from(binding.origin());
             if !binding.type_params().is_empty() {
                 let carrier = GoHostTypeCarrier::new(
                     binding.name(),
@@ -1890,15 +1850,13 @@ impl<'a> GoFacadeSite<'a> {
     }
 
     pub(crate) fn removed_at_version(&self) -> Option<u32> {
-        self.prepared
-            .and_then(|prepared| prepared.retained())
-            .map(|metadata| metadata.removed_at_version())
+        self.provenance().removed_at_version()
     }
 
-    fn provenance(&self) -> GoDeclarationProvenance {
-        self.removed_at_version()
-            .map_or(GoDeclarationProvenance::Live, |removed_at_version| {
-                GoDeclarationProvenance::Retained { removed_at_version }
+    fn provenance(&self) -> BoundaryFacadeSupportOrigin {
+        self.prepared
+            .map_or(BoundaryFacadeSupportOrigin::Live, |site| {
+                site.support_origin()
             })
     }
 
@@ -3630,7 +3588,7 @@ mod prepared_tests {
         let signature = parse_signature_file(
             r#"sig pkg v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn old[A](first: A)[B](second: B & A) -> A & B;
@@ -3725,25 +3683,35 @@ v(2) {
         let package = package("mod api;");
         let signature = parse_signature_file(
             r#"sig pkg v(2);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn old(value: . | (. & Carrier));
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Carrier: . { pub mk; get; }; };
-        host fn old(value: (. | (. & Carrier))) -> .;
-      }
-    }
-  }
+        pub type { Carrier: . { pub mk; get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Carrier;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Carrier;
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#,
             None,
@@ -3873,7 +3841,7 @@ mod tests {
             GoHostTypeCarrier::new(
                 &qualified(module, name),
                 vec![crate::ast::Kind::Star],
-                GoDeclarationProvenance::Live,
+                BoundaryFacadeSupportOrigin::Live,
                 &BTreeMap::new(),
             )
             .expect("host carrier")
@@ -5031,9 +4999,9 @@ pub(crate) struct GoFacadeCatalog<'a> {
     shells: BTreeMap<FacadeShellId, GoFacadeShell>,
     sum_keys: BTreeMap<SemanticKey, GoSumKey>,
     carriers: BTreeMap<QualifiedTypeName, GoNewtypeCarrier>,
-    shell_provenance: BTreeMap<FacadeShellId, GoDeclarationProvenance>,
-    sum_key_provenance: BTreeMap<SemanticKey, GoDeclarationProvenance>,
-    carrier_provenance: BTreeMap<QualifiedTypeName, GoDeclarationProvenance>,
+    shell_provenance: BTreeMap<FacadeShellId, BoundaryFacadeSupportOrigin>,
+    sum_key_provenance: BTreeMap<SemanticKey, BoundaryFacadeSupportOrigin>,
+    carrier_provenance: BTreeMap<QualifiedTypeName, BoundaryFacadeSupportOrigin>,
     indices: GoIndexDeclarations,
     claims: GoFacadeClaims,
 }
@@ -5227,7 +5195,7 @@ impl<'a> GoFacadeCatalog<'a> {
                 record_declaration_provenance(
                     &mut carrier_provenance,
                     entry.name(),
-                    GoDeclarationProvenance::Live,
+                    BoundaryFacadeSupportOrigin::Live,
                 );
                 reachable.carriers.insert(GoNewtypeCarrier::with_parameters(
                     entry.name(),
@@ -5250,7 +5218,7 @@ impl<'a> GoFacadeCatalog<'a> {
                 record_declaration_provenance(
                     &mut carrier_provenance,
                     entry.name(),
-                    GoDeclarationProvenance::Retained { removed_at_version },
+                    BoundaryFacadeSupportOrigin::Retained { removed_at_version },
                 );
                 reachable.carriers.insert(GoNewtypeCarrier::with_parameters(
                     entry.name(),
@@ -5339,14 +5307,14 @@ impl<'a> GoFacadeCatalog<'a> {
             record_declaration_provenance(
                 &mut self.shell_provenance,
                 &id,
-                GoDeclarationProvenance::Live,
+                BoundaryFacadeSupportOrigin::Live,
             );
             let shell = GoFacadeShell::named(&id, &self.host_bindings.shape_names)?;
             for key in &shell.sum_keys {
                 record_declaration_provenance(
                     &mut self.sum_key_provenance,
                     &key.key,
-                    GoDeclarationProvenance::Live,
+                    BoundaryFacadeSupportOrigin::Live,
                 );
                 self.sum_keys
                     .entry(key.key.clone())
@@ -5358,7 +5326,7 @@ impl<'a> GoFacadeCatalog<'a> {
             record_declaration_provenance(
                 &mut self.carrier_provenance,
                 carrier.name(),
-                GoDeclarationProvenance::Live,
+                BoundaryFacadeSupportOrigin::Live,
             );
             self.carriers
                 .entry(carrier.name().clone())
@@ -5554,7 +5522,7 @@ impl<'a> GoFacadeCatalog<'a> {
                 self.carrier_provenance
                     .get(carrier.name())
                     .copied()
-                    .unwrap_or(GoDeclarationProvenance::Live),
+                    .unwrap_or(BoundaryFacadeSupportOrigin::Live),
             );
         }
         for key in self.sum_keys.values() {
@@ -5563,7 +5531,7 @@ impl<'a> GoFacadeCatalog<'a> {
                 self.sum_key_provenance
                     .get(&key.key)
                     .copied()
-                    .unwrap_or(GoDeclarationProvenance::Live),
+                    .unwrap_or(BoundaryFacadeSupportOrigin::Live),
             );
         }
         for shell in self.shells.values() {
@@ -5572,20 +5540,11 @@ impl<'a> GoFacadeCatalog<'a> {
                 self.shell_provenance
                     .get(shell.id())
                     .copied()
-                    .unwrap_or(GoDeclarationProvenance::Live),
+                    .unwrap_or(BoundaryFacadeSupportOrigin::Live),
             )?;
         }
         for site in self.sites.values() {
-            let provenance = match site.prepared().origin() {
-                crate::backends::boundary_facade::PreparedBoundaryCallableOriginRef::Live(_) => {
-                    GoDeclarationProvenance::Live
-                }
-                crate::backends::boundary_facade::PreparedBoundaryCallableOriginRef::Retained(
-                    metadata,
-                ) => GoDeclarationProvenance::Retained {
-                    removed_at_version: metadata.removed_at_version(),
-                },
-            };
+            let provenance = site.prepared().support_origin();
             for row in site.contextual_sum_rows.values() {
                 render_deprecation_comment(&mut out, provenance.removed_at_version());
                 writeln!(
@@ -5757,13 +5716,13 @@ fn render_sum_support(out: &mut String) {
 impl GoFacadeShell {
     #[cfg(test)]
     fn render_declaration(&self, out: &mut String) -> Result<(), GoFacadeError> {
-        self.render_declaration_with_provenance(out, GoDeclarationProvenance::Live)
+        self.render_declaration_with_provenance(out, BoundaryFacadeSupportOrigin::Live)
     }
 
     fn render_declaration_with_provenance(
         &self,
         out: &mut String,
-        provenance: GoDeclarationProvenance,
+        provenance: BoundaryFacadeSupportOrigin,
     ) -> Result<(), GoFacadeError> {
         let declaration_params = go_type_parameter_declaration(self.id.ordered_keys().len());
         let use_params = go_type_parameter_use(self.id.ordered_keys().len());

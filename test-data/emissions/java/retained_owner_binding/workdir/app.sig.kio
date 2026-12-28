@@ -1,17 +1,23 @@
 sig app v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod current {
         host fn ping();
-        pub fn run();
       };
       mod retired {
         host type Gone;
         host type H[A];
         host type Plain;
         host fn gone(value: H[.], other: Gone);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod current {
+        pub fn run();
       };
     };
   };

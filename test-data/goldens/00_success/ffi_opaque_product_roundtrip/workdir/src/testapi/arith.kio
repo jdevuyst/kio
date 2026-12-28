@@ -5,3 +5,5 @@ import testapi as t;
 host fn box_make[T](value: T) -> t.Box[T];
 
 host fn box_get[T](value: t.Box[T]) -> T;
+
+host fn choose_right[*F](left: F[t.I32 & t.I32], right: F[t.I32 & t.I32]) -> F[t.I32 & t.I32];

@@ -1940,29 +1940,39 @@ mod tests {
 
     fn retained_carrier_signature() -> (u32, crate::sig::ReplayedInterface) {
         let source = r#"sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Box[A];
         host type Unused[A];
-        type { Token[A]: A { pub mk; get; }; };
         host fn old(value: Box[Token[.]]) -> Box[Token[.]];
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Token[A]: A { pub mk; get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Box;
-        api.Unused;
-        api.Token;
-        api.old;
-
-    }
-  }
+      api.Box;
+      api.Unused;
+      api.old;
+    };
+  };
 }
 "#;
         retained_signature(source, "retained TypeScript fixture")
@@ -1970,26 +1980,36 @@ v(2) {
 
     fn retained_transparent_payload_signature() -> (u32, crate::sig::ReplayedInterface) {
         let source = r#"sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Str role(str);
-        type { Token[A]: A { pub mk; pub get; }; };
         host fn old(value: Token[Str]) -> Token[Str];
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Token[A]: A { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Token;
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#;
         retained_signature(source, "retained transparent TypeScript fixture")
@@ -1997,28 +2017,38 @@ v(2) {
 
     fn retained_unsaturated_transparent_signature() -> (u32, crate::sig::ReplayedInterface) {
         let source = r#"sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Str role(str);
-        type { Wrap[A]: A { pub mk; pub get; }; };
-        type { Lift[*F]: F[Str] { pub mk; pub get; }; };
         host fn old(value: Lift[Wrap]) -> Lift[Wrap];
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Lift[*F]: F[Str] { pub mk; pub get } };
+        pub type { Wrap[A]: A { pub mk; pub get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Lift;
+      api.Wrap;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Wrap;
-        api.Lift;
-        api.old;
-
-    }
-  }
+      api.old;
+    };
+  };
 }
 "#;
         retained_signature(source, "retained unsaturated TypeScript fixture")
@@ -2027,7 +2057,7 @@ v(2) {
     fn reintroduced_host_signature() -> (u32, crate::sig::ReplayedInterface) {
         let source = r#"sig pkg v(3);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Str role(str);

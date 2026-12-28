@@ -1,14 +1,20 @@
 sig app v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod current {
         host fn ping();
-        pub fn run();
       };
       mod retired {
         host fn gone();
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod current {
+        pub fn run();
       };
     };
   };

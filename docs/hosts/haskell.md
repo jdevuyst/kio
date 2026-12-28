@@ -198,10 +198,10 @@ The package is polymorphic in two host choices:
 - A monad `m` carries effects. Use `IO` for printing and input, or a pure
   test monad such as `Identity`, `State`, or `Writer` when appropriate.
 
-Each owner has a `Types h` class for associated types and a `Host h m` class
-for host functions. Each method receives the context value `h`, so two package
-instances can use the same class instance with different handles, mutable
-state or callbacks stored in their contexts. Kio dictionaries remain ordinary
+Each host owner has a `Types h` class for associated types. Owners with host
+functions also have a `Host h m` class. Each method receives the context
+value `h`, so two package instances can use the same class instance with different
+handles, mutable state or callbacks stored in their contexts. Kio dictionaries remain ordinary
 Kio values; they are not translated into Haskell classes.
 
 Every Kio `host type` gets its own associated family, identified by its
@@ -270,11 +270,10 @@ per-instance choice. The worked host below stores its output handle there.
 ### 2. Create a package
 
 `Greeter.create context` returns `Greeter.Package h m`. It requires `Monad m`
-and every live owner `Types h` and `Host h m` capability. Representable removed
-compatibility items are optional; they do not become requirements for a new
-host. Literal constraints such as `Num`, `IsString`, or equality with `Bool`
-remain on the entries that use them, rather than constraining unrelated calls
-or package creation.
+and a `Types h` instance for each owner with current host types. Each owner
+with current host methods also requires a `Host h m` instance. You can omit
+instances used only by removed declarations. Literal constraints such as
+`Num`, `IsString`, or equality with `Bool` apply only to entries that use them.
 
 The handle's `h` and `m` distinguish its host-selected types and effect monad.
 If inference has no use site from which to select the monad, annotate it as,
@@ -307,9 +306,13 @@ A representable removed host method remains a deprecated class member with a
 default, so an older instance may keep its override and a new instance may
 omit it. A removed associated family likewise has a deprecated compatibility
 default and is excluded from live completeness checks. Neither retained item
-is dispatched by the current package. A same-identity declaration that is live
-again wins over the historical copy. The incompatible-epoch caveat at the top
-of this page remains applicable.
+is dispatched by the current package. GHC also warns if you use the removed
+method’s input or result patterns. If the module has no current host methods,
+you can omit its `Host` instance. If it has no current host types, you can
+omit its `Types` instance.
+
+A declaration that becomes current again loses its deprecation notice.
+The incompatible-epoch caveat at the top of this page still applies.
 
 When a configured namespace equals a standard module, enable `PackageImports`
 and import the standard module from its supplying package with a different

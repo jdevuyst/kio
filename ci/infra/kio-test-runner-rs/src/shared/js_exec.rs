@@ -1440,6 +1440,8 @@ fn run_export_native_payload_roundtrip_js<'js>(
   const kio = main.make();
   printPair(main.direct(kio));
   printPair(main.relayed(kio));
+  printPair(main.direct(main.choose(host, kio)));
+  printPair(main.chooseBox(kio, host));
 "#
         }
         ProtocolExecution::Invoke(ExportDriver::GenericNominalOpaqueRoundtrip) => {
@@ -1911,14 +1913,8 @@ fn run_export_nested_product_roundtrip_js<'js>(
     ctx.globals()
         .set("__kio_protocol_pkg__", pkg_obj.clone())
         .map_err(|e| format!("installing protocol package binding: {e}"))?;
-    // `make(String, I32, I32) -> Outer` is in `testapi/main`, where the label-minted `Inner` wraps
-    // `(I32 & I32)` and `Outer` wraps `(String & Inner)`. The return
-    // crosses as `{ Outer: { _0, Inner: { _0, _1 } } }` — the newtype
-    // envelope, positional keys for the plain slots, the bare newtype
-    // name for the nested newtype slot. Each product level's Out
-    // conversion opens its own binding scope, so the call regresses the
-    // nested-binder shadowing the JS skin once emitted (a
-    // temporal-dead-zone `ReferenceError`). Print all three leaf slots.
+    // Read both product levels to exercise the outer and inner bindings
+    // in the same conversion.
     let base = export_base_js_expr(protocol, "main");
     let script = format!(
         r#"
@@ -2248,6 +2244,9 @@ fn render_js_host_fn_value(binding: &HostFnBinding) -> String {
             "(delta) => ((n) => Number(BigInt.asIntN(32, BigInt(n) + BigInt(delta))))".to_owned()
         }
         HostFnBodyKind::BoxMake { .. } => "(v) => ({ value: v })".to_owned(),
+        HostFnBodyKind::ChooseRight { .. } => {
+            "(left, right) => { __kio_host_print__('choose\\n'); return right; }".to_owned()
+        }
         HostFnBodyKind::BoxGet { .. } => "(box) => box.value".to_owned(),
         HostFnBodyKind::ApplyPoly { .. } => "(f) => f.advance()('rank-n\\n')".to_owned(),
         HostFnBodyKind::MakePairStructural { .. } => {

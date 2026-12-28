@@ -11,10 +11,25 @@ mkdir -p "$scratch/logs"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 cd "$scratch"
-printf 'packages: workdir/out/haskell host\nactive-repositories: :none\n' > cabal.project
+printf 'packages: workdir/out/haskell host\nactive-repositories: :none\npackage app\n  ghc-options: -Werror=deprecations\n' > cabal.project
 
 legacy_deprecation='host type `api/Legacy` removed at signature v2'
-cabal v2-build --offline -v0 lib:oldhost --ghc-options=-Wdeprecations 2>logs/OldHost.stderr
+cabal v2-build --offline -v0 lib:oldhost --ghc-options=-Wdeprecations 2>logs/OldHost.stderr || {
+  cat logs/OldHost.stderr >&2
+  exit 1
+}
+grep -qF 'host method removed at signature v2' logs/OldHost.stderr || {
+  printf 'deprecated_host_type_compatibility: calling the retired method did not warn\n' >&2
+  cat logs/OldHost.stderr >&2
+  exit 1
+}
+for notice in 'host class retained for removed methods' 'views for method removed at signature v2'; do
+  grep -qF "$notice" logs/OldHost.stderr || {
+    printf 'missing deprecation warning for %s\n' "$notice" >&2
+    cat logs/OldHost.stderr >&2
+    exit 1
+  }
+done
 grep -qF "$legacy_deprecation" logs/OldHost.stderr || {
   printf 'deprecated_host_type_compatibility: old host equation did not trigger the retained family deprecation\n' >&2
   cat logs/OldHost.stderr >&2

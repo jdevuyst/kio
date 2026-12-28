@@ -1,0 +1,4 @@
+A removed host method took three types. The host supplied Box and
+the package exported Badge and Token. The module now uses all three
+names privately. The old method keeps its original types wherever
+it is retained. The current host need not supply it.

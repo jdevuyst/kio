@@ -9,8 +9,7 @@ use crate::ast::{Role, Routed};
 use crate::backends::boundary_facade::{
     BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSupportOrigin,
     BoundaryHostBindingOrigin, BoundaryHostTypeBinding, BoundaryNominalDeclaration,
-    PreparedBoundaryCallableOriginRef, PreparedBoundaryCallableSites, QualifiedTypeName,
-    SemanticKey,
+    PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
 use crate::backends::public_names::{PublicNameDelta, encode_host_identity, host_name_core};
 use crate::pass::resolve::Package;
@@ -267,14 +266,7 @@ impl<'p> JavaShapes<'p> {
         // index the selected plan for direct forall ownership lookup.
         let mut newtype_payload_owners = BTreeMap::new();
         for site in prepared.sites() {
-            let incoming_origin = match site.origin() {
-                PreparedBoundaryCallableOriginRef::Live(_) => BoundaryFacadeSupportOrigin::Live,
-                PreparedBoundaryCallableOriginRef::Retained(metadata) => {
-                    BoundaryFacadeSupportOrigin::Retained {
-                        removed_at_version: metadata.removed_at_version(),
-                    }
-                }
-            };
+            let incoming_origin = site.support_origin();
             for (name, declaration) in site.nominals().declarations() {
                 let BoundaryNominalDeclaration::Newtype {
                     transparent_payload: Some(payload),

@@ -1044,6 +1044,16 @@ fn java_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trait
                 where_clause: String::new(),
             }
         }
+        HostFnBodyKind::ChooseRight { i32 } => {
+            let value = format!("Shapes.Apply1<F, Shapes.Product<{0}, {0}>>", role(i32));
+            TraitMethod {
+                name: member,
+                type_params: vec!["F".to_owned()],
+                arg_types: vec![value.clone(); 2],
+                ret_type: value,
+                where_clause: String::new(),
+            }
+        }
         HostFnBodyKind::BoxGet { box_type } => {
             let carrier =
                 java_host_application(java_host_binding(box_type, host_types), "KioCallType_0");
@@ -1260,6 +1270,7 @@ fn java_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]
         }
         HostFnBodyKind::MakeToken { .. }
         | HostFnBodyKind::TokenValue { .. }
+        | HostFnBodyKind::ChooseRight { .. }
         | HostFnBodyKind::BoxGet { .. }
         | HostFnBodyKind::BoxMake { .. }
         | HostFnBodyKind::CallStep { .. }
@@ -1954,6 +1965,10 @@ fn render_export_driver(
     for (var value : java.util.List.of({main_ns}.direct(host), {main_ns}.relayed(host))) System.out.println(value.left() + " " + value.right());
     var kio = {main_ns}.make();
     for (var value : java.util.List.of({main_ns}.direct(kio), {main_ns}.relayed(kio))) System.out.println(value.left() + " " + value.right());
+    var fromHost = {main_ns}.direct({main_ns}.choose(host, kio));
+    System.out.println(fromHost.left() + " " + fromHost.right());
+    var fromKio = {main_ns}.chooseBox(kio, host);
+    System.out.println(fromKio.left() + " " + fromKio.right());
 "#)
             } else {
                 let wrapped = construct("testapi/main", "Wrapped");
@@ -2386,6 +2401,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         HostFnBodyKind::ScalarIsTrue { .. } => CanonicalKind::ScalarIsTrue,
         HostFnBodyKind::MakeToken { .. }
         | HostFnBodyKind::TokenValue { .. }
+        | HostFnBodyKind::ChooseRight { .. }
         | HostFnBodyKind::BoxGet { .. }
         | HostFnBodyKind::BoxMake { .. }
         | HostFnBodyKind::CallStep { .. }
@@ -2463,6 +2479,7 @@ fn render_java_body_for_binding(
             "return {}.fromNative(new KioRunnerBox<>(p0));",
             java_host_storage(java_host_binding(box_type, host_types))
         ),
+        HostFnBodyKind::ChooseRight { .. } => "System.out.println(\"choose\"); return p1;".to_owned(),
         HostFnBodyKind::BoxGet { box_type } => {
             format!(
                 "return ((KioRunnerBox<KioCallType_0>) {}.toNative(p0)).value();",

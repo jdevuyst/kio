@@ -3839,7 +3839,7 @@ mod tests {
     #[cfg(feature = "surface")]
     const SEALED_RETAINED_HOST_SIG: &str = r#"sig app v(3);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(i32);
@@ -3862,7 +3862,7 @@ v(2) {
     #[cfg(feature = "surface")]
     const OPEN_HOST_REMOVAL_SIG: &str = r#"sig app v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(i32);
@@ -3884,57 +3884,77 @@ v(2) {
 
     #[cfg(feature = "surface")]
     const SEALED_RETAINED_CARRIER_SIG: &str = r#"sig app v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Box[A];
         host type Unused[A];
-        type { Token[A]: A { pub mk; get; }; };
         host fn old(value: Box[Token[.]]) -> Box[Token[.]];
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Token[A]: A { pub mk; get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Box;
-        api.Unused;
-        api.Token;
-        api.old;
-
-    }
-  }
+      api.Box;
+      api.Unused;
+      api.old;
+    };
+  };
 }
 "#;
 
     #[cfg(feature = "surface")]
     const OPEN_RETAINED_CARRIER_SIG: &str = r#"sig app v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Box[A];
         host type Unused[A];
-        type { Token[A]: A { pub mk; get; }; };
         host fn old(value: Box[Token[.]]) -> Box[Token[.]];
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Token[A]: A { pub mk; get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Box;
-        api.Unused;
-        api.Token;
-        api.old;
-
-    }
-  }
+      api.Box;
+      api.Unused;
+      api.old;
+    };
+  };
 }
 "#;
 
@@ -4556,6 +4576,51 @@ v(1) {
         assert!(!with_retained.1.contains("Unused"));
         assert!(with_retained.1.contains("readonly old?:"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn swift_history_lowers_imported_types_in_removed_recursive_groups() {
+        let dir = fresh_dir("swift-comptime-history");
+        let (workspace, _) = typed_carrier_workspace(&dir, "swift");
+        let package = workspace
+            .root_package
+            .as_ref()
+            .expect("typed root")
+            .package();
+        let source = "sig app v(3);
+v(1) {
+  with { mod api {
+    import __comptime__;
+    rec {
+      pub type A = B;
+      pub type { B : . | (__Type__ & A) { pub mk; pub get; }; };
+    }
+  } };
+  nonbreaking { add { api.A; api.B; mod api { pub fn unit(); } } }
+}
+v(2) { breaking { remove { api.A; api.B; } } }";
+        fs::write(dir.join("app.sig.kio"), source).expect("write signature");
+        let prepared = prepare_build_signature_for_targets(
+            package,
+            &dir,
+            &Default::default(),
+            &std::collections::BTreeSet::from(["App".to_owned()]),
+            &[BuildTarget::Swift],
+        )
+        .expect("checked Swift prefix");
+        for cached in [None, Some(&prepared)] {
+            let (_, history) =
+                replay_swift_history_for_build(source, "app", "App", package, cached)
+                    .unwrap_or_else(|error| {
+                        panic!("planning a previously exposed recursive type failed: {error:?}")
+                    });
+            assert_eq!(
+                matches!(history, std::borrow::Cow::Borrowed(_)),
+                cached.is_some()
+            );
+        }
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(feature = "surface")]

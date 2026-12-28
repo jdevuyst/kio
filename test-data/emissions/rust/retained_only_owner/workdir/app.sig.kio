@@ -1,16 +1,24 @@
 sig app v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn legacy();
         host fn remap[**F](callback: [X] F[X][.] -> X) -> [X] X -> X;
-        pub fn run();
         host fn select(first: . -> ., second: . -> .) -> . -> .;
       };
       mod live {
         host fn active();
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub fn run();
+      };
+      mod live {
         pub fn run();
       };
     };

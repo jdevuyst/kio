@@ -1,7 +1,7 @@
 sig app v(4);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api_child {
         host fn old();
@@ -11,10 +11,16 @@ v(1) {
 }
 
 v(2) {
-  nonbreaking {
+  breaking {
     add {
       mod api/child {
         host fn ping();
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api/child {
         pub fn run();
       };
     };

@@ -1,11 +1,17 @@
 sig app v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn first(value: . & . & .);
         host fn legacy(value: . & . & .);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn take(value: . & . & .);
       };
     };

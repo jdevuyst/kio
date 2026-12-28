@@ -1,18 +1,26 @@
 sig archive v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         import records { type Current; type Former; type Previous };
         host fn legacy(value: Current) -> Previous;
         host fn lookup(value: Former) -> Former;
+      };
+      mod atoms {
+        host type Text role(str);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn ready();
       };
       mod atoms {
         pub type { Email: Text { pub mk; pub get } };
         pub type { Name: Text { pub mk; pub get } };
-        host type Text role(str);
       };
       mod records {
         import atoms { type Email; type Name; type Text };
@@ -26,6 +34,12 @@ v(1) {
 
 v(2) {
   breaking {
+    remove {
+      records.Former;
+      records.Previous;
+    };
+  };
+  nonbreaking {
     add {
       mod records/former {
         pub fn ping();
@@ -34,8 +48,6 @@ v(2) {
     remove {
       api.legacy;
       api.lookup;
-      records.Former;
-      records.Previous;
     };
   };
 }

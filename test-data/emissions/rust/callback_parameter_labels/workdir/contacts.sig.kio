@@ -1,7 +1,7 @@
 sig contacts v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod contacts {
         host type Text role(str);

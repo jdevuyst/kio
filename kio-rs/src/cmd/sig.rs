@@ -965,15 +965,6 @@ fn run_log(
         }
     };
 
-    if !filter.is_active() {
-        // No filter: replay the on-disk bytes verbatim, preserving the
-        // file's exact formatting.
-        cap.stdout.push_str(&source);
-        return ExitCode::Success;
-    }
-
-    // A filter is active: parse + filter + re-emit. A parse failure is
-    // surfaced like the write-path commands' parse error.
     let file = match crate::pass::parser::parse_signature_file(&source, Some(package_name)) {
         Ok(file) => file,
         Err(e) => {
@@ -981,6 +972,16 @@ fn run_log(
             return ExitCode::Parse;
         }
     };
+    // Validate the sealed history before filtering so a mislabeled change
+    // cannot disappear from the breaking log. The draft remains editable.
+    if let Err(error) = sig::replay_through(&file, file.version.saturating_sub(1)) {
+        crate::cmd::check::render_error(&path, &source, &error, &mut cap.stderr);
+        return ExitCode::Build;
+    }
+    if !filter.is_active() {
+        cap.stdout.push_str(&source);
+        return ExitCode::Success;
+    }
     let filtered = filter_changelog(&file, filter);
     cap.stdout.push_str(&sig::emit_signature_file(&filtered));
     ExitCode::Success
@@ -2299,6 +2300,10 @@ type Twice = Pair[
 // {note} argument
 Token
 ];
+}}
+}}
+}};
+breaking {{ add {{ mod api {{
 // {note} function
 host fn consume(value: Token) -> {result}
 // {note} closer
@@ -2851,6 +2856,42 @@ v(2) {
     }
 
     #[test]
+    fn sig_log_validates_sealed_changes_before_filtering() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("app.sig.kio");
+        let src = "sig app v(2); v(1) { nonbreaking { add { mod api { host fn save(); } } } }";
+        std::fs::write(&file, src).unwrap();
+        for filter in [
+            LogFilter::default(),
+            LogFilter {
+                breaking: true,
+                since: None,
+            },
+            LogFilter {
+                breaking: false,
+                since: Some(1),
+            },
+        ] {
+            let mut output = CapturedOutput::new();
+            assert_eq!(
+                run_log(dir.path(), "app", &filter, &mut output),
+                ExitCode::Build
+            );
+            assert!(output.stdout.is_empty());
+            assert!(output.stderr.contains("api.save"), "{}", output.stderr);
+            assert!(output.stderr.contains("breaking"));
+        }
+        let valid = src.replace("nonbreaking", "breaking");
+        std::fs::write(&file, &valid).unwrap();
+        let mut output = CapturedOutput::new();
+        assert_eq!(
+            run_log(dir.path(), "app", &LogFilter::default(), &mut output),
+            ExitCode::Success
+        );
+        assert_eq!(output.stdout, valid);
+    }
+
+    #[test]
     fn status_rejects_malformed_sealed_history_before_compatibility() {
         let tmp = std::env::temp_dir().join(format!(
             "kio-sig-invalid-history-{}-{}",
@@ -3063,7 +3104,7 @@ v(2) {
             "sig app v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod right {
         host type Right;
@@ -3071,27 +3112,29 @@ v(1) {
       mod left {
         host type Left;
       };
+      mod api {
+        import types { type Pair };
+        host fn consume(x: Pair);
+      };
+    };
+  };
+  nonbreaking {
+    add {
       mod types {
-        import left {type Left};
-        import right {type Right};
+        import left { type Left };
+        import right { type Right };
         type Pair = Left & Right;
       };
-      mod api {
-        import types {type Pair};
-        host fn consume(x: Pair) -> .;
-      }
-    }
-  }
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
-
-        api.consume;
-
-    }
-  }
+      api.consume;
+    };
+  };
 }
 ",
         );
@@ -3100,35 +3143,37 @@ v(2) {
 
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
-        import types {type Pair};
-        host fn consume(x: Pair) -> .;
-      };
-      mod types {
-        import right {type Right};
-        import left {type Left};
-        type Pair = Left & Right;
+        import types { type Pair };
+        host fn consume(x: Pair);
       };
       mod left {
         host type Left;
       };
       mod right {
         host type Right;
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod types {
+        import right { type Right };
+        import left { type Left };
+        type Pair = Left & Right;
+      };
+    };
+  };
 }
 
 v(2) {
   nonbreaking {
     remove {
-
-        api.consume;
-
-    }
-  }
+      api.consume;
+    };
+  };
 }
 ",
         );
@@ -3166,15 +3211,19 @@ v(2) {
 v(1) {{
   nonbreaking {{
     add {{
+      mod types {{
+        import {origin} {{type Raw}};
+        type Wrapped = Raw;
+      }}
+    }}
+  }};
+  breaking {{
+    add {{
       mod left {{
         host type Raw;
       }};
       mod right {{
         host type Raw;
-      }};
-      mod types {{
-        import {origin} {{type Raw}};
-        type Wrapped = Raw;
       }};
       mod api {{
         import left as left_types;
@@ -3270,7 +3319,7 @@ v(2) {{
         let host_type = normalized_live_closure(
             "sig app v(1);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Token;
@@ -3286,15 +3335,22 @@ v(1) {
         .expect("host root closure");
         let type_alias = normalized_live_closure(
             "sig app v(1);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn consume(x: Token);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
         type Token = .;
-        host fn consume(x: Token) -> .;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 ",
             "api",
@@ -3303,15 +3359,22 @@ v(1) {
         .expect("host root closure");
         let newtype = normalized_live_closure(
             "sig app v(1);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn consume(x: Token);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Token: . { pub mk; pub get; }; };
-        host fn consume(x: Token) -> .;
-      }
-    }
-  }
+        pub type { Token: . { pub mk; pub get } };
+      };
+    };
+  };
 }
 ",
             "api",

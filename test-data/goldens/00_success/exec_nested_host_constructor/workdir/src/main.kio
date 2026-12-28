@@ -1,0 +1,11 @@
+mod main;
+
+host type Box[A];
+
+type { Carrier[*F]: . { mk; get } }
+
+type { Tag[A]: . { mk; get } }
+
+fn keep(tag: Tag[Carrier[Box]]) -> Tag[Carrier[Box]] { tag }
+
+pub fn main() { Tag.get[Carrier[Box]](keep(Tag.mk[Carrier[Box]](()))) }

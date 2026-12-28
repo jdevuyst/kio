@@ -28,10 +28,10 @@
 //! uncommitted draft nets out to nothing recorded; replay reconstructs
 //! sealed history, so it keeps the removal.)
 //!
-//! Placement under `breaking` / `nonbreaking` is presentational; replay
-//! applies every change regardless of partition.
+//! Each operation must agree with the same verdict used for a newly
+//! staged change. An observer sees a version only after this check.
 
-use super::{ContractEntry, ContractSide, ContractSnapshot, QualifiedName};
+use super::{ContractEntry, ContractSide, ContractSnapshot, QualifiedName, Verdict};
 #[cfg(test)]
 use super::{ContractKind, PublicNewtypeSurface};
 use crate::ast::{
@@ -147,6 +147,8 @@ impl ValidatedSignaturePrefix {
 /// Borrowed state of an already validated sealed generation.
 #[derive(Clone, Copy)]
 pub(crate) struct SignatureEpoch<'a> {
+    /// Host representation of the checked declarations. The replay state
+    /// retains the source types used for compatibility checks.
     pub(crate) package: &'a crate::pass::resolve::Package<crate::pass::contract::Contract>,
     state: &'a ReplayState,
     reintroduced: &'a BTreeSet<QualifiedName>,
@@ -208,6 +210,7 @@ pub(crate) fn validate_signature_prefix_observed(
         let reintroduced = same_generation_reintroductions(version);
         let retained_catalog = std::cell::OnceCell::new();
         state.apply_version_observed(version, &mut |state, package| {
+            crate::backends::boundary_facade::prepare_epoch_types(package);
             observer(
                 version.version,
                 SignatureEpoch {
@@ -255,8 +258,8 @@ pub struct RemovedItem {
 ///
 /// Versions are applied in ascending `version` order; within a version,
 /// `breaking` then `nonbreaking`, and within a section `add` → `modify`
-/// → `remove` (the partition is presentational, so the order only fixes
-/// a deterministic application sequence). References inside each module
+/// → `remove`. Each operation is classified against the declaration it
+/// replaces, if any. References inside each module
 /// section are resolved through *that section's* `import` clauses, so a
 /// type resolves at its own version even if a live type later changed.
 pub fn replay(file: &SignatureFile<Surface>) -> Result<ReplayedInterface, ReplayError> {
@@ -369,6 +372,90 @@ enum SectionKind {
     Modify,
 }
 
+struct WrittenChange {
+    name: QualifiedName,
+    span: Span,
+    declared: Verdict,
+    removal: bool,
+}
+
+type Pending = BTreeMap<QualifiedName, super::validate::PendingDeclaration>;
+
+#[derive(Default)]
+struct VersionEdits {
+    changes: Vec<WrittenChange>,
+    pending: Pending,
+    displaced: Pending,
+}
+
+struct Partition<'a> {
+    version: u32,
+    declared: Verdict,
+    edits: &'a mut VersionEdits,
+}
+
+impl Partition<'_> {
+    fn record(
+        &mut self,
+        name: QualifiedName,
+        span: Span,
+        origin: Option<super::validate::PendingDeclaration>,
+    ) {
+        let removal = origin.is_none();
+        if let Some(origin) = origin
+            && let Some(previous) = self.edits.pending.insert(name.clone(), origin)
+        {
+            // Each operation targets a name at most once. An add and a
+            // modify can therefore displace at most one written origin.
+            self.edits.displaced.insert(name.clone(), previous);
+        }
+        self.edits.changes.push(WrittenChange {
+            name,
+            span,
+            declared: self.declared,
+            removal,
+        });
+    }
+}
+
+fn check_verdicts(
+    version: u32,
+    edits: &VersionEdits,
+    original: &ReplayState,
+    staged: &ReplayState,
+    pre_removal: &super::validate::CanonicalEpoch,
+) -> Result<(), ReplayError> {
+    let earlier = super::validate::displaced_entries(&edits.displaced, pre_removal)?;
+    let mut latest = BTreeMap::new();
+    for edit in &edits.changes {
+        let name = &edit.name;
+        let (before, first) = latest
+            .entry(name)
+            .or_insert_with(|| (original.live.get(name), earlier.get(name)));
+        let after = (!edit.removal).then(|| first.take().unwrap_or(&staged.frozen[name].entry));
+        // The final epoch already typechecked. A reference to a replacement
+        // declaration cannot be stranded by removing its predecessor.
+        let change = super::verdict::classify(name, *before, after, false);
+        *before = after;
+        let correct = change.as_ref().map_or(Verdict::Compatible, |c| c.verdict);
+        if correct != edit.declared {
+            let reason =
+                change.map_or_else(|| "the declaration is unchanged".to_owned(), |c| c.detail);
+            let section = match correct {
+                Verdict::Breaking => "breaking",
+                Verdict::Compatible => "nonbreaking",
+            };
+            return Err(Error::bridge(
+                edit.span,
+                format!(
+                    "the change to `{name}` in v({version}) belongs under `{section}`: {reason}"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl ReplayState {
     fn apply_version(&mut self, version: &SigVersion<Surface>) -> Result<(), ReplayError> {
         self.apply_version_observed(version, &mut |_, _| {})
@@ -379,7 +466,7 @@ impl ReplayState {
         version: &SigVersion<Surface>,
         observer: &mut impl FnMut(
             &Self,
-            &crate::pass::resolve::Package<crate::pass::contract::Contract>,
+            &mut crate::pass::resolve::Package<crate::pass::contract::Contract>,
         ),
     ) -> Result<(), ReplayError> {
         #[cfg(test)]
@@ -388,16 +475,40 @@ impl ReplayState {
                 generations.push(version.version);
             }
         });
-        let (mut staged, pending) = self.stage_version(version)?;
+        let mut edits = VersionEdits::default();
+        let mut staged = self.stage_version(version, &mut edits)?;
+        let pending = &edits.pending;
         let pre_removal =
-            super::validate::canonicalize_pending(self.canonical_live_epoch(), &pending)?;
-        super::validate::validate_epoch(&pre_removal)?;
-        staged.install_canonical_declarations(&pending, &pre_removal);
+            super::validate::canonicalize_pending(self.canonical_live_epoch(), pending)?;
+        // An inherited method retired here was already checked in its own
+        // version. Only newly written, immediately retired declarations
+        // need checking in addition to the final live interface.
+        // A displaced member already causes its entire original group
+        // to be checked together. A retired peer must not be checked
+        // again against the standalone replacement.
+        let displaced_groups = edits
+            .displaced
+            .values()
+            .filter_map(|d| d.recursive_context.as_ref().map(Arc::as_ptr))
+            .collect::<BTreeSet<_>>();
+        let retired = pending
+            .iter()
+            .filter(|(name, d)| {
+                !staged.live.contains_key(*name)
+                    && !d
+                        .recursive_context
+                        .as_ref()
+                        .is_some_and(|group| displaced_groups.contains(&Arc::as_ptr(group)))
+            })
+            .map(|(name, _)| (name.clone(), pre_removal[name].clone()))
+            .collect();
+        super::validate::validate_origins(retired, &pre_removal)?;
+        staged.install_canonical_declarations(pending, &pre_removal);
         let live_epoch = staged.canonical_live_epoch();
+        let mut package = super::validate::validate_epoch(&live_epoch)?;
         super::validate::validate_recursive_context_partition(&live_epoch)?;
-        super::validate::validate_epoch_observed(&live_epoch, &mut |package| {
-            observer(&staged, package)
-        })?;
+        check_verdicts(version.version, &edits, self, &staged, &pre_removal)?;
+        observer(&staged, &mut package);
         *self = staged;
         Ok(())
     }
@@ -405,17 +516,11 @@ impl ReplayState {
     fn stage_version(
         &self,
         version: &SigVersion<Surface>,
-    ) -> Result<
-        (
-            Self,
-            BTreeMap<QualifiedName, super::validate::PendingDeclaration>,
-        ),
-        ReplayError,
-    > {
+        edits: &mut VersionEdits,
+    ) -> Result<Self, ReplayError> {
         let context = build_version_context(&version.with)?;
         validate_version_references(version, &context)?;
-        let sets = [version.breaking.as_ref(), version.nonbreaking.as_ref()];
-        let (version_catalog, next_catalog) = self.stage_type_catalog(
+        let mut version_catalog = self.stage_type_catalog(
             version.breaking.as_ref(),
             version.nonbreaking.as_ref(),
             &context,
@@ -439,12 +544,32 @@ impl ReplayState {
                 record.recursive_context = declaration.recursive_context.clone();
             }
         }
-        for set in sets.into_iter().flatten() {
-            staged.apply_change_set(set, version.version, &version_catalog, &context)?;
+        for (declared, set) in [
+            (Verdict::Breaking, &version.breaking),
+            (Verdict::Compatible, &version.nonbreaking),
+        ] {
+            if let Some(set) = set {
+                let mut partition = Partition {
+                    version: version.version,
+                    declared,
+                    edits,
+                };
+                staged.apply_change_set(set, &mut partition, &version_catalog, &context)?;
+            }
         }
-        staged.type_catalog = next_catalog;
-        let pending = pending_version_declarations(version, &context);
-        Ok((staged, pending))
+        version_catalog.retain(|name, _| staged.live.contains_key(name));
+        staged.type_catalog = version_catalog;
+        for (name, declaration) in context {
+            edits
+                .pending
+                .entry(name)
+                .or_insert(super::validate::PendingDeclaration {
+                    item: declaration.item,
+                    imports: declaration.imports,
+                    recursive_context: declaration.recursive_context,
+                });
+        }
+        Ok(staged)
     }
 
     #[cfg(test)]
@@ -452,7 +577,7 @@ impl ReplayState {
         &mut self,
         version: &SigVersion<Surface>,
     ) -> Result<(), ReplayError> {
-        let (staged, _) = self.stage_version(version)?;
+        let staged = self.stage_version(version, &mut VersionEdits::default())?;
         *self = staged;
         Ok(())
     }
@@ -495,11 +620,7 @@ impl ReplayState {
             record.canonical = Some(validated.item.clone());
             record.canonical_recursive_context = validated.recursive_context.clone();
             record.canonical_comptime_import = validated.comptime_import.clone();
-            let entry = super::surface::entry_from_sig_item(
-                &name.module_path,
-                &validated.item,
-                &|segments| segments.to_vec(),
-            );
+            let entry = validated.entry(name);
             record.entry = entry.clone();
             if let Some(live) = self.live.get_mut(name) {
                 *live = entry;
@@ -516,77 +637,76 @@ impl ReplayState {
         breaking: Option<&SigChangeSet<Surface>>,
         nonbreaking: Option<&SigChangeSet<Surface>>,
         context: &VersionContext,
-    ) -> (TypeCatalog, TypeCatalog) {
-        // Origins see every declaration introduced or modified in this sealed
-        // version. Removals are deliberately applied only to `next_catalog`:
-        // an add-then-remove in sealed history still has a recoverable origin.
+    ) -> TypeCatalog {
+        // Freeze origins against this version's types before discarding
+        // removals. Replay itself determines which names carry forward.
         let mut origin_catalog = self.type_catalog.clone();
         stage_context_types(&mut origin_catalog, context);
         for set in [breaking, nonbreaking].into_iter().flatten() {
             for section in &set.add {
                 stage_section_types(&mut origin_catalog, section);
             }
+            for reference in &set.add_refs {
+                stage_context_for_ref(&mut origin_catalog, context, reference);
+            }
             for section in &set.modify {
                 stage_section_types(&mut origin_catalog, section);
             }
+            for reference in &set.modify_refs {
+                stage_context_for_ref(&mut origin_catalog, context, reference);
+            }
         }
 
-        // The carried catalog follows replay's deterministic operation order,
-        // including remove-then-readd sequences across the two partitions.
-        let mut next_catalog = self.type_catalog.clone();
-        for set in [breaking, nonbreaking].into_iter().flatten() {
-            for section in &set.add {
-                stage_final_section_types(&mut next_catalog, &origin_catalog, section);
-            }
-            for reference in &set.add_refs {
-                stage_context_for_ref(&mut next_catalog, context, reference);
-            }
-            for section in &set.modify {
-                stage_final_section_types(&mut next_catalog, &origin_catalog, section);
-            }
-            for reference in &set.modify_refs {
-                stage_context_for_ref(&mut next_catalog, context, reference);
-            }
-            for reference in &set.remove_refs {
-                next_catalog.remove(&qualified_ref(reference));
-            }
-        }
-        (origin_catalog, next_catalog)
+        origin_catalog
     }
 
     fn apply_change_set(
         &mut self,
         set: &SigChangeSet<Surface>,
-        version: u32,
+        partition: &mut Partition<'_>,
         version_catalog: &TypeCatalog,
         context: &VersionContext,
     ) -> Result<(), ReplayError> {
         for section in &set.add {
-            self.apply_section(section, SectionKind::Add, version, version_catalog, None)?;
+            self.apply_section(
+                section,
+                SectionKind::Add,
+                partition,
+                version_catalog,
+                None,
+                None,
+            )?;
         }
         for reference in &set.add_refs {
             self.apply_reference(
                 reference,
                 SectionKind::Add,
-                version,
+                partition,
                 version_catalog,
                 context,
             )?;
         }
         for section in &set.modify {
-            self.apply_section(section, SectionKind::Modify, version, version_catalog, None)?;
+            self.apply_section(
+                section,
+                SectionKind::Modify,
+                partition,
+                version_catalog,
+                None,
+                None,
+            )?;
         }
         for reference in &set.modify_refs {
             self.apply_reference(
                 reference,
                 SectionKind::Modify,
-                version,
+                partition,
                 version_catalog,
                 context,
             )?;
         }
         for reference in &set.remove_refs {
-            self.apply_remove_reference(reference, version)?;
+            self.apply_remove_reference(reference, partition)?;
         }
         Ok(())
     }
@@ -595,7 +715,7 @@ impl ReplayState {
         &mut self,
         reference: &SigItemRef,
         kind: SectionKind,
-        version: u32,
+        partition: &mut Partition<'_>,
         version_catalog: &TypeCatalog,
         context: &VersionContext,
     ) -> Result<(), ReplayError> {
@@ -619,19 +739,20 @@ impl ReplayState {
         self.apply_section(
             &section,
             kind,
-            version,
+            partition,
             version_catalog,
             declaration.recursive_context.clone(),
+            Some(reference.span),
         )
     }
 
     fn apply_remove_reference(
         &mut self,
         reference: &SigItemRef,
-        version: u32,
+        partition: &mut Partition<'_>,
     ) -> Result<(), ReplayError> {
         let qn = qualified_ref(reference);
-        self.live.remove(&qn);
+        let removed = self.live.remove(&qn);
         let Some(record) = self.frozen.get(&qn).cloned() else {
             return Err(Error::bridge(
                 reference.span,
@@ -640,8 +761,20 @@ impl ReplayState {
                 ),
             ));
         };
-        self.retired
-            .insert((qn, record.entry.side.into()), record.removed_item(version));
+        let Some(_) = removed else {
+            return Err(Error::bridge(
+                reference.span,
+                format!(
+                    "signature changelog removes `{qn}` in v({}), but it was already removed",
+                    partition.version
+                ),
+            ));
+        };
+        partition.record(qn.clone(), reference.span, None);
+        self.retired.insert(
+            (qn, record.entry.side.into()),
+            record.removed_item(partition.version),
+        );
         Ok(())
     }
 
@@ -649,9 +782,10 @@ impl ReplayState {
         &mut self,
         section: &SigModuleSection<Surface>,
         kind: SectionKind,
-        version: u32,
+        partition: &mut Partition<'_>,
         version_catalog: &TypeCatalog,
         recursive_context: Option<Arc<SigModuleSection<Surface>>>,
+        reference_span: Option<Span>,
     ) -> Result<(), ReplayError> {
         let module_path = module_path_str(&section.path);
         let qualify = section_qualifier(section, version_catalog);
@@ -707,7 +841,7 @@ impl ReplayState {
             {
                 self.retired.insert(
                     (qn.clone(), old.entry.side.into()),
-                    old.removed_item(version),
+                    old.removed_item(partition.version),
                 );
             }
 
@@ -727,6 +861,16 @@ impl ReplayState {
 
             // A new incarnation clears only a pending retirement on its own
             // side. An opposite-side retirement remains distinct history.
+            let span = reference_span.unwrap_or_else(|| item_span(&projected_item));
+            partition.record(
+                qn.clone(),
+                span,
+                Some(super::validate::PendingDeclaration {
+                    item: projected_item.clone(),
+                    imports: imports.clone(),
+                    recursive_context: recursive_context.clone(),
+                }),
+            );
             self.retired.remove(&(qn.clone(), entry.side.into()));
             self.frozen.insert(
                 qn.clone(),
@@ -1200,52 +1344,6 @@ fn version_target_spans(version: &SigVersion<Surface>) -> VersionTargetSpans {
     targets
 }
 
-fn pending_version_declarations(
-    version: &SigVersion<Surface>,
-    context: &VersionContext,
-) -> BTreeMap<QualifiedName, super::validate::PendingDeclaration> {
-    let mut pending = BTreeMap::new();
-    for (name, declaration) in context {
-        pending.insert(
-            name.clone(),
-            super::validate::PendingDeclaration {
-                item: declaration.item.clone(),
-                imports: declaration.imports.clone(),
-                recursive_context: declaration.recursive_context.clone(),
-            },
-        );
-    }
-    for set in [version.breaking.as_ref(), version.nonbreaking.as_ref()]
-        .into_iter()
-        .flatten()
-    {
-        for section in set.add.iter().chain(&set.modify) {
-            insert_pending_section(&mut pending, section);
-        }
-    }
-    pending
-}
-
-fn insert_pending_section(
-    pending: &mut BTreeMap<QualifiedName, super::validate::PendingDeclaration>,
-    section: &SigModuleSection<Surface>,
-) {
-    let module_path = module_path_str(&section.path);
-    for item in section.items.iter().map(super::project_signature_item) {
-        let imports =
-            super::record::imports_needed_by(std::slice::from_ref(&item), section.imports.clone());
-        let name = QualifiedName::new(&module_path, sig_item_name(&item));
-        pending.insert(
-            name,
-            super::validate::PendingDeclaration {
-                item,
-                imports,
-                recursive_context: None,
-            },
-        );
-    }
-}
-
 fn sig_item_is_contract_visible(item: &SigItem<Surface>) -> bool {
     match item {
         SigItem::HostType(_) | SigItem::HostFn(_) | SigItem::ExportFn(_) => true,
@@ -1281,17 +1379,7 @@ fn qualified_ref(reference: &SigItemRef) -> QualifiedName {
 
 fn stage_context_types(catalog: &mut TypeCatalog, context: &VersionContext) {
     for (name, declaration) in context {
-        if let Some(item) = frozen_type_item(&declaration.item) {
-            catalog.insert(
-                name.clone(),
-                Arc::new(FrozenTypeDeclaration {
-                    declaration: item,
-                    imports: declaration.imports.clone(),
-                }),
-            );
-        } else {
-            catalog.remove(name);
-        }
+        stage_context_type(catalog, name, declaration);
     }
 }
 
@@ -1300,25 +1388,27 @@ fn stage_context_for_ref(
     context: &VersionContext,
     reference: &SigItemRef,
 ) {
-    let qn = qualified_ref(reference);
-    let group_id = context
-        .get(&qn)
-        .and_then(|declaration| declaration.group_id);
-    for (name, declaration) in context {
-        if name != &qn && (group_id.is_none() || declaration.group_id != group_id) {
-            continue;
-        }
-        if let Some(item) = frozen_type_item(&declaration.item) {
-            catalog.insert(
-                name.clone(),
-                Arc::new(FrozenTypeDeclaration {
-                    declaration: item,
-                    imports: declaration.imports.clone(),
-                }),
-            );
-        } else {
-            catalog.remove(name);
-        }
+    let name = qualified_ref(reference);
+    if let Some(declaration) = context.get(&name) {
+        stage_context_type(catalog, &name, declaration);
+    }
+}
+
+fn stage_context_type(
+    catalog: &mut TypeCatalog,
+    name: &QualifiedName,
+    declaration: &ContextDeclaration,
+) {
+    if let Some(item) = frozen_type_item(&declaration.item) {
+        catalog.insert(
+            name.clone(),
+            Arc::new(FrozenTypeDeclaration {
+                declaration: item,
+                imports: declaration.imports.clone(),
+            }),
+        );
+    } else {
+        catalog.remove(name);
     }
 }
 
@@ -1341,26 +1431,6 @@ fn stage_section_types(catalog: &mut TypeCatalog, section: &SigModuleSection<Sur
         } else {
             // A same-name side/kind replacement means this generation no
             // longer declares a type, even if an earlier generation did.
-            catalog.remove(&qn);
-        }
-    }
-}
-
-fn stage_final_section_types(
-    catalog: &mut TypeCatalog,
-    origin_catalog: &TypeCatalog,
-    section: &SigModuleSection<Surface>,
-) {
-    let module_path = module_path_str(&section.path);
-    for item in section.items.iter().map(super::project_signature_item) {
-        let qn = QualifiedName::new(&module_path, sig_item_name(&item));
-        if matches!(
-            &item,
-            SigItem::HostType(_) | SigItem::TypeAlias(_) | SigItem::Newtype(_)
-        ) && let Some(declaration) = origin_catalog.get(&qn)
-        {
-            catalog.insert(qn, declaration.clone());
-        } else {
             catalog.remove(&qn);
         }
     }
@@ -1751,6 +1821,208 @@ v(2) { breaking { modify { mod collision/api { pub type A = . & . & .; } }; remo
     }
 
     #[cfg(all(feature = "cli", feature = "surface"))]
+    #[test]
+    fn replay_checks_each_written_verdict_before_publishing_the_epoch() {
+        for (edits, expected) in [
+            (
+                "nonbreaking { add { mod api { host fn save(); } } }",
+                "breaking",
+            ),
+            (
+                "breaking { add { mod api { pub fn save(); } } }",
+                "nonbreaking",
+            ),
+            (
+                "nonbreaking { add { mod api { host fn save(); } }; modify { mod api { pub fn save(); } } }",
+                "breaking",
+            ),
+        ] {
+            let source = format!("sig app v(2); v(1) {{ {edits} }}");
+            let file = parse_signature_file(&source, Some("app")).unwrap();
+            let mut observed = Vec::new();
+            let failure = validate_signature_prefix_observed(&file, &mut |version, _| {
+                observed.push(version);
+            });
+            assert!(observed.is_empty(), "{source} exposed an invalid version");
+            let error = failure
+                .err()
+                .expect("a wrong verdict should prevent replay");
+            let message = &error.diagnostic().message;
+            assert!(
+                message.contains("v(1)")
+                    && message.contains("api.save")
+                    && message.contains(&format!("belongs under `{expected}`")),
+                "{message}"
+            );
+            assert!(replay(&file).is_err());
+        }
+    }
+
+    #[test]
+    fn replay_checks_origins_displaced_by_a_side_flip_in_the_same_version() {
+        let src = "sig app v(2);
+v(1) { breaking {
+  add { mod api { host fn x(value: Missing); } };
+  modify { mod api { pub fn x(); } };
+} }";
+        replay_src(&src.replace("Missing", "."));
+        replay_error_at(src, "Missing");
+    }
+
+    #[test]
+    fn replacement_references_do_not_justify_mislabeling_a_removal() {
+        let src = "sig app v(3);
+v(1) { breaking { add { mod api { host type T; } } } }
+v(2) {
+  breaking { remove { api.T; } };
+  nonbreaking { add { mod api { pub type T = .; pub fn fresh(x: T); } } };
+}";
+        for source in [src.to_owned(), src.replace("pub fn fresh(x: T);", "")] {
+            let error = replay_error_at(&source, "api.T");
+            assert!(
+                error
+                    .diagnostic()
+                    .message
+                    .contains("belongs under `nonbreaking`")
+            );
+        }
+    }
+
+    #[test]
+    fn replacing_a_type_checks_both_declarations_and_uses_the_new_head_for_new_clients() {
+        let source = "sig app v(3);
+v(1) { nonbreaking { add { mod api { pub type T = .; } } } }
+v(2) {
+  breaking { modify { mod api { pub type T = !; } }; remove { api.T; } };
+  nonbreaking { add { mod api { pub type T[A] = A; pub fn foo(x: T[.]); } } }
+}";
+        replay_src(source);
+        replay_error_at(&source.replace("T = !", "T = Missing"), "Missing");
+    }
+
+    #[test]
+    fn displaced_host_functions_use_the_same_types_as_their_frozen_closure() {
+        let source = "sig app v(2);
+v(1) {
+  breaking {
+    add { mod api { host type T; host fn x(v: T); } };
+    modify { mod api { host type T[A]; pub fn x(); } };
+  }
+}";
+        replay_error_at(source, "T);");
+        replay_src(&source.replace("v: T", "v: T[.]"));
+    }
+
+    #[test]
+    fn a_context_reference_replaces_an_inline_type_before_freezing_callbacks() {
+        let source = "sig app v(2);
+v(1) {
+  with { mod api { pub rec type { T : . | T { pub mk; pub get; }; }; } };
+  breaking { add { mod api { host type T; host fn use(v: T); } }; modify { api.T; } }
+}";
+        let replayed = replay_src(source);
+        let closure = live_host_closure(&replayed, "api", "use");
+        assert!(matches!(
+            closure.declarations[&name("api", "T")].declaration,
+            FrozenTypeItem::Newtype(_)
+        ));
+    }
+
+    #[test]
+    fn retiring_an_inherited_method_preserves_its_original_parameter_kind() {
+        let src = "sig app v(3);
+v(1) { breaking { add { mod api { host type T; host fn old(v: T); } } } }
+v(2) {
+  breaking { modify { mod api { host type T[A]; } } };
+  nonbreaking { remove { api.old; } }
+}";
+        let replayed = replay_src(src);
+        assert!(!replayed.current.items.contains_key(&name("api", "old")));
+        assert_eq!(replayed.removed.len(), 1);
+        let key = name("api", "T");
+        let original = replayed.removed[0].frozen_type_closure.as_ref().unwrap();
+        assert!(matches!(
+            &original.declarations[&key].declaration,
+            FrozenTypeItem::HostType(t) if t.type_params.is_empty()
+        ));
+        assert!(matches!(
+            &replayed.current.items[&key].kind,
+            ContractKind::HostType { param_kinds, .. } if param_kinds.len() == 1
+        ));
+        replay_error_at(
+            &src.replace(";\n  nonbreaking { remove { api.old; } }", ""),
+            "T);",
+        );
+    }
+
+    #[test]
+    fn a_displaced_type_cannot_introduce_an_implicit_cycle() {
+        let src = "sig app v(3);
+v(1) { nonbreaking { add { mod api {
+  pub type { A : . { pub mk; pub get; }; };
+  pub type { B : A { pub mk; pub get; }; };
+} } } }
+v(2) {
+  breaking {
+    modify { mod api { pub type { A : B { pub mk; pub get; }; }; } };
+    remove { api.A; }
+  };
+  nonbreaking { add { mod api { pub type { A : . { pub mk; pub get; }; }; } } }
+}";
+        replay_src(&src.replace("A : B", "A : . & ."));
+        let file = parse_signature_file(src, None).unwrap();
+        let error = replay(&file).expect_err("a recursive component needs an explicit group");
+        assert!(
+            error.diagnostic().message.contains("recursive"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn standalone_replacement_cannot_be_overwritten_by_an_earlier_group_peer() {
+        let src = "sig app v(3);
+v(1) { nonbreaking { add { mod api {
+  pub type A = .;
+  pub type { B : . { pub mk; pub get; }; };
+} } } }
+v(2) {
+  with { mod api { rec {
+    pub type A = B;
+    pub type { B : A { pub mk; pub get; }; };
+  } } };
+  breaking { modify { api.A; api.B; }; remove { api.A; } };
+  nonbreaking { add { mod api { pub type A = .; } } }
+}";
+        for source in [src.to_owned(), src.replace('A', "Z")] {
+            let file = parse_signature_file(&source, None).unwrap();
+            // Removing both peers leaves no old group in the live
+            // interface. The standalone replacement then has no surviving peers.
+            let detached = source.replace("remove { ", "remove { api.B; ");
+            let replayed = replay_src(&detached);
+            assert_eq!(replayed.current.items.len(), 1);
+            let error = replay(&file).expect_err("neither name order may restore the old group");
+            assert!(
+                error.diagnostic().message.contains("recursive"),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn replay_rejects_a_second_removal_of_the_same_incarnation() {
+        let source = "sig app v(4);
+v(1) { breaking { add { mod api { host fn save(); } } } }
+v(2) { nonbreaking { remove { api.save; } } }
+v(3) { nonbreaking { remove { api.save; } } }";
+        let file = parse_signature_file(source, None).unwrap();
+        let error = replay(&file).expect_err("a removal needs a current declaration");
+        let message = &error.diagnostic().message;
+        assert!(
+            message.contains("already removed") && message.contains("api.save"),
+            "{message}"
+        );
+    }
+
     #[test]
     fn sealed_observer_records_same_generation_reintroduction() {
         let source = r#"sig app v(4);
@@ -2573,23 +2845,34 @@ v(1) { nonbreaking { add { mod api {
     fn fresh_history_accepts_covariant_phantom_imported_and_shadowed_recursion() {
         replay_src(
             r#"sig app v(1);
+
 v(1) {
   with {
     mod api {
-      import shapes {type Box; type Phantom};
-      pub rec type { Covariant : Box[Covariant] { pub mk; pub get; }; };
-      pub rec type { Ignored : Phantom[Ignored] { pub mk; pub get; }; };
-      pub rec type { Shadow[A] : . | (A & Shadow[A]) { pub mk; pub get; }; };
-    }
-  };
-  nonbreaking { add {
-    mod shapes {
-      pub type { Box[A] : A { pub mk; pub get; }; };
-      pub type { Phantom[A] : . { pub mk; pub get; }; };
+      import shapes { type Box; type Phantom };
+      pub rec type { Covariant: Box[Covariant] { pub mk; pub get } };
+      pub rec type { Ignored: Phantom[Ignored] { pub mk; pub get } };
+      pub rec type { Shadow[A]: . | (A & Shadow[A]) { pub mk; pub get } };
     };
-    mod api { host type A; };
-    api.Covariant; api.Ignored; api.Shadow;
-  } }
+  };
+  breaking {
+    add {
+      mod api {
+        host type A;
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      api.Covariant;
+      api.Ignored;
+      api.Shadow;
+      mod shapes {
+        pub type { Box[A]: A { pub mk; pub get } };
+        pub type { Phantom[A]: . { pub mk; pub get } };
+      };
+    };
+  };
 }
 "#,
         );
@@ -2599,23 +2882,33 @@ v(1) {
     fn later_origin_import_does_not_rebind_an_earlier_declaration() {
         let replayed = replay_src(
             r#"sig app v(2);
+
 v(1) {
-  nonbreaking { add {
-    mod left { host type Token; };
-    mod api {
-      import left {type Token};
-      host fn consume_left(value: Token) -> .;
-    }
-  } }
+  breaking {
+    add {
+      mod api {
+        import left { type Token };
+        host fn consume_left(value: Token);
+      };
+      mod left {
+        host type Token;
+      };
+    };
+  };
 }
+
 v(2) {
-  nonbreaking { add {
-    mod right { host type Token; };
-    mod api {
-      import right {type Token};
-      host fn consume_right(value: Token) -> .;
-    }
-  } }
+  breaking {
+    add {
+      mod api {
+        import right { type Token };
+        host fn consume_right(value: Token);
+      };
+      mod right {
+        host type Token;
+      };
+    };
+  };
 }
 "#,
         );
@@ -2668,8 +2961,8 @@ v(2) {
             assert_eq!(replayed.current.items.len(), count);
             assert_eq!(
                 super::super::validate::take_epoch_module_declaration_visits(),
-                2 * count,
-                "pre-removal and post-removal validation each traverse the epoch once"
+                count,
+                "an epoch with no retired declarations needs only the live traversal"
             );
             let work = super::super::validate::take_last_canonicalization_work();
             assert_eq!(work.package_items, count);
@@ -2678,19 +2971,49 @@ v(2) {
     }
 
     #[test]
+    fn displaced_functions_share_their_type_closure() {
+        use std::fmt::Write as _;
+        let mut additions = String::from("pub type T = .; ");
+        let mut modifications = String::new();
+        for i in 0..16 {
+            writeln!(additions, "pub fn f{i}(x: T);").unwrap();
+            writeln!(modifications, "pub pure fn f{i}(x: T);").unwrap();
+        }
+        let source = format!(
+            "sig app v(2); v(1) {{ nonbreaking {{
+          add {{ mod api {{ {additions} }} }};
+          modify {{ mod api {{ {modifications} }} }}
+        }} }}"
+        );
+        super::super::validate::take_epoch_module_declaration_visits();
+        replay_src(&source);
+        assert_eq!(
+            super::super::validate::take_epoch_module_declaration_visits(),
+            2 * 17
+        );
+    }
+
+    #[test]
     fn fresh_canonicalization_slice_contains_each_referenced_import() {
         replay_src(
             r#"sig app v(1);
+
 v(1) {
+  breaking {
+    add {
+      mod dep {
+        host type Raw;
+      };
+    };
+  };
   nonbreaking {
     add {
-      mod dep { host type Raw; };
       mod api {
         import dep as d;
         pub type Wrapped = d.Raw;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 "#,
         );
@@ -2703,19 +3026,24 @@ v(1) {
     fn fresh_canonicalization_slice_routes_imported_module_type_paths() {
         let replayed = replay_src(
             r#"sig app v(1);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
-      mod provider { host type Tag; };
-      mod foo/bar { host type Tag; };
       mod api {
-        import provider as provider;
         import foo/bar as nested;
-        host fn consume_shallow(value: provider.Tag) -> .;
-        host fn consume_nested(value: nested.Tag) -> .;
-      }
-    }
-  }
+        import provider as provider;
+        host fn consume_nested(value: nested.Tag);
+        host fn consume_shallow(value: provider.Tag);
+      };
+      mod foo/bar {
+        host type Tag;
+      };
+      mod provider {
+        host type Tag;
+      };
+    };
+  };
 }
 "#,
         );
@@ -2739,17 +3067,22 @@ v(1) {
     fn fresh_canonicalization_slice_prefers_a_two_segment_import_alias() {
         let replayed = replay_src(
             r#"sig app v(1);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
-      mod imported { host type Tag; };
-      mod shadow { host type Tag; };
       mod api {
         import imported as shadow;
-        host fn consume(value: shadow.Tag) -> .;
-      }
-    }
-  }
+        host fn consume(value: shadow.Tag);
+      };
+      mod imported {
+        host type Tag;
+      };
+      mod shadow {
+        host type Tag;
+      };
+    };
+  };
 }
 "#,
         );
@@ -2955,31 +3288,42 @@ v(2) {
     }
 
     #[test]
-    fn one_context_can_drive_mixed_recursive_member_modifications() {
+    fn one_context_can_drive_two_breaking_recursive_member_modifications() {
         let r = replay_src(
             r#"sig app v(2);
+
 v(1) {
   with {
     mod api {
       rec {
         pub type A = B;
-        pub type { B : A { pub mk; pub get; }; };
-      }
-    }
+        pub type { B: A { pub mk; pub get } };
+      };
+    };
   };
-  nonbreaking { add { api.A; api.B; } }
+  nonbreaking {
+    add {
+      api.A;
+      api.B;
+    };
+  };
 }
+
 v(2) {
   with {
     mod api {
       rec {
         pub type A = . | B;
-        pub type { B : . | A { pub mk; pub get; }; };
-      }
-    }
+        pub type { B: . | A { pub mk; pub get } };
+      };
+    };
   };
-  breaking { modify { api.A; } };
-  nonbreaking { modify { api.B; } }
+  breaking {
+    modify {
+      api.A;
+      api.B;
+    };
+  };
 }
 "#,
         );
@@ -2996,6 +3340,32 @@ v(2) {
         assert!(Arc::ptr_eq(
             a.recursive_context.as_ref().expect("A context"),
             b.recursive_context.as_ref().expect("B context"),
+        ));
+    }
+
+    #[test]
+    fn a_recursive_group_can_mix_a_breaking_edit_and_a_compatible_addition() {
+        let replayed = replay_src(
+            "sig app v(2);
+v(1) { nonbreaking { add { mod api { pub type A = .; } } } }
+v(2) {
+  with {
+    mod api {
+      rec {
+        pub type A = B;
+        pub type { B : . | A { pub mk; pub get; }; };
+      }
+    }
+  };
+  breaking { modify { api.A; } };
+  nonbreaking { add { api.B; } }
+}",
+        );
+        let a = live_frozen_item(&replayed, "api", "A");
+        let b = live_frozen_item(&replayed, "api", "B");
+        assert!(Arc::ptr_eq(
+            a.recursive_context.as_ref().unwrap(),
+            b.recursive_context.as_ref().unwrap()
         ));
     }
 
@@ -3137,15 +3507,22 @@ v(1) {
     fn add_makes_present() {
         let r = replay_src(
             "sig app v(1);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(i32);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn f(x: H) -> H;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 ",
         );
@@ -3255,24 +3632,32 @@ v(1) {
         // current interface carries the modified shape.
         let r = replay_src(
             "sig app v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(i32);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn f(x: H) -> H;
-      }
-    }
-  }
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
     modify {
       mod api {
         pub fn f() -> H;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 ",
         );
@@ -3280,15 +3665,22 @@ v(2) {
         // confirm the v(2) modify reshaped it.
         let original = replay_src(
             "sig app v(1);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(i32);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn f(x: H) -> H;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 ",
         );
@@ -3324,7 +3716,7 @@ v(1) {
         let r = replay_src(
             "sig app v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(i32);
@@ -3435,33 +3827,40 @@ v(3) {
         // one `f` carrying its LAST frozen (modified) shape.
         let r = replay_src(
             "sig app v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type H role(i32);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub fn f(x: H) -> H;
-      }
-    }
-  }
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
     modify {
       mod api {
         pub fn f() -> H;
-      }
-    }
-  }
+      };
+    };
+  };
 }
+
 v(3) {
   breaking {
     remove {
-
-        api.f;
-
-    }
-  }
+      api.f;
+    };
+  };
 }
 ",
         );
@@ -3622,7 +4021,7 @@ v(1) {
 v(1) { nonbreaking { add { mod api { pub fn serve() -> .; } } } }
 v(2) { breaking { remove { api.serve; } } }
 v(3) { nonbreaking { add { mod api { pub fn serve() -> .; } } } }
-v(4) { breaking { modify { mod api { pub fn serve(value: .) -> .; } } } }
+v(4) { nonbreaking { modify { mod api { pub fn serve(value: .) -> .; } } } }
 v(5) { breaking { remove { api.serve; } } }
 "#,
         );
@@ -3648,7 +4047,7 @@ v(5) { breaking { remove { api.serve; } } }
         let r = replay_src(
             "sig app v(2);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn f() -> .;
@@ -3690,7 +4089,7 @@ v(2) {
         let r = replay_src(
             "sig app v(3);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn f() -> .;
@@ -3732,7 +4131,7 @@ v(3) {
         let replayed = replay_src(
             "sig app v(3);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn f() -> .;
@@ -3815,7 +4214,7 @@ v(2) {
         let replayed = replay_src(
             "sig app v(3);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn f() -> .;
@@ -3863,7 +4262,7 @@ v(3) {
         let replayed = replay_src(
             "sig app v(4);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn f() -> .;
@@ -3920,7 +4319,7 @@ v(4) {
         let replayed = replay_src(
             "sig app v(4);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn f() -> .;
@@ -3938,7 +4337,7 @@ v(2) {
   }
 }
 v(3) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host fn f(x: .) -> .;
@@ -3975,22 +4374,25 @@ v(4) {
     fn host_root_freezes_types_across_one_versions_partition_and_item_order() {
         let replayed = replay_src(
             "sig app v(1);
+
 v(1) {
   breaking {
     add {
       mod api {
-        host fn consume(x: Wrapped) -> .;
-      }
-    }
+        host fn consume(x: Wrapped);
+      };
+      mod api {
+        host type Raw;
+      };
+    };
   };
   nonbreaking {
     add {
       mod api {
         type Wrapped = Raw;
-        host type Raw;
-      }
-    }
-  }
+      };
+    };
+  };
 }
 ",
         );
@@ -4011,7 +4413,7 @@ v(1) {
         let replayed = replay_src(
             "sig app v(1);
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Left;
@@ -4041,21 +4443,22 @@ v(1) {
     fn sealed_add_then_remove_keeps_the_roots_type_origin() {
         let replayed = replay_src(
             "sig app v(1);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Raw;
-        host fn f(x: Raw) -> .;
-      }
+        host fn f(x: Raw);
+      };
     };
+  };
+  nonbreaking {
     remove {
-
-        api.Raw;
-        api.f;
-
-    }
-  }
+      api.Raw;
+      api.f;
+    };
+  };
 }
 ",
         );
@@ -4079,22 +4482,27 @@ v(1) {
     fn frozen_closure_keeps_each_declarations_own_imports() {
         let replayed = replay_src(
             "sig app v(1);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
+      mod api {
+        import aliases { type Wrapped };
+        host fn consume(x: Wrapped);
+      };
       mod raw {
         host type Raw;
       };
+    };
+  };
+  nonbreaking {
+    add {
       mod aliases {
-        import raw {type Raw};
+        import raw { type Raw };
         type Wrapped = Raw;
       };
-      mod api {
-        import aliases {type Wrapped};
-        host fn consume(x: Wrapped) -> .;
-      }
-    }
-  }
+    };
+  };
 }
 ",
         );
@@ -4120,16 +4528,17 @@ v(1) {
     fn nested_callback_and_return_types_stay_in_one_root_closure() {
         let replayed = replay_src(
             "sig app v(1);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Input;
         host type Output;
-        host fn register(cb: (Input) -> Output) -> (Output) -> Input;
-      }
-    }
-  }
+        host fn register(cb: Input -> Output) -> Output -> Input;
+      };
+    };
+  };
 }
 ",
         );
@@ -4145,30 +4554,38 @@ v(1) {
     fn removed_root_keeps_its_historical_alias_generation() {
         let replayed = replay_src(
             "sig app v(2);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Raw;
+        host fn consume(x: Wrapped);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         type Wrapped = Raw;
-        host fn consume(x: Wrapped) -> .;
-      }
-    }
-  }
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
     modify {
       mod api {
-        type { Wrapped : Raw { pub mk; pub get; }; };
-      }
+        pub type { Wrapped: Raw { pub mk; pub get } };
+      };
     };
+  };
+  nonbreaking {
     remove {
-
-        api.consume;
-
-    }
-  }
+      api.consume;
+    };
+  };
 }
 ",
         );
@@ -4258,25 +4675,30 @@ v(1) {
     fn newtype_is_a_nominal_boundary_for_alias_recursion() {
         let replayed = replay_src(
             "sig app v(1);
+
 v(1) {
   with {
     mod api {
       rec {
         pub type A = N;
-        pub type { N : (A & Payload) { pub mk; pub get; }; };
-      }
-    }
+        pub type { N: A & Payload { pub mk; pub get } };
+      };
+    };
   };
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Payload;
-        host fn f(x: A) -> .;
+        host fn f(x: A);
       };
+    };
+  };
+  nonbreaking {
+    add {
       api.A;
       api.N;
-    }
-  }
+    };
+  };
 }
 ",
         );

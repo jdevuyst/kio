@@ -1,10 +1,21 @@
 sig realpack v(5);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod old {
         host type Cell[A];
+        host fn archive() -> Contact[.];
+        host fn choose() -> Choice;
+        host fn ledger() -> Ledger;
+        host fn lookup() -> Contact[.];
+        host fn tagged() -> Contact[Email];
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod old {
         pub type Choice = Record | Missing;
         pub type Contact[T] = Name & T;
         pub type { Email: . { pub mk; pub get } };
@@ -14,16 +25,11 @@ v(1) {
         pub type { Name: . { pub mk; pub get } };
         pub type Record = Name & .;
         pub type { Second: . { pub mk; pub get } };
-        host fn archive() -> Contact[.];
         pub fn boxed(value: Cell[Contact[.]]) -> Cell[Contact[.]];
-        host fn choose() -> Choice;
         pub fn choose_contact() -> Choice;
         pub fn find() -> Contact[.];
         pub fn find_tagged() -> Contact[Email];
-        host fn ledger() -> Ledger;
-        host fn lookup() -> Contact[.];
         pub fn send_to(label: Contact[.], notify: Contact[.] -> Contact[.]) -> Contact[.];
-        host fn tagged() -> Contact[Email];
       };
     };
   };

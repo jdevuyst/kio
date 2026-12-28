@@ -21,11 +21,11 @@ use std::fmt::Write as _;
 use crate::ast::Routed;
 use crate::backends::boundary_facade::{
     BoundaryCallableHeadStage, BoundaryCallablePlan, BoundaryFacadePlan, BoundaryFacadeSiteId,
-    BoundaryFacadeSiteOwner, BoundaryFacadeSupportOrigin, BoundaryHostBindingOrigin,
-    BoundaryNewtypePayloadPlan, BoundaryNewtypeSurface, BoundaryNominalDeclaration,
-    BoundaryNominalDependencies, BoundaryNominalTypeParam, BoundaryPublicNewtypeInventoryEntry,
-    CallableExecutionStage, CallableSourceParamAdapter, CallableValueStageLayout, FacadeBinderId,
-    FacadeKind, FacadeShellId, FacadeUse, FacadeUseId, PreparedBoundaryCallableOriginRef,
+    BoundaryFacadeSiteOwner, BoundaryFacadeSupportOrigin, BoundaryNewtypePayloadPlan,
+    BoundaryNewtypeSurface, BoundaryNominalDeclaration, BoundaryNominalDependencies,
+    BoundaryNominalTypeParam, BoundaryPublicNewtypeInventoryEntry, CallableExecutionStage,
+    CallableSourceParamAdapter, CallableValueStageLayout, FacadeBinderId, FacadeKind,
+    FacadeShellId, FacadeUse, FacadeUseId, PreparedBoundaryCallableOriginRef,
     PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
 use crate::backends::public_names::{
@@ -71,17 +71,6 @@ mod runtime_tests {
             .unwrap()
             .0;
         assert!(host.contains("productSlots("));
-    }
-}
-
-fn java_site_support_origin(site: PreparedBoundaryCallableSite<'_>) -> BoundaryFacadeSupportOrigin {
-    match site.origin() {
-        PreparedBoundaryCallableOriginRef::Live(_) => BoundaryFacadeSupportOrigin::Live,
-        PreparedBoundaryCallableOriginRef::Retained(metadata) => {
-            BoundaryFacadeSupportOrigin::Retained {
-                removed_at_version: metadata.removed_at_version(),
-            }
-        }
     }
 }
 
@@ -2453,7 +2442,7 @@ fn render_shapes_java(
             render_argument_class(
                 &mut out,
                 parameters.wide.as_ref().expect("wide method"),
-                java_site_support_origin(site),
+                site.support_origin(),
             );
         }
     }
@@ -2525,7 +2514,7 @@ fn render_prepared_forall_interfaces(
                             site,
                             site.plan().facade(),
                             *slot,
-                            java_site_support_origin(site),
+                            site.support_origin(),
                             shapes,
                         )?;
                     }
@@ -2537,7 +2526,7 @@ fn render_prepared_forall_interfaces(
             site,
             site.plan().facade(),
             site.plan().entry().returned,
-            java_site_support_origin(site),
+            site.support_origin(),
             shapes,
         )?;
     }
@@ -3113,12 +3102,7 @@ fn render_nominal_constructor_markers(
     shapes: &JavaShapes<'_>,
 ) -> Result<(), EmitError> {
     for binding in prepared.host_bindings() {
-        let origin = match binding.origin() {
-            BoundaryHostBindingOrigin::Live => BoundaryFacadeSupportOrigin::Live,
-            BoundaryHostBindingOrigin::Retained { removed_at_version } => {
-                BoundaryFacadeSupportOrigin::Retained { removed_at_version }
-            }
-        };
+        let origin = BoundaryFacadeSupportOrigin::from(binding.origin());
         render_nominal_constructor_marker(
             shapes,
             tree,
@@ -4774,26 +4758,32 @@ fn hidden() -> . { () }"],
         let emitted = lower_with_sig(
             &package,
             "sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Gone role(i32);
         host fn archived(value: Gone) -> Gone;
-        pub fn unit() -> .;
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub fn unit();
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.archived;
-        api.Gone;
-
-    }
-  }
+      api.Gone;
+      api.archived;
+    };
+  };
 }
 ",
         );
@@ -4847,26 +4837,36 @@ v(2) {
         let emitted = lower_with_sig(
             &package,
             "sig pkg v(3);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn archived(value: Token[.]);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Token[A]: A { pub mk; get; }; };
-        host fn archived(value: Token[.]) -> .;
-        pub fn unit() -> .;
-      }
-    }
-  }
+        pub type { Token[A]: A { pub mk; get } };
+        pub fn unit();
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Token;
-        api.archived;
-
-    }
-  }
+      api.archived;
+    };
+  };
 }
 ",
         );
@@ -4903,45 +4903,56 @@ v(2) {
         let emitted = lower_with_sig(
             &package,
             "sig pkg v(4);
+
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host fn first(value: Box[.]);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type { Box[A]: [T] T -> A { pub mk; pub get; }; };
-        host fn first(value: Box[.]) -> .;
-        pub fn unit() -> .;
-      }
-    }
-  }
+        pub type { Box[A]: [T] T -> A { pub mk; pub get } };
+        pub fn unit();
+      };
+    };
+  };
 }
+
 v(2) {
   breaking {
     add {
       mod api {
-        host fn second(value: Box[.]) -> .;
-      }
+        host fn second(value: Box[.]);
+      };
     };
+  };
+  nonbreaking {
     modify {
       mod api {
-        type { Box[A]: [T] T -> A { pub mk; pub get; }; };
-      }
+        pub type { Box[A]: [T] T -> A { pub mk; pub get } };
+      };
     };
     remove {
-
-        api.first;
-
-    }
-  }
+      api.first;
+    };
+  };
 }
+
 v(3) {
+  breaking {
+    remove {
+      api.Box;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.Box;
-        api.second;
-
-    }
-  }
+      api.second;
+    };
+  };
 }
 ",
         );
@@ -4982,26 +4993,32 @@ v(3) {
         let emitted = lower_with_sig(
             &package,
             "sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Gone role(i32);
         host fn archived(value: Gone) -> Gone;
-        pub fn unit() -> .;
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub fn unit();
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.archived;
-        api.Gone;
-
-    }
-  }
+      api.Gone;
+      api.archived;
+    };
+  };
 }
 ",
         );
@@ -5041,11 +5058,17 @@ v(2) {
                 let signature = format!(
                     "sig pkg v(3);
 v(1) {{
-  nonbreaking {{
+  breaking {{
     add {{
       mod api {{
         host type Gone role(str);
         host fn archived({parameters}) -> .;
+      }}
+    }}
+  }};
+  nonbreaking {{
+    add {{
+      mod api {{
         pub fn unit() -> .;
       }}
     }}
@@ -5124,25 +5147,31 @@ v(2) {{
         let emitted = lower_with_sig(
             &package,
             "sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Str role(str);
-        host fn removed(callback: Str -> .) -> .;
-        pub fn unit() -> .;
-      }
-    }
-  }
+        host fn removed(callback: Str -> .);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub fn unit();
+      };
+    };
+  };
 }
+
 v(2) {
   nonbreaking {
     remove {
-
-        api.removed;
-
-    }
-  }
+      api.removed;
+    };
+  };
 }
 ",
         );
@@ -5167,28 +5196,38 @@ v(2) {
         let emitted = lower_with_sig(
             &package,
             "sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type I32 role(i32);
-        type { Token: I32 { pub mk; pub get; }; };
-        host fn old(value: Token) -> .;
-        pub fn unit() -> .;
-      }
-    }
-  }
+        host fn old(value: Token);
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Token: I32 { pub mk; pub get } };
+        pub fn unit();
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Token;
+    };
+  };
   nonbreaking {
     remove {
-
-        api.I32;
-        api.Token;
-        api.old;
-
-    }
-  }
+      api.I32;
+      api.old;
+    };
+  };
 }
 ",
         );
@@ -5290,7 +5329,7 @@ v(2) {
         );
         let emitted = lower_with_sig(
             &package,
-            "sig pkg v(3); v(1) { nonbreaking { add { mod api { host type A; host type B; host fn archived(pair: A & B) -> A; pub fn unit() -> .; } } } } v(2) { nonbreaking { remove {  api.archived;  } } }",
+            "sig pkg v(3); v(1) { breaking { add { mod api { host type A; host type B; host fn archived(pair: A & B) -> A; }; }; }; nonbreaking { add { mod api { pub fn unit(); }; }; }; } v(2) { nonbreaking { remove { api.archived; }; }; }",
         );
         assert!(
             emitted

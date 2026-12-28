@@ -58,6 +58,32 @@ in the host language. The comparisons below explain which constraints
 apply to the supported language versions, which alternatives were tried
 and what would make a simpler interface possible.
 
+### Haskell deprecation warnings in generated modules
+
+A removed host method may still take a retired type. An older host
+can implement the method, so its signature has to name that type.
+GHC warns when a module uses a deprecated type from another module,
+even in the signature of a deprecated method. With
+`-Werror=deprecations`, the library itself can fail to compile before
+GHC reaches the application.
+
+For `ghc9_10`, Kio keeps the public deprecation notices and adds
+`{-# OPTIONS_GHC -Wno-deprecations #-}` only to generated modules
+that need to refer to a retired type. This silences every deprecation
+in each such module. The [GHC 9.10.3](https://downloads.haskell.org/ghc/9.10.3/docs/users_guide/exts/pragmas.html#warning-and-deprecated-pragmas)
+and [9.14.2](https://downloads.haskell.org/ghc/9.14.2/docs/users_guide/exts/pragmas.html#warning-and-deprecated-pragmas)
+manuals describe the same restriction on `DEPRECATED`. It has no
+custom warning category. A way to exempt individual references
+would let Kio narrow the suppression.
+
+The [host type example](../test-data/emissions/haskell/deprecated_host_type_compatibility)
+compiles the generated library and a current client with deprecations
+treated as errors. The older client names the retired class, associated
+type and input alias and calls the old method. GHC must warn about all four.
+The [nominal type example](../test-data/emissions/haskell/history_nominal_row)
+checks the same library build when the package defines the type. It also
+checks that GHC warns about the old owner’s `Types` class.
+
 ### Rust: the never type in public facades
 
 Rust 1.85 allowed `!` as a return type but did not allow it in generic
@@ -259,7 +285,8 @@ combinations.
 | Backend | Occurrence | Applicability | Conformance | Evidence |
 | --- | --- | --- | --- | --- |
 | JS | live callable sites | applies | conforms — current declarations build the facade and host dispatch | complete workflow — both shared all-backend facade workflows |
-| JS | removed host function | not applicable — no frozen declaration is preserved | not applicable — incompatible retained epochs likewise create no generated JS surface | predicate proof — current-only host scan; [`deprecated_host_fn_removal`](../test-data/emissions/js/deprecated_host_fn_removal/) asserts the removed property is absent and the live property remains |
+| JS | lookup and dispatch of a removed host function | current functions only | the factory never reads or calls the old property | [Removed method](../test-data/emissions/js/deprecated_host_fn_removal/) checks that the old property is absent and the current one remains. |
+| JS | tuple width of at least three used only by a retained signature | applies | both tuple helpers carry `@deprecated`. A live use keeps them current. | [Tuple helpers](../test-data/emissions/ts/deprecated_host_fn_shape/) checks `asTuple3` and `fromTuple3` in the JS module and its TypeScript declarations. |
 | TypeScript | live callable sites | applies | conforms — the `.d.ts` and shared JS runtime use the current interface | complete workflow — both shared all-backend workflows through the typed facade |
 | TypeScript | retained removed host function | applies | conforms with the published incompatible-epoch source-edit caveat — the `.d.ts` keeps each representable exact callable as an optional deprecated property with a visibly deprecated transitive type closure; incompatible same-identity epochs are omitted, while the shared JS runtime stays current-only | complete workflow — [`deprecated_host_fn_source_compatibility`](../test-data/emissions/ts/deprecated_host_fn_source_compatibility/) type-checks unchanged and current-only hosts under `--strict`; [`deprecated_host_fn_shape`](../test-data/emissions/ts/deprecated_host_fn_shape/) checks markers, optionality, transitive support, and runtime inertness; the shared incompatible-epoch witness checks complete root and closure omission |
 | Python | live callable sites | applies | conforms — current declarations build namespace entries and validation | complete workflow — both shared all-backend facade workflows |
@@ -273,7 +300,7 @@ combinations.
 | Swift | live callable sites | applies | conforms — the current protocol supplies package dispatch | complete workflow — both shared all-backend facade workflows |
 | Swift | retained removed host function and dependencies | applies | conforms with the published incompatible-epoch source-edit caveat — every representable protocol requirement has a deprecated trapping default, removed host types have deprecated concrete defaults, every emitted transitive declaration is deprecated, incompatible epochs omit affected roots/types, and adapters/dispatch remain live-only | complete workflow — focused emitter units and [`deprecated_host_fn_type_compatibility`](../test-data/emissions/swift/deprecated_host_fn_type_compatibility/) check old/current host compilation, markers, defaults, live dominance, and runtime inertness. [`retained_product_alias_history`](../test-data/emissions/swift/retained_product_alias_history/) checks native warnings for retired tuple and named operations alongside a warning-free current caller |
 | Haskell | live callable sites | applies | conforms — the package calls live methods of the owner classes | complete workflow — both shared all-backend facade workflows |
-| Haskell | removed host function and retained host type | applies | conforms — representable removed methods and associated families are deprecated and have defaults. Incompatible epochs omit the affected declarations. | [Grouped arguments](../test-data/emissions/haskell/head_domain_views/) checks the old input pattern and a current instance that omits the method. [Associated types](../test-data/emissions/haskell/deprecated_host_type_compatibility/) checks the old equation's warning and compiles a current instance without the equation under `-Werror=deprecations`. |
+| Haskell | removed host function and retained host type | applies | representable removed methods and families are deprecated and have defaults. GHC also warns on classes and views used only for removed declarations. | [Grouped arguments](../test-data/emissions/haskell/head_domain_views/) distinguishes a retired pattern from a live class. [Associated types](../test-data/emissions/haskell/deprecated_host_type_compatibility/) checks a current instance and a retired class. [Reintroduction](../test-data/emissions/haskell/history_host_view_reintroduction/) treats warnings on a restored view as errors. |
 
 Normative policy lives in the shared facade-topology and deprecated-item
 headings; each backend page references them and records only its host

@@ -16,6 +16,12 @@ v(1) {
 v(2) {
   ;
   nonbreaking {
+    add {
+      ; api.Fresh // reference tail
+      ; // add close
+    }
+  };
+  breaking {
     remove {
 
         ; api.Gone // removed tail
@@ -27,12 +33,6 @@ v(2) {
         pub type Old = !;
       }
     };
-    add {
-      ; api.Fresh // reference tail
-      ; // add close
-    }
-  };
-  breaking {
     add {
       mod api {
         host type H;

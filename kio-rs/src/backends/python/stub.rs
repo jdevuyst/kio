@@ -6026,7 +6026,7 @@ v(3) { breaking { remove { api.return_; } } }";
             "bridge { api; later; }",
         );
         let signature = "sig greeter v(3);
-v(1) { nonbreaking { add { mod api { host fn apply(callback: [T] T -> T) -> .; } } } }
+v(1) { breaking { add { mod api { host fn apply(callback: [T] T -> T) -> .; } } } }
 v(2) { nonbreaking { add { mod later { pub type Apply_callback = [T] T -> .; } } } }";
         let (runtime, stubs) =
             super::super::emit::lower_package_with_changelog(&package, "app", signature)
@@ -6238,30 +6238,39 @@ v(3) { nonbreaking { remove { api.users; } } }";
         );
         let signature = crate::pass::parser::parse_signature_file(
             r#"sig pkg v(3);
+
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Retired role(i32);
         host type Retired_box[A];
-        type { Retired_token[A]: A {
-          pub mk;
-          get;
-        }; };
         host fn old(value: Retired & Retired_box[Retired_token[.]]) -> Retired;
-      }
-    }
-  }
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Retired_token[A]: A { pub mk; get } };
+      };
+    };
+  };
 }
+
 v(2) {
+  breaking {
+    remove {
+      api.Retired_token;
+    };
+  };
   nonbreaking {
     remove {
       api.Retired;
       api.Retired_box;
-      api.Retired_token;
       api.old;
-    }
-  }
+    };
+  };
 }
 "#,
             None,

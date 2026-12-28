@@ -1,10 +1,16 @@
 sig nominal_constructor_history v(3);
 
 v(1) {
-  nonbreaking {
+  breaking {
     add {
       mod api {
         host type Box[T];
+      };
+    };
+  };
+  nonbreaking {
+    add {
+      mod api {
         pub type { Wrap[A]: A { pub mk; pub get } };
         pub fn echo[A](value: Wrap[A]) -> Wrap[A];
       };

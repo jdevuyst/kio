@@ -117,6 +117,23 @@ pub(crate) struct HaskellHostType {
     pub origin: BoundaryHostBindingOrigin,
 }
 
+impl HaskellHostType {
+    /// Applying the associated type family to the host already saturates it.
+    /// The Kio parameters belong to its result kind, so a constructor such as
+    /// `Box h` can be passed to another type before receiving an element type.
+    pub(super) fn family_head(&self, supplied: usize) -> Result<String, EmitError> {
+        if supplied > self.type_params.len() {
+            return Err(EmitError::unsupported(format!(
+                "Haskell emitter: host type `{}/{}` reached code generation with {supplied} argument(s), expected at most {}",
+                self.module_path,
+                self.source_name,
+                self.type_params.len()
+            )));
+        }
+        Ok(format!("{} h", self.assoc_name))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExactHostConstraint {
     Integral,
@@ -183,7 +200,9 @@ impl HaskellHostTypes {
         let mut scopes = BTreeMap::new();
         for (path, entry) in package.modules() {
             let mut scope = BTreeMap::new();
-            for binding in by_key.values().filter(|b| b.module_path == path) {
+            for binding in by_key.values().filter(|b| {
+                b.module_path == path && matches!(b.origin, BoundaryHostBindingOrigin::Live)
+            }) {
                 scope.insert(
                     binding.source_name.clone(),
                     host_type_key(&binding.module_path, &binding.source_name),
@@ -202,7 +221,9 @@ impl HaskellHostTypes {
                             continue;
                         };
                         let local = item.as_local_name().expect("named import has a local name");
-                        if by_key.contains_key(&host_type_key(&from_path, leaf))
+                        if by_key
+                            .get(&host_type_key(&from_path, leaf))
+                            .is_some_and(|b| matches!(b.origin, BoundaryHostBindingOrigin::Live))
                             && !scope.contains_key(local)
                         {
                             scope.insert(local.to_owned(), host_type_key(&from_path, leaf));
@@ -233,26 +254,33 @@ impl HaskellHostTypes {
         ty: &Type<Routed>,
         referring_module: Option<&str>,
     ) -> Option<&HaskellHostType> {
+        self.resolve_for(ty, referring_module, super::native::TypeUse::Boundary)
+    }
+
+    pub(super) fn resolve_for(
+        &self,
+        ty: &Type<Routed>,
+        referring_module: Option<&str>,
+        usage: super::native::TypeUse,
+    ) -> Option<&HaskellHostType> {
         let Type::Path { segments, .. } = ty else {
             return None;
         };
         let (leaf, prefix) = segments.split_last()?;
-        let key = if prefix.is_empty() {
-            let module = referring_module?;
-            let key = self
-                .scopes
-                .get(module)
-                .and_then(|scope| scope.get(leaf.as_str()))?;
-            key.clone()
-        } else {
-            let module = prefix
-                .iter()
-                .map(|segment| segment.as_str().to_owned())
-                .collect::<Vec<_>>()
-                .join("/");
-            host_type_key(&module, leaf.as_str())
-        };
-        self.by_key.get(&key)
+        if prefix.is_empty() {
+            let key = self.scopes.get(referring_module?)?.get(leaf.as_str())?;
+            return self.by_key.get(key);
+        }
+        let module = prefix
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("/");
+        let key = host_type_key(&module, leaf.as_str());
+        self.by_key.get(&key).filter(|binding| {
+            usage == super::native::TypeUse::Boundary
+                || matches!(binding.origin, BoundaryHostBindingOrigin::Live)
+        })
     }
 }
 
@@ -441,6 +469,7 @@ impl<'p> HaskellShapes<'p> {
                 package
                     .package_file()
                     .map(|file| (names.ns.as_str(), file.package_name.as_str())),
+                super::native::TypeUse::Boundary,
             ),
             resolution: NewtypeResolution::build(package),
             structural_names: names.structural_names.clone(),
@@ -593,16 +622,7 @@ impl<'p> HaskellShapes<'p> {
                 {
                     Some(haskell_type_var(name.as_str()))
                 } else if let Some(binding) = self.host_types.resolve(ty, module) {
-                    if args.len() != binding.type_params.len() {
-                        return Err(EmitError::unsupported(format!(
-                            "Haskell emitter: host type `{}/{}` reached code generation with {} argument(s), expected {}",
-                            binding.module_path,
-                            binding.source_name,
-                            args.len(),
-                            binding.type_params.len()
-                        )));
-                    }
-                    Some(format!("{} h", binding.assoc_name))
+                    Some(binding.family_head(args.len())?)
                 } else {
                     None
                 };
@@ -649,24 +669,10 @@ impl<'p> HaskellShapes<'p> {
         scope: &[TypeParam],
         module: Option<&str>,
     ) -> Option<(Type<Routed>, String)> {
-        if let Some((declaration, owner)) =
-            resolve_newtype_in(ty, self.package, &self.resolution, module)
-        {
-            if self.has_nominal_boundary_carrier(ty, module) {
-                return None;
-            }
-            let bound = scope.iter().map(|param| param.name.clone()).collect();
-            let payload = instantiate_newtype_payload_in(
-                declaration,
-                ty,
-                self.package,
-                &owner,
-                module,
-                &bound,
-            )?;
-            return Some((payload, owner));
+        if self.is_host_type_in(ty, module) {
+            return None;
         }
-        None
+        self.native_types.path_expansion_in(ty, scope, module)
     }
 
     fn applied_alias(&self, alias: &str, ty: &Type<Routed>, scope: &[TypeParam]) -> String {
@@ -680,6 +686,17 @@ impl<'p> HaskellShapes<'p> {
 
     pub(crate) fn scoped_binders(&self, ty: &Type<Routed>, scope: &[TypeParam]) -> Vec<TypeParam> {
         scoped_shape_binders(ty, scope)
+    }
+
+    /// Prepared signatures qualify nominal names. Bare names here are bound
+    /// parameters, even if they share a spelling with a removed declaration.
+    pub(super) fn mentions_retired_type(&self, ty: &Type<Routed>) -> bool {
+        super::emit::type_contains(ty, &|node| {
+            self.native_types.retained_kind(node).is_some()
+                || self.host_types.resolve(node, None).is_some_and(|binding| {
+                    matches!(binding.origin, BoundaryHostBindingOrigin::Retained { .. })
+                })
+        })
     }
 
     /// Whether `ty` names one exact host declaration in `module`'s scope.
@@ -710,6 +727,9 @@ impl<'p> HaskellShapes<'p> {
             && let Some(param) = scope.iter().rev().find(|param| param.name == name.as_str())
         {
             return Some(param.effective_kind());
+        }
+        if let Some(kind) = self.native_types.retained_kind(ty) {
+            return Some(kind.clone());
         }
         if let Some(binding) = self.host_types.resolve(ty, module) {
             return Some(constructor_kind(&binding.type_params));
@@ -846,6 +866,7 @@ impl<'p> HaskellShapes<'p> {
             return Ok(rendered);
         }
         if let Type::Path { args, .. } = ty
+            && !self.is_host_type_in(ty, module)
             && let Some((declaration, owner)) =
                 resolve_newtype_in(ty, self.package, &self.resolution, module)
             && self.has_nominal_boundary_carrier(ty, module)
@@ -918,16 +939,7 @@ impl<'p> HaskellShapes<'p> {
             }
             Type::Path { args, .. } => {
                 if let Some(binding) = self.host_types.resolve(ty, module) {
-                    if args.len() != binding.type_params.len() {
-                        return Err(EmitError::unsupported(format!(
-                            "Haskell emitter: host type `{}/{}` reached code generation with {} argument(s), expected {}",
-                            binding.module_path,
-                            binding.source_name,
-                            args.len(),
-                            binding.type_params.len()
-                        )));
-                    }
-                    let mut rendered = format!("{} h", binding.assoc_name);
+                    let mut rendered = binding.family_head(args.len())?;
                     for arg in args {
                         rendered.push(' ');
                         rendered.push_str(&super::native::paren_ty(

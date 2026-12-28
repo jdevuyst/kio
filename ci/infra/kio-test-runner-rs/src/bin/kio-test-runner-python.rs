@@ -706,6 +706,11 @@ def _host_fn(tag, operation, kind, carrier):
         return lambda delta: lambda n: _wrap_int(int(n) + int(delta), 32, True)
     if tag == "box-make":
         return lambda v: _carrier_out(carrier, v)
+    if tag == "choose-right":
+        def choose_right(left, right):
+            _print("choose\n")
+            return right
+        return choose_right
     if tag == "box-get":
         return lambda box: _carrier_in(carrier, box)
     if tag == "apply-poly":
@@ -1319,6 +1324,8 @@ elif PROTOCOL == "opaque-product-roundtrip":
     kio = main.make()
     print_pair(main.direct(kio))
     print_pair(main.relayed(kio))
+    print_pair(main.direct(main.choose(host, kio)))
+    print_pair(main.choose_box(kio, host))
 elif PROTOCOL == "generic-nominal-opaque-roundtrip":
     main = _base("main")
     def print_number(value):
@@ -2000,6 +2007,7 @@ fn python_host_body_descriptor(
         HostFnBodyKind::ScalarIsTrue { .. } => ("scalar-is-true", None, None),
         HostFnBodyKind::MakeToken { .. } => ("make-token", None, None),
         HostFnBodyKind::TokenValue { .. } => ("token-value", None, None),
+        HostFnBodyKind::ChooseRight { .. } => ("choose-right", None, None),
         HostFnBodyKind::BoxGet { .. } => ("box-get", None, None),
         HostFnBodyKind::BoxMake { .. } => ("box-make", None, None),
         HostFnBodyKind::CallStep { .. } => ("call-step", None, None),

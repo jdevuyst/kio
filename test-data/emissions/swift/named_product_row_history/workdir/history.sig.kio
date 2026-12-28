@@ -1,6 +1,13 @@
 sig history v(5);
 
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host type Text role(str);
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
@@ -11,7 +18,6 @@ v(1) {
         pub type { Name: Text { pub mk; pub get } };
         pub type Older[T] = T & Name;
         pub type { Tail: Text { pub mk; pub get } };
-        host type Text role(str);
       };
     };
   };

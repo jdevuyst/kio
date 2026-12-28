@@ -1032,6 +1032,11 @@ fn go_method(
             vec![format!("{qualifier}.Value")],
             go_erased_host_carrier(qualifier, box_type),
         ),
+        HostFnBodyKind::ChooseRight { .. } => go_method_with_types(
+            binding,
+            vec![format!("{qualifier}.Value"); 2],
+            format!("{qualifier}.Value"),
+        ),
         HostFnBodyKind::BoxGet { box_type } => go_method_with_types(
             binding,
             vec![go_erased_host_carrier(qualifier, box_type)],
@@ -1254,6 +1259,7 @@ fn go_canonical_method(
         ),
         HostFnBodyKind::MakeToken { .. }
         | HostFnBodyKind::TokenValue { .. }
+        | HostFnBodyKind::ChooseRight { .. }
         | HostFnBodyKind::BoxGet { .. }
         | HostFnBodyKind::BoxMake { .. }
         | HostFnBodyKind::CallStep { .. }
@@ -1885,6 +1891,12 @@ fn render_export_driver(
     native := {main}.DirectValueTypeArgument1View().Native(kioBoxed.UnsafeNative().(*kioBox).value)
     if native.F0 != 31 || native.F1 != 37 {{ panic("native product extraction changed") }}
     for _, result := range []{pair}{{{main}.Direct(kioBoxed), {main}.Relayed(kioBoxed)}} {{ fmt.Println(result.F0, result.F1) }}
+    view := {main}.DirectValueView()
+    chosen := {main}.Choose[{ns}.BoxIndex](view.Prepare(hostBox), view.Prepare(kioBoxed))
+    fromHost := {main}.Direct(view.Native(chosen.Erase()))
+    fmt.Println(fromHost.F0, fromHost.F1)
+    fromKio := {main}.ChooseBox(kioBoxed, hostBox)
+    fmt.Println(fromKio.F0, fromKio.F1)
 "#
             )
         }
@@ -2139,13 +2151,6 @@ fn render_export_driver(
              \t_ = {visible_comptime_outer}.Get({visible_comptime_outer}.Mk(inner))\n"
             )
         }
-        // `make(String, I32, I32) -> Outer` exported in `testapi/main`,
-        // where the label-minted `Inner` wraps `(I32 & I32)` and `Outer`
-        // wraps `(String & Inner)`. The Go facade instantiates one generic
-        // product shell per nesting level, retaining positional `F<k>` fields
-        // for the plain slots and the bare newtype name for the nested slot.
-        // Read all three leaf slots; the nested named-product return is the
-        // nested-binder regression shape.
         ExportDriver::CompoundInputOnce => {
             let main = module("main");
             let arguments = selection.testapi_arguments(["I32", "String"]);
@@ -2431,6 +2436,7 @@ fn canonical_kind(body: HostFnBodyKind) -> CanonicalKind {
         HostFnBodyKind::ScalarIsTrue { .. } => CanonicalKind::ScalarIsTrue,
         HostFnBodyKind::MakeToken { .. }
         | HostFnBodyKind::TokenValue { .. }
+        | HostFnBodyKind::ChooseRight { .. }
         | HostFnBodyKind::BoxGet { .. }
         | HostFnBodyKind::BoxMake { .. }
         | HostFnBodyKind::CallStep { .. }
@@ -2522,6 +2528,7 @@ fn render_go_body_for_binding(
             "return {}(&kioBox{{value: arg0}})",
             go_parametric_host_from_native(ns, box_type)
         ),
+        HostFnBodyKind::ChooseRight { .. } => "fmt.Println(\"choose\"); return arg1".to_owned(),
         HostFnBodyKind::BoxGet { .. } => "return arg0.UnsafeNative().(*kioBox).value".to_owned(),
         // `make_token(I32) -> Token`: the opaque `Token` erases to `any`,
         // so the token *is* its `I32` payload (boxed to `any` on return).

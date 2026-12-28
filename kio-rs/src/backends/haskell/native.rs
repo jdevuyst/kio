@@ -34,7 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ast::{
-    Expr, FnDef, Item, Newtype, Routed, SignatureGroupRef, SignatureParam, Type, TypeParam,
+    Expr, FnDef, Item, Kind, Newtype, Routed, SignatureGroupRef, SignatureParam, Type, TypeParam,
 };
 use crate::pass::resolve::Package;
 
@@ -47,8 +47,8 @@ use super::naming::{BoundaryId, BoundaryStep};
 use super::reconstruct::TypeRecon;
 use super::skin::instantiate_newtype_payload_in;
 use crate::backends::boundary_facade::{
-    BoundaryFacadeSiteOwner, BoundaryNewtypeSurface, CallableSourceParamAdapter,
-    CallableValueStageLayout,
+    BoundaryFacadeSiteOwner, BoundaryFacadeSupportOrigin, BoundaryNewtypeSurface,
+    CallableSourceParamAdapter, CallableValueStageLayout,
 };
 use crate::backends::skin::FfiDir;
 
@@ -318,10 +318,17 @@ pub struct NativeHostMethod {
     pub class_ty: String,
     /// Documentation rendered for a class method.
     pub doc: String,
-    /// Signature version at which this compatibility-only method was removed.
-    pub removed_at: Option<u32>,
+    /// The method and its declaration-local views share one origin.
+    pub(super) origin: BoundaryFacadeSupportOrigin,
     /// The existing documented field declaration.
     pub field: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NominalVisibility {
+    Private,
+    Public,
+    Retained,
 }
 
 /// A real nominal head and the helpers that may depend on the package handle.
@@ -330,21 +337,41 @@ pub struct NativeNominal {
     pub owner: String,
     /// Source-facing Haskell type head.
     pub name: String,
-    /// Whether the nominal identity is exposed by the package bridge.
-    pub public: bool,
+    /// Retained types are public and carry a deprecation notice.
+    pub(super) visibility: NominalVisibility,
     /// Native declaration including its constructor.
     pub head: String,
     /// Handle-dependent constructors or projectors.
     pub helpers: String,
 }
 
+impl NativeNominal {
+    pub(super) fn is_public(&self) -> bool {
+        self.visibility != NominalVisibility::Private
+    }
+}
+
+/// The old signature of a removed host method can still mention a type
+/// whose name has since been reused privately in the same module.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TypeUse {
+    Body,
+    Boundary,
+}
+
+struct RetainedHead {
+    reference: String,
+    kind: Kind,
+}
+
 pub(super) struct NativeTypes<'p> {
+    usage: TypeUse,
     package: &'p Package<Routed>,
     runtime_opaque: String,
     standard_names: super::naming::StandardNames,
     carriers: BTreeMap<String, Carrier>,
     existentials: BTreeMap<String, ExistentialCarrier>,
-    retained_heads: BTreeMap<String, String>,
+    retained_heads: BTreeMap<String, RetainedHead>,
     resolution: super::skin::NewtypeResolution,
 }
 
@@ -356,6 +383,7 @@ impl<'p> NativeTypes<'p> {
         standard_names: &super::naming::StandardNames,
         structural_names: &super::naming::StructuralNames,
         owner_naming: Option<(&str, &str)>,
+        usage: TypeUse,
     ) -> Self {
         let mut carriers = BTreeMap::new();
         let mut existentials = BTreeMap::new();
@@ -453,10 +481,18 @@ impl<'p> NativeTypes<'p> {
                 let name = nominal.name().name();
                 let key = super::skin::newtype_qual_key(&owner, name);
                 let (_, reference) = nominal_head_names(&owner, name, name, Some(naming));
-                retained_heads.insert(key, reference);
+                let kind = nominal
+                    .type_params()
+                    .iter()
+                    .rev()
+                    .fold(Kind::Star, |result, param| {
+                        Kind::Arrow(Box::new(param.kind().clone()), Box::new(result))
+                    });
+                retained_heads.insert(key, RetainedHead { reference, kind });
             }
         }
         NativeTypes {
+            usage,
             package,
             runtime_opaque: runtime_names.opaque.clone(),
             standard_names: standard_names.clone(),
@@ -467,20 +503,49 @@ impl<'p> NativeTypes<'p> {
         }
     }
 
+    /// Expand a path whose representation is its body while
+    /// preserving the declaration module used to resolve nested bare names.
+    pub(super) fn path_expansion_in(
+        &self,
+        ty: &Type<Routed>,
+        scope: &[TypeParam],
+        module: Option<&str>,
+    ) -> Option<(Type<Routed>, String)> {
+        if let Some((declaration, owner)) =
+            super::skin::resolve_newtype_in(ty, self.package, &self.resolution, module)
+        {
+            if self.has_nominal_boundary_carrier(ty, module) {
+                return None;
+            }
+            let bound = scope.iter().map(|param| param.name.clone()).collect();
+            let payload = instantiate_newtype_payload_in(
+                declaration,
+                ty,
+                self.package,
+                &owner,
+                module,
+                &bound,
+            )?;
+            return Some((payload, owner));
+        }
+        None
+    }
+
     pub(super) fn has_nominal_boundary_carrier(
         &self,
         ty: &Type<Routed>,
         referring_module: Option<&str>,
     ) -> bool {
-        self.resolution
-            .key_of(ty, referring_module)
-            .or_else(|| self.retained_key(ty, referring_module))
-            .is_some_and(|key| self.has_nominal_boundary_carrier_key(&key))
+        self.retained_head(ty).is_some()
+            || self
+                .resolution
+                .key_of(ty, referring_module)
+                .is_some_and(|key| self.has_nominal_boundary_carrier_key(&key))
     }
 
     pub(super) fn has_nominal_boundary_carrier_key(&self, key: &str) -> bool {
         self.existentials.contains_key(key)
-            || self.retained_heads.contains_key(key)
+            || (self.usage == TypeUse::Boundary && self.retained_heads.contains_key(key))
             || self.carriers.get(key).is_some_and(|carrier| carrier.opaque)
     }
 
@@ -496,6 +561,8 @@ impl<'p> NativeTypes<'p> {
                     && let Some(name) = names.nominal(owner, source)
                 {
                     carrier.head_name = name.to_owned();
+                } else if self.retained_heads.contains_key(key) {
+                    carrier.head_name.clone_from(&carrier.helper_name);
                 }
                 let module = plan.module(&super::path_plan::identity("nominal", owner));
                 carrier.hs_name = format!("{module}.{}", carrier.head_name);
@@ -509,36 +576,46 @@ impl<'p> NativeTypes<'p> {
                 && let Some(name) = names.nominal(owner, source)
             {
                 carrier.head_name = name.to_owned();
+            } else if self.retained_heads.contains_key(key) {
+                carrier.head_name.clone_from(&carrier.helper_name);
             }
             let module = plan.module(&super::path_plan::identity("nominal", owner));
             carrier.hs_name = format!("{module}.{}", carrier.head_name);
         }
-        for (key, reference) in &mut self.retained_heads {
+        for (key, head) in &mut self.retained_heads {
             let (owner, source) = key.rsplit_once('.').expect("qualified retained identity");
             let module = plan.module(&super::path_plan::identity("nominal", owner));
             let name = names
                 .nominal(owner, source)
                 .expect("a retained public nominal has an allocated source-owner name");
-            *reference = format!("{module}.{name}");
+            head.reference = format!("{module}.{name}");
         }
     }
 
-    fn retained_key(&self, ty: &Type<Routed>, module: Option<&str>) -> Option<String> {
+    fn retained_head(&self, ty: &Type<Routed>) -> Option<&RetainedHead> {
+        if self.usage == TypeUse::Body || self.retained_heads.is_empty() {
+            return None;
+        }
         let Type::Path { segments, .. } = ty else {
             return None;
         };
         let (leaf, prefix) = segments.split_last()?;
-        let owner = if prefix.is_empty() {
-            module?.to_owned()
-        } else {
-            prefix
-                .iter()
-                .map(|segment| segment.as_str())
-                .collect::<Vec<_>>()
-                .join("/")
-        };
-        let key = super::skin::newtype_qual_key(&owner, leaf.as_str());
-        self.retained_heads.contains_key(&key).then_some(key)
+        // Prepared nominals are owner-qualified. A bare name may be a
+        // binder or an import in the current source module.
+        if prefix.is_empty() {
+            return None;
+        }
+        let owner = prefix
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("/");
+        self.retained_heads
+            .get(&super::skin::newtype_qual_key(&owner, leaf.as_str()))
+    }
+
+    pub(super) fn retained_kind(&self, ty: &Type<Routed>) -> Option<&Kind> {
+        self.retained_head(ty).map(|head| &head.kind)
     }
 
     pub(super) fn render_retained_reference(
@@ -548,13 +625,7 @@ impl<'p> NativeTypes<'p> {
         module: Option<&str>,
         host_types: &super::skin::HaskellHostTypes,
     ) -> Option<String> {
-        if let Type::Path { segments, .. } = ty
-            && let [name] = segments.as_slice()
-            && scope.contains(name.as_str())
-        {
-            return None;
-        }
-        let key = self.retained_key(ty, module)?;
+        let head = self.retained_head(ty)?;
         let Type::Path { args, .. } = ty else {
             unreachable!()
         };
@@ -562,10 +633,7 @@ impl<'p> NativeTypes<'p> {
             .iter()
             .map(|arg| paren_ty(&self.render_type_scoped(arg, scope, module, host_types)))
             .collect::<Vec<_>>();
-        Some(apply_hs_head(
-            &format!("{} h m", self.retained_heads[&key]),
-            &args,
-        ))
+        Some(apply_hs_head(&format!("{} h m", head.reference), &args))
     }
 
     pub(super) fn render_type_scoped(
@@ -605,79 +673,53 @@ impl<'p> NativeTypes<'p> {
                 let slots = Type::right_spine_sum(ty);
                 self.render_either_chain(&slots, scope, module, host_types)
             }
-            Type::Path { segments, args, .. } if segments.len() == 1 => {
-                let name = segments[0].as_str();
-                if scope.contains(name) {
-                    let rendered_args = args
-                        .iter()
-                        .map(|arg| {
-                            paren_ty(&self.render_type_scoped(arg, scope, module, host_types))
-                        })
-                        .collect::<Vec<_>>();
-                    apply_hs_head(&hs_tyvar(name), &rendered_args)
-                } else if let Some(host_type) = self.exact_host_type(ty, scope, module, host_types)
-                {
-                    host_type
-                } else if let Some(key) = self.resolution.key_of(ty, module) {
-                    if self.carriers.contains_key(&key) {
-                        self.render_carrier_ref(&key, args, scope, module, host_types)
-                    } else if let Some(existential) = self.existentials.get(&key) {
-                        let rendered_args = args
-                            .iter()
-                            .map(|arg| {
-                                paren_ty(&self.render_type_scoped(arg, scope, module, host_types))
-                            })
-                            .collect::<Vec<_>>();
-                        apply_hs_head(&format!("{} h m", existential.hs_name), &rendered_args)
-                    } else if crate::backends::skin::is_comptime_type_name(name) {
-                        format!("{} h m", self.runtime_opaque)
-                    } else {
-                        hs_tyvar(name)
-                    }
-                } else if crate::backends::skin::is_comptime_type_name(name) {
-                    format!("{} h m", self.runtime_opaque)
-                } else {
-                    let rendered_args = args
-                        .iter()
-                        .map(|arg| {
-                            paren_ty(&self.render_type_scoped(arg, scope, module, host_types))
-                        })
-                        .collect::<Vec<_>>();
-                    apply_hs_head(&hs_tyvar(name), &rendered_args)
-                }
-            }
             Type::Path { segments, args, .. } => {
-                let last = segments
+                let leaf = segments
                     .last()
-                    .map(|segment| segment.as_str())
-                    .unwrap_or("");
-                let rendered_args = args
+                    .expect("a routed type path has a name")
+                    .as_str();
+                let head = if segments.len() == 1 && scope.contains(leaf) {
+                    hs_tyvar(leaf)
+                } else if let Some(binding) = host_types.resolve_for(ty, module, self.usage) {
+                    binding
+                        .family_head(args.len())
+                        .expect("routed host type arguments were kind checked")
+                } else if let Some(key) = self.resolution.key_of(ty, module) {
+                    if let Some(carrier) = self.carriers.get(&key) {
+                        if !carrier.opaque {
+                            let (owner, _) = key.rsplit_once('.').expect("qualified carrier");
+                            let bound = scope.iter().map(|name| (*name).to_owned()).collect();
+                            let payload = instantiate_newtype_payload_in(
+                                self.newtype_declaration(owner, &carrier.kio_name),
+                                ty,
+                                self.package,
+                                owner,
+                                module,
+                                &bound,
+                            )
+                            .expect("transparent carriers have no type parameters");
+                            return self.render_type_scoped(
+                                &payload,
+                                scope,
+                                Some(owner),
+                                host_types,
+                            );
+                        }
+                        format!("{} h m", carrier.hs_name)
+                    } else {
+                        let existential = &self.existentials[&key];
+                        format!("{} h m", existential.hs_name)
+                    }
+                } else if crate::backends::skin::is_comptime_type_name(leaf) {
+                    return format!("{} h m", self.runtime_opaque);
+                } else {
+                    hs_tyvar(leaf)
+                };
+                let arguments = args
                     .iter()
                     .map(|arg| paren_ty(&self.render_type_scoped(arg, scope, module, host_types)))
                     .collect::<Vec<_>>();
-                let key = self.resolution.key_of(ty, module);
-                if let Some(host_type) = self.exact_host_type(ty, scope, module, host_types) {
-                    host_type
-                } else if key
-                    .as_deref()
-                    .is_some_and(|key| self.carriers.contains_key(key))
-                {
-                    self.render_carrier_ref(
-                        key.as_deref().expect("carrier key was present"),
-                        args,
-                        scope,
-                        module,
-                        host_types,
-                    )
-                } else if let Some(existential) =
-                    key.as_deref().and_then(|key| self.existentials.get(key))
-                {
-                    apply_hs_head(&format!("{} h m", existential.hs_name), &rendered_args)
-                } else if crate::backends::skin::is_comptime_type_name(last) {
-                    format!("{} h m", self.runtime_opaque)
-                } else {
-                    apply_hs_head(&hs_tyvar(last), &rendered_args)
-                }
+                apply_hs_head(&head, &arguments)
             }
             Type::Forall { param, body, .. } => {
                 let mut nested = scope.clone();
@@ -692,74 +734,6 @@ impl<'p> NativeTypes<'p> {
             Type::Infer { ext, .. } => match *ext {},
             Type::Goal { ext, .. } => match *ext {},
         }
-    }
-
-    fn exact_host_type(
-        &self,
-        ty: &Type<Routed>,
-        scope: &HashSet<&str>,
-        module: Option<&str>,
-        host_types: &super::skin::HaskellHostTypes,
-    ) -> Option<String> {
-        let binding = host_types.resolve(ty, module)?;
-        let Type::Path { args, .. } = ty else {
-            return None;
-        };
-        if args.len() != binding.type_params.len() {
-            unreachable!(
-                "Haskell native type renderer received an ill-kinded routed host type `{}`",
-                binding.source_name
-            );
-        }
-        let mut rendered = format!("{} h", binding.assoc_name);
-        for arg in args {
-            rendered.push(' ');
-            rendered.push_str(&paren_ty(
-                &self.render_type_scoped(arg, scope, module, host_types),
-            ));
-        }
-        Some(rendered)
-    }
-
-    fn render_carrier_ref(
-        &self,
-        key: &str,
-        args: &[Type<Routed>],
-        scope: &HashSet<&str>,
-        module: Option<&str>,
-        host_types: &super::skin::HaskellHostTypes,
-    ) -> String {
-        let carrier = &self.carriers[key];
-        if carrier.opaque {
-            let mut rendered = format!("{} h m", carrier.hs_name);
-            for arg in args {
-                rendered.push(' ');
-                rendered.push_str(&paren_ty(
-                    &self.render_type_scoped(arg, scope, module, host_types),
-                ));
-            }
-            return rendered;
-        }
-        let (owner, _) = key
-            .rsplit_once('.')
-            .expect("a qualified carrier key has an owner module");
-        let reference = Type::synth_path(
-            vec![carrier.kio_name.clone()],
-            args.to_vec(),
-            crate::span::Span::new(0, 0),
-        );
-        let bound = scope.iter().map(|name| (*name).to_owned()).collect();
-        let Some(expanded) = instantiate_newtype_payload_in(
-            self.newtype_declaration(owner, &carrier.kio_name),
-            &reference,
-            self.package,
-            owner,
-            module,
-            &bound,
-        ) else {
-            return carrier.hs_name.clone();
-        };
-        self.render_type_scoped(&expanded, scope, Some(owner), host_types)
     }
 
     fn newtype_declaration(&self, owner: &str, name: &str) -> &Newtype<Routed> {
@@ -849,6 +823,7 @@ impl<'a> NativeCtx<'a> {
             package
                 .package_file()
                 .map(|file| (names.ns.as_str(), file.package_name.as_str())),
+            TypeUse::Body,
         );
 
         let mut ctx = NativeCtx {
@@ -1278,10 +1253,6 @@ impl<'a> NativeCtx<'a> {
                 continue;
             };
             let entry = site.entry();
-            let removed_at = self.prepared.site(site.id()).and_then(|site| match site.origin() {
-                crate::backends::boundary_facade::PreparedBoundaryCallableOriginRef::Live(_) => None,
-                crate::backends::boundary_facade::PreparedBoundaryCallableOriginRef::Retained(metadata) => Some(metadata.removed_at_version()),
-            });
             let module_path = site.id().module_segments().join("/");
             let mut scope = Vec::new();
             let mut rendered_params = Vec::new();
@@ -1382,7 +1353,7 @@ impl<'a> NativeCtx<'a> {
                 ty,
                 class_ty,
                 doc: method_doc,
-                removed_at,
+                origin: entry.origin(),
                 field,
             });
         }
@@ -1405,7 +1376,7 @@ impl<'a> NativeCtx<'a> {
         out.push_str("  {\n");
         let live_methods: Vec<_> = methods
             .iter()
-            .filter(|method| method.removed_at.is_none())
+            .filter(|method| method.origin == BoundaryFacadeSupportOrigin::Live)
             .collect();
         if !live_methods.is_empty() {
             out.push_str("    ");
@@ -1467,10 +1438,18 @@ impl<'a> NativeCtx<'a> {
             // already-in-scope package handle pins the helper calls to the
             // enclosing function's exact `h` and `m` without changing the
             // carrier representation.
+            // A phantom parameter may have no occurrence in the payload.
+            // Quantify after the handle in Kio declaration order so calls
+            // can supply every argument, including a polymorphic one.
+            let binders = if decl_tyvars.is_empty() {
+                String::new()
+            } else {
+                format!("forall {}. ", decl_tyvars.join(" "))
+            };
             let ctor = carrier_ctor_fn(&c.helper_name);
             if used.names.contains(&ctor) {
                 out.push_str(&format!(
-                    "{ctor} :: {handle} h m -> ({payload}) -> {hs} h m{tyvars_sp}\n{ctor} _pkg = {hs}\n",
+                    "{ctor} :: {handle} h m -> {binders}({payload}) -> {hs} h m{tyvars_sp}\n{ctor} _pkg = {hs}\n",
                     handle = self.handle,
                     hs = c.hs_name,
                 ));
@@ -1478,7 +1457,7 @@ impl<'a> NativeCtx<'a> {
             let proj = carrier_proj_fn(&c.helper_name);
             if used.names.contains(&proj) {
                 out.push_str(&format!(
-                    "{proj} :: {handle} h m -> {hs} h m{tyvars_sp} -> ({payload})\n{proj} _pkg ({hs} __x) = __x\n",
+                    "{proj} :: {handle} h m -> {binders}{hs} h m{tyvars_sp} -> ({payload})\n{proj} _pkg ({hs} __x) = __x\n",
                     handle = self.handle,
                     hs = c.hs_name,
                 ));
@@ -1486,7 +1465,11 @@ impl<'a> NativeCtx<'a> {
             declarations.push(NativeNominal {
                 owner: module.unwrap_or_default().to_owned(),
                 name: c.head_name.clone(),
-                public: c.host_surface.is_some(),
+                visibility: if c.host_surface.is_some() {
+                    NominalVisibility::Public
+                } else {
+                    NominalVisibility::Private
+                },
                 head,
                 helpers: out,
             });
@@ -1497,7 +1480,11 @@ impl<'a> NativeCtx<'a> {
             declarations.push(NativeNominal {
                 owner: module.unwrap_or_default().to_owned(),
                 name: e.head_name.clone(),
-                public: e.host_surface.is_some(),
+                visibility: if e.host_surface.is_some() {
+                    NominalVisibility::Public
+                } else {
+                    NominalVisibility::Private
+                },
                 head: format!("\n{head}"),
                 helpers,
             });
@@ -1507,6 +1494,7 @@ impl<'a> NativeCtx<'a> {
             let source_name = nominal.name().name();
             let key = super::skin::newtype_qual_key(&owner, source_name);
             let (_, name) = self.types.retained_heads[&key]
+                .reference
                 .rsplit_once('.')
                 .expect("retained nominal reference is owner-qualified");
             let kind = &self.shapes.standard_names().data_kind;
@@ -1531,7 +1519,7 @@ impl<'a> NativeCtx<'a> {
             declarations.push(NativeNominal {
                 owner,
                 name: name.to_owned(),
-                public: true,
+                visibility: NominalVisibility::Retained,
                 head,
                 helpers: String::new(),
             });
@@ -1755,26 +1743,6 @@ impl<'a> NativeCtx<'a> {
                 }
                 Ok(rendered)
             }
-            Type::Path { args, .. } if self.shapes.host_types().resolve(ty, module).is_some() => {
-                let binding = self
-                    .shapes
-                    .host_types()
-                    .resolve(ty, module)
-                    .expect("host-type guard resolved the same routed type");
-                if args.len() != binding.type_params.len() {
-                    unreachable!(
-                        "Haskell direct generic renderer received an ill-kinded routed host type `{}`",
-                        binding.source_name
-                    );
-                }
-                let mut rendered = format!("{} h", binding.assoc_name);
-                for arg in args {
-                    let arg = self.render_native_type_scoped(arg, &scope_names, module);
-                    rendered.push(' ');
-                    rendered.push_str(&paren_ty(&arg));
-                }
-                Ok(rendered)
-            }
             Type::Forall { param, body, .. } => {
                 let nested = super::skin::extend_type_scope(scope, param);
                 Ok(format!(
@@ -1802,8 +1770,7 @@ impl<'a> NativeCtx<'a> {
                 let scoped = matches!(segments.as_slice(), [name]
                     if scope.iter().rev().any(|param| param.name == name.as_str()));
                 if !scoped
-                    && let Some((payload, owner)) =
-                        self.shapes.boundary_path_expansion_in(ty, scope, module)
+                    && let Some((payload, owner)) = self.types.path_expansion_in(ty, scope, module)
                 {
                     return self.native_type_contains_forall(&payload, scope, Some(&owner));
                 }
@@ -2896,10 +2863,12 @@ impl<'a> NativeCtx<'a> {
             && carrier.opaque
         {
             let scope = d.type_params.clone();
-            let carrier_ty = apply_hs_head(
-                &format!("{} h m", carrier.hs_name),
-                &hs_tyvars(&d.type_params),
-            );
+            let variables = hs_tyvars(&d.type_params);
+            let carrier_ty = apply_hs_head(&format!("{} h m", carrier.hs_name), &variables);
+            let applications = variables
+                .iter()
+                .map(|ty| format!(" @{ty}"))
+                .collect::<String>();
             let recon = TypeRecon::empty(self.package, &self.types.resolution, module_key);
             let converter = NativeExprEmitter {
                 ctx: self,
@@ -2917,7 +2886,12 @@ impl<'a> NativeCtx<'a> {
             if member.name == d.constructor.name {
                 let (param_tys, arg_names, native_payload) = self
                     .render_newtype_source_facade(entry, &d.payload, &converter, &scope, module)?;
-                let wrapped = helpers.construct(carrier, "__ep");
+                let wrapped = helpers.apply(
+                    carrier,
+                    NewtypeMemberKind::Constructor,
+                    &applications,
+                    "__ep",
+                );
                 let rank_n = converter.boundary_rank_n_type(
                     &d.payload,
                     None,
@@ -2953,7 +2927,8 @@ impl<'a> NativeCtx<'a> {
                     &scope,
                     module,
                 )?;
-                let native_payload = helpers.project(carrier, "arg0");
+                let native_payload =
+                    helpers.apply(carrier, NewtypeMemberKind::Projector, &applications, "arg0");
                 let converted = converter.convert_host_boundary_at(
                     &d.payload,
                     entry.returned().boundary(),
@@ -3185,17 +3160,8 @@ impl NativeExprEmitter<'_> {
         }
     }
 
-    /// Associated type families cannot be partially applied. A bare
-    /// higher-kinded host type instead gets an explicit `@_`, determined
-    /// by the surrounding, fully applied argument and result types.
     fn render_visible_type_argument(&self, ty: &Type<Routed>) -> Result<String, EmitError> {
         let module = Some(self.module_key);
-        if let Type::Path { args, .. } = ty
-            && let Some(binding) = self.ctx.shapes.host_types().resolve(ty, module)
-            && args.len() < binding.type_params.len()
-        {
-            return Ok("_".to_owned());
-        }
         self.note_type(ty);
         self.ctx
             .render_direct_generic_type(ty, &self.type_params, module)
@@ -3429,17 +3395,11 @@ impl NativeExprEmitter<'_> {
                 let e = self.emit_pure(else_branch)?;
                 Ok(format!("(if {c} then ({t}) else ({e}))"))
             }
-            // A nominal newtype constructor wraps with its Haskell carrier;
-            // a transparent newtype leaves its payload unchanged.
-            Expr::LowNewtypeCtor {
-                newtype,
-                type_args,
-                payload,
-                ..
-            } => self.emit_newtype_ctor(newtype, type_args, payload, Effect::Pure),
-            Expr::LowNewtypeProj {
-                newtype, target, ..
-            } => self.emit_newtype_proj(newtype, target, Effect::Pure),
+            Expr::LowNewtypeCtor { .. }
+            | Expr::LowNewtypeProj { .. }
+            | Expr::LowQualifiedNewtypeMember { .. } => {
+                self.emit_newtype_member(expr, Effect::Pure)
+            }
             Expr::LowAbsurdCall { value_arg, .. } => {
                 let v = self.emit_pure(value_arg)?;
                 Ok(format!(
@@ -3508,24 +3468,6 @@ impl NativeExprEmitter<'_> {
                 let value_ty = self.recon.value_type(expr);
                 self.emit_resolved_module_call_pure(&fname, type_args, args, sig, value_ty.as_ref())
             }
-            // A cross-module newtype member whose Routed node already carries
-            // the exact declaring module used to select its carrier
-            // constructor or projector.
-            Expr::LowQualifiedNewtypeMember {
-                module_path,
-                newtype,
-                member,
-                type_args,
-                payload,
-                ..
-            } => self.emit_qualified_newtype_member(
-                module_path,
-                newtype,
-                member,
-                type_args,
-                payload,
-                Effect::Pure,
-            ),
             // A projected function-valued newtype member arrives as an
             // indirect call whose callee is the projector application.
             Expr::LowIndirectCall { callee, args, .. } => {
@@ -3689,7 +3631,10 @@ impl NativeExprEmitter<'_> {
                 ..
             } => {
                 if let Expr::LowNewtypeProj {
-                    newtype, target, ..
+                    newtype,
+                    target,
+                    type_args: member_args,
+                    ..
                 } = callee.as_ref()
                     && type_args.is_empty()
                 {
@@ -3697,7 +3642,7 @@ impl NativeExprEmitter<'_> {
                     // reaches a host effect: sequence the projected target,
                     // then fuse the read with the value-group application.
                     let (binds, target) = self.emit_value_binding(target)?;
-                    let head = self.build_newtype_proj(newtype, &target)?;
+                    let head = self.build_newtype_proj(newtype, member_args, &target)?;
                     let applied = self.emit_effectful_apply_tupled(&head, args)?;
                     return Ok(format!("({binds}{applied})"));
                 }
@@ -3769,44 +3714,11 @@ impl NativeExprEmitter<'_> {
                 target_ty,
                 ..
             } => self.emit_effectful_field_get(target, target_ty, *index, *arity),
-            // A constructor whose payload reaches a host effect: sequence the
-            // effectful sub-value, build the (pure-shaped) result, lift it.
-            Expr::LowNewtypeCtor {
-                newtype,
-                type_args,
-                payload,
-                ..
-            } => {
-                let (binds, p) = self.emit_value_binding(payload)?;
-                let built = self.build_newtype_ctor(newtype, type_args, &p)?;
-                Ok(format!("({binds}kioPure ({built}))"))
+            Expr::LowNewtypeCtor { .. }
+            | Expr::LowNewtypeProj { .. }
+            | Expr::LowQualifiedNewtypeMember { .. } => {
+                self.emit_newtype_member(expr, Effect::Effectful)
             }
-            // A carrier projection whose target reaches a host effect:
-            // sequence the target, unwrap, lift.
-            Expr::LowNewtypeProj {
-                newtype, target, ..
-            } => {
-                let (binds, t) = self.emit_value_binding(target)?;
-                let proj = self.build_newtype_proj(newtype, &t)?;
-                let rank_n_type = self.rank_n_let_type(expr)?;
-                let lifted = render_native_pure_value(&proj, rank_n_type.as_deref());
-                Ok(format!("({binds}{lifted})"))
-            }
-            Expr::LowQualifiedNewtypeMember {
-                module_path,
-                newtype,
-                member,
-                type_args,
-                payload,
-                ..
-            } => self.emit_qualified_newtype_member(
-                module_path,
-                newtype,
-                member,
-                type_args,
-                payload,
-                Effect::Effectful,
-            ),
             // A closure value in effectful context — the lambda is a pure
             // value (built now; its effect, if any, runs when *called*), so
             // it lifts with `pure`.
@@ -5333,88 +5245,86 @@ impl NativeExprEmitter<'_> {
         }
     }
 
-    /// A newtype constructor: carrier `mk_box(payload)` → `Box payload`;
-    /// existential
-    /// `mk(payload)` → `Box payload` directly through the GADT constructor.
-    /// Its result annotation fixes the GADT head's universal arguments;
-    /// each existential witness remains inferred from the payload and sealed
-    /// by construction.
-    fn emit_newtype_ctor(
+    /// The routed member determines the owner. Its type arguments belong
+    /// to the caller, even for a member imported through a module alias.
+    fn emit_newtype_member(
         &mut self,
-        newtype: &str,
-        type_args: &[Type<Routed>],
-        payload: &Expr<Routed>,
+        expr: &Expr<Routed>,
         effect: Effect,
     ) -> Result<String, EmitError> {
-        let module_key = self.module_key;
-        self.emit_newtype_ctor_in(newtype, module_key, type_args, payload, effect)
-    }
-
-    fn emit_newtype_ctor_in(
-        &mut self,
-        newtype: &str,
-        module_path: &str,
-        type_args: &[Type<Routed>],
-        payload: &Expr<Routed>,
-        effect: Effect,
-    ) -> Result<String, EmitError> {
-        debug_assert!(effect == Effect::Pure);
-        let (binds, p) = self.emit_pure_value_binding(payload)?;
-        if let Some(c) = self.ctx.carrier_for(newtype, module_path) {
-            // A nullary transparent carrier is runtime-identity: the
-            // constructor is the payload itself (no wrap).
-            if !c.opaque {
-                return Ok(format!("({binds}{p})"));
+        use NewtypeMemberKind::{Constructor, Projector};
+        let (module, name, kind, args, operand) = match expr {
+            Expr::LowNewtypeCtor {
+                newtype,
+                type_args,
+                payload,
+                ..
+            } => (self.module_key, newtype, Constructor, type_args, payload),
+            Expr::LowNewtypeProj {
+                newtype,
+                type_args,
+                target,
+                ..
+            } => (self.module_key, newtype, Projector, type_args, target),
+            Expr::LowQualifiedNewtypeMember {
+                module_path,
+                newtype,
+                member,
+                type_args,
+                payload,
+                ..
+            } => {
+                let kind = self.ctx.newtype_member_kind(module_path, newtype, member)
+                    .ok_or_else(|| EmitError::unsupported(format!(
+                        "Haskell native body: unknown newtype member `{module_path}.{newtype}.{member}`"
+                    )))?;
+                (module_path.as_str(), newtype, kind, type_args, payload)
             }
-            return Ok(format!("({binds}{})", self.helpers.construct(c, &p)));
+            _ => unreachable!("newtype emission requires a routed member"),
+        };
+        let (binds, value) = match (effect, kind) {
+            (Effect::Effectful, _) => self.emit_value_binding(operand)?,
+            (Effect::Pure, Constructor) => self.emit_pure_value_binding(operand)?,
+            (Effect::Pure, Projector) => (String::new(), self.emit_pure(operand)?),
+        };
+        let result = if let Some(carrier) = self.ctx.carrier_for(name, module) {
+            self.apply_carrier(carrier, kind, args, &value)?
+        } else if kind == Constructor
+            && let Some(existential) = self.ctx.existential_for(name, module)
+        {
+            self.build_existential_ctor(existential, args, &value)
+        } else {
+            return Err(EmitError::unsupported(format!(
+                "Haskell native body: unknown newtype carrier `{module}.{name}`"
+            )));
+        };
+        if effect == Effect::Effectful {
+            let rank_n = self.rank_n_let_type(expr)?;
+            let lifted = render_native_pure_value(&result, rank_n.as_deref());
+            Ok(format!("({binds}{lifted})"))
+        } else if binds.is_empty() {
+            Ok(result)
+        } else {
+            Ok(format!("({binds}{result})"))
         }
-        if let Some(e) = self.ctx.existential_for(newtype, module_path) {
-            // The GADT data constructor seals the existential witnesses by
-            // construction; the payload is a pure value computation.
-            return Ok(format!(
-                "({binds}{})",
-                self.build_existential_ctor(e, type_args, &p)
-            ));
-        }
-        Err(EmitError::unsupported(format!(
-            "Haskell native body: newtype ctor `{newtype}` is neither carrier nor existential"
-        )))
     }
 
-    /// Wrap an **already-rendered** native payload in a newtype's Haskell
-    /// constructor — the shared builder behind [`Self::emit_newtype_ctor`]
-    /// and the effectful-context ctor arm (which has sequenced the payload's
-    /// `m` and holds a plain value binder).
-    fn build_newtype_ctor(
+    fn apply_carrier(
         &mut self,
-        newtype: &str,
-        type_args: &[Type<Routed>],
-        payload: &str,
+        carrier: &Carrier,
+        member: NewtypeMemberKind,
+        args: &[Type<Routed>],
+        operand: &str,
     ) -> Result<String, EmitError> {
-        self.build_newtype_ctor_in(newtype, self.module_key, type_args, payload)
+        if !carrier.opaque {
+            return Ok(paren_expr(operand));
+        }
+        let applications = self.render_visible_type_arguments(args)?;
+        Ok(self.helpers.apply(carrier, member, &applications, operand))
     }
 
-    fn build_newtype_ctor_in(
-        &mut self,
-        newtype: &str,
-        module_path: &str,
-        type_args: &[Type<Routed>],
-        payload: &str,
-    ) -> Result<String, EmitError> {
-        if let Some(c) = self.ctx.carrier_for(newtype, module_path) {
-            if !c.opaque {
-                return Ok(format!("({payload})"));
-            }
-            return Ok(self.helpers.construct(c, payload));
-        }
-        if let Some(e) = self.ctx.existential_for(newtype, module_path) {
-            return Ok(self.build_existential_ctor(e, type_args, payload));
-        }
-        Err(EmitError::unsupported(format!(
-            "Haskell native body: newtype ctor `{newtype}` is neither carrier nor existential"
-        )))
-    }
-
+    /// The result annotation fixes the GADT's universal arguments. Each
+    /// existential witness is inferred from the payload and sealed by construction.
     fn build_existential_ctor(
         &self,
         existential: &ExistentialCarrier,
@@ -5447,29 +5357,23 @@ impl NativeExprEmitter<'_> {
         format!("(({} ({payload})) :: {result})", existential.hs_name)
     }
 
-    /// Project an **already-rendered** native target through a newtype's
-    /// Haskell projector — the shared reader behind the effectful-context
-    /// projection arm (which has sequenced the target's `m` and holds a
-    /// plain value binder).
-    fn build_newtype_proj(&mut self, newtype: &str, target: &str) -> Result<String, EmitError> {
-        self.build_newtype_proj_in(newtype, self.module_key, target)
-    }
-
-    fn build_newtype_proj_in(
+    /// A fused read still needs the arguments to the projector, independently
+    /// of any later application of the function it returns.
+    fn build_newtype_proj(
         &mut self,
         newtype: &str,
-        module_path: &str,
+        args: &[Type<Routed>],
         target: &str,
     ) -> Result<String, EmitError> {
-        if let Some(c) = self.ctx.carrier_for(newtype, module_path) {
-            if !c.opaque {
-                return Ok(format!("({target})"));
-            }
-            return Ok(self.helpers.project(c, target));
-        }
-        Err(EmitError::unsupported(format!(
-            "Haskell native body: projection on unknown newtype `{newtype}`"
-        )))
+        let carrier = self
+            .ctx
+            .carrier_for(newtype, self.module_key)
+            .ok_or_else(|| {
+                EmitError::unsupported(format!(
+                    "Haskell native body: projection on unknown newtype `{newtype}`"
+                ))
+            })?;
+        self.apply_carrier(carrier, NewtypeMemberKind::Projector, args, target)
     }
 
     /// Build the value returned by an enriched field-get. The IR node
@@ -5494,13 +5398,14 @@ impl NativeExprEmitter<'_> {
             )
         })?;
         let module = Some(self.module_key);
-        if let Some(carrier) = self
-            .ctx
-            .resolve_newtype_key(field_ty, module)
-            .and_then(|key| self.ctx.types.carriers.get(&key))
+        if let Type::Path { args, .. } = field_ty
+            && let Some(carrier) = self
+                .ctx
+                .resolve_newtype_key(field_ty, module)
+                .and_then(|key| self.ctx.types.carriers.get(&key))
             && carrier.opaque
         {
-            return Ok(self.helpers.project(carrier, projected));
+            return self.apply_carrier(carrier, NewtypeMemberKind::Projector, args, projected);
         }
         Ok(projected.to_owned())
     }
@@ -5544,12 +5449,13 @@ impl NativeExprEmitter<'_> {
         }
         if let Expr::LowNewtypeProj {
             newtype,
+            type_args,
             target: wrapped,
             ..
         } = target
         {
             let (binds, wrapped) = self.emit_value_binding(wrapped)?;
-            let payload = self.build_newtype_proj(newtype, &wrapped)?;
+            let payload = self.build_newtype_proj(newtype, type_args, &wrapped)?;
             let selected = tuple_proj(&payload, index, arity);
             return Ok((binds, selected));
         }
@@ -5793,51 +5699,23 @@ impl NativeExprEmitter<'_> {
         fname: &str,
         type_args: &[Type<Routed>],
     ) -> Result<String, EmitError> {
-        let mut rendered = format!("{fname} _pkg");
+        Ok(format!(
+            "{fname} _pkg{}",
+            self.render_visible_type_arguments(type_args)?
+        ))
+    }
+
+    fn render_visible_type_arguments(
+        &self,
+        type_args: &[Type<Routed>],
+    ) -> Result<String, EmitError> {
+        let mut rendered = String::new();
         for type_arg in type_args {
             let type_arg = self.render_visible_type_argument(type_arg)?;
             rendered.push_str(" @");
             rendered.push_str(&paren_ty(&type_arg));
         }
         Ok(rendered)
-    }
-
-    /// A cross-module newtype member `<module>.<NT>.<member>(<payload>)`.
-    /// `member` is the newtype's constructor or projector surface name. The
-    /// Routed node carries the exact declaring module for member
-    /// classification and carrier lookup, so a same-leaf declaration or
-    /// source alias elsewhere cannot redirect the call.
-    fn emit_qualified_newtype_member(
-        &mut self,
-        module_path: &str,
-        newtype: &str,
-        member: &str,
-        type_args: &[Type<Routed>],
-        payload: &Expr<Routed>,
-        effect: Effect,
-    ) -> Result<String, EmitError> {
-        match self.ctx.newtype_member_kind(module_path, newtype, member) {
-            Some(NewtypeMemberKind::Constructor) if effect == Effect::Effectful => {
-                let (binds, payload) = self.emit_value_binding(payload)?;
-                let built =
-                    self.build_newtype_ctor_in(newtype, module_path, type_args, &payload)?;
-                Ok(format!("({binds}kioPure ({built}))"))
-            }
-            Some(NewtypeMemberKind::Projector) if effect == Effect::Effectful => {
-                let (binds, payload) = self.emit_value_binding(payload)?;
-                let projected = self.build_newtype_proj_in(newtype, module_path, &payload)?;
-                Ok(format!("({binds}kioPure ({projected}))"))
-            }
-            Some(NewtypeMemberKind::Constructor) => {
-                self.emit_newtype_ctor_in(newtype, module_path, type_args, payload, effect)
-            }
-            Some(NewtypeMemberKind::Projector) => {
-                self.emit_newtype_proj_in(newtype, module_path, payload, effect)
-            }
-            None => Err(EmitError::unsupported(format!(
-                "Haskell native body: qualified newtype member `{module_path}.{newtype}.{member}` does not resolve to a constructor or projector"
-            ))),
-        }
     }
 
     /// A CPS-projector apply — `<proj>(<receiver>)(<continuation>)` over an
@@ -5878,40 +5756,6 @@ impl NativeExprEmitter<'_> {
         Ok(format!(
             "({receiver_binds}{continuation_binds}{proj} ({recv}) ({cont}))"
         ))
-    }
-
-    /// A newtype projection. `un_box(target)` yields the payload.
-    fn emit_newtype_proj(
-        &mut self,
-        newtype: &str,
-        target: &Expr<Routed>,
-        effect: Effect,
-    ) -> Result<String, EmitError> {
-        let module_key = self.module_key;
-        self.emit_newtype_proj_in(newtype, module_key, target, effect)
-    }
-
-    fn emit_newtype_proj_in(
-        &mut self,
-        newtype: &str,
-        module_path: &str,
-        target: &Expr<Routed>,
-        effect: Effect,
-    ) -> Result<String, EmitError> {
-        if let Some(c) = self.ctx.carrier_for(newtype, module_path) {
-            let t = self.emit(target, effect)?;
-            // A nullary transparent carrier is runtime-identity: the
-            // projection is the target itself (no unwrap).
-            let out = if c.opaque {
-                self.helpers.project(c, &t)
-            } else {
-                paren_expr(&t)
-            };
-            return Ok(out);
-        }
-        Err(EmitError::unsupported(format!(
-            "Haskell native body: projection on unknown newtype `{newtype}`"
-        )))
     }
 
     /// An indirect call — `callee(args)`. A projected function-valued
@@ -6752,17 +6596,19 @@ struct NominalHelpers {
 }
 
 impl NominalHelpers {
-    fn construct(&mut self, carrier: &Carrier, payload: &str) -> String {
-        let ctor = carrier_ctor_fn(&carrier.helper_name);
-        let call = format!("({ctor} _pkg ({payload}))");
-        self.names.insert(ctor);
-        call
-    }
-
-    fn project(&mut self, carrier: &Carrier, target: &str) -> String {
-        let proj = carrier_proj_fn(&carrier.helper_name);
-        let call = format!("({proj} _pkg ({target}))");
-        self.names.insert(proj);
+    fn apply(
+        &mut self,
+        carrier: &Carrier,
+        member: NewtypeMemberKind,
+        applications: &str,
+        operand: &str,
+    ) -> String {
+        let helper = match member {
+            NewtypeMemberKind::Constructor => carrier_ctor_fn(&carrier.helper_name),
+            NewtypeMemberKind::Projector => carrier_proj_fn(&carrier.helper_name),
+        };
+        let call = format!("({helper} _pkg{applications} ({operand}))");
+        self.names.insert(helper);
         call
     }
 

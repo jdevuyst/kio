@@ -13,6 +13,8 @@ instance Atoms.Types App where
 lookupFormer :: App -> Records.Former App IO -> IO (Records.Former App IO)
 lookupFormer (App seen) value = modifyIORef' seen (++ ["lookup"]) >> pure value
 
+instance Callbacks.Types App
+
 instance Callbacks.Host App IO where
   lookup = lookupFormer
   ping (App seen) = modifyIORef' seen (++ ["ping"])

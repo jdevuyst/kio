@@ -8,6 +8,9 @@ import (
 
 func main() {
 	pkg := owned.New(struct{}{})
+	// At v2 the old type only survives in consume's signature. Its
+	// index must keep its name when after.Wrapped arrives at v3.
+	var _ owned.WrappedIndex = *new(owned.ConsumeValueIndex)
 	var original owned.Ticket = pkg.Before.Ticket.Mk()
 	var later owned.Ticket_ = pkg.After.Ticket.Mk()
 	_ = original
