@@ -108,6 +108,10 @@ descriptors. The canonical owner is `kio-rs/src/cmd/build/native_package.rs`.
   separately. Run `emissions/java/native_packages` and
   `emissions/java/maven_source_roots` with the selected Maven and JDK.
   Verify the configured Java release and the contents of the resulting JARs.
+  Regenerating the Maven lock entries can point them back to Apache’s
+  archive server. Use Maven Central for the Maven distribution on every
+  platform. Verify the archive against the pinned SHA-512 before changing
+  the URLs and test a fresh locked install.
 - Python emits a setuptools lower bound in `pyproject.toml` and uses its
   build hooks. Check upstream advisories and supported Python versions before
   changing the requirement. Check exact setuptools selections in Python
