@@ -11,7 +11,7 @@ The following rules specify which category applies when a condition could plausi
 - Syntax errors include unexpected tokens, unterminated strings, malformed literal syntax, invalid identifier spellings, repeated value names in a single parameter list or binding pattern and malformed recursive groups. The [grammar](grammar.md) defines the admitted forms, including the singleton recursive-data marker.
 - Import errors include missing modules, unavailable exports, import cycles and discovery of multiple package files during a package walk. An unbound name, a duplicate declaration, conflicting bindings, and a reference to an ordinary declaration before its scope begins are name-resolution errors.
 - Type errors include incompatible types, wrong application arity, invalid host type parameter lists, missing or inadmissible literal carriers, range and category mismatches, and branching intrinsics without a concrete Boolean-role specialization.
-- A macro reporting `__type_error__` in its generated term produces a type error. An imported macro reporting `__macro_error__` produces a macro error. Non-exhaustive or unreachable clauses diagnosed by the library’s `match` belong to this latter category. See [Macro failures](#macro-failures).
+- A macro’s explicit rejection and a compiler-detected failure to expand a macro both have status `15`. Their keywords distinguish who reported the problem. See [Macro failures](#macro-failures).
 - Totality errors include strict-positivity violations, alias-only cycles within recursive groups, and structural recursion that fails to decrease.
 - Bridge errors concern the current package’s host contract. Examples include a glob matching no module, an omitted host-bearing module, or an exposed signature reaching an unexposed type. A dependency error concerns resolution of a cross-package dependency, including an invalid path to its package file, a local module-root collision, or failure to collect or parse that dependency. See [Dependency files](package.md#dependency-files).
 - Build errors include invalid target settings, missing package or build declarations, duplicate targets, unavailable explicitly selected targets, and failures during backend emission.
@@ -23,8 +23,29 @@ The following rules specify which category applies when a condition could plausi
 
 ### Macro failures
 
-The [reference macro libraries](../docs/poc/macros.md) report code `15`
-for these failures; their spelling does not make them compiler primitives:
+For both ordinary and fills implementations, distinguish these failures.
+
+- **`macro-rejected` (`15`).** A macro returns a checked term containing
+  `__macro_error__` or `__macro_error_at__`. This includes a rejection
+  phrased as a type mismatch. See [attribution and location](diagnostics.md#macro-rejections).
+- **`macro-error` (`15`).** The compiler detects an expansion failure,
+  such as an operation inspecting unresolved type information or a
+  generated term of a different type from the macro's established
+  declared result.
+- **Type errors (`14`).** The caller's arguments or expected type conflict
+  with the public call type, inference cannot determine a required type,
+  or the candidates in a common-result relation disagree. A natural result
+  inferred from the expansion can conflict with its use in the caller.
+  The presence of a macro does not change these ordinary typing rules.
+- **Totality errors (`16`).** A compile-time recursive operation fails
+  its structural descent check.
+
+The [reference macro libraries](../docs/poc/macros.md) use `macro-rejected`
+for the following conditions. The same diagnostic rules apply to any
+user-defined macro.
+
+- **`match`** rejects a non-function clause, incomplete coverage or an
+  unreachable clause.
 
 - **Algebraic macros** (`iso`, `into`, `onto`, `align`, `ease`,
   `atom`): no valid coercion under the form's rule subset; an `ease` target
@@ -40,14 +61,13 @@ for these failures; their spelling does not make them compiler primitives:
   including cross-axis adaptation without a narrow/widen path and a rewrite
   requiring distributivity). [Spine-first coercions](../docs/poc/optics.md)
   explains their shape terminology.
-- **`derive`**: no candidate rule derives the goal (`derive_no_rule_applies`),
+- **`derive`** rejects a non-function candidate. It also rejects a search when
+  no candidate rule derives the goal (`derive_no_rule_applies`),
   several derivations exist (`derive_ambiguous`), or a candidate binder's kind
   disagrees with the goal binding (`derive_kind_mismatch`). Invalid rule shapes
   also fail: a precondition is not structurally smaller than the result
   (`derive_rule_not_decreasing`), or mentions a binder absent from the result
   (`derive_rule_fresh_binder`).
-- **Any user-defined macro**: returning `__macro_error__` from its generated
-  checked term. Returning `__type_error__` reports code `14` instead.
 
 ### Tiers
 

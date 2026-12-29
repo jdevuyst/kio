@@ -228,7 +228,7 @@ The primitive cases of that typing induction have the following termination argu
 | Type construction, observation, equality, substitution, display and host-converter lookup | These operations traverse finite syntax, bindings and declaration tables. Transparent aliases expand in an acyclic alias graph, with finite substitution for parameters. Unfolding stops at nominal identities. A required observation of unresolved information raises the specified error. A direct initial measure can use a lower bound for a known outer structure, while the recursive measure requires the specified complete observation. Inside data a reflected type counts as one. Measurements run no user callbacks. |
 | Product, sum, argument, parameter-arity, arity and forall-prefix folds | Extraction consumes the finite unfolded spine, argument list, binder prefix or arity count. Each callback receives an item or performs one counted step. Its returned accumulator cannot extend the input. Induction on the remaining list or count, using callback computability, gives termination. Lean checks the finite-list composition lemma `computesFold`. [Fold extraction](../../kio-rs/src/normalization/execution/reflection.rs) |
 | Reflected term construction, type binders, conditionals and intrinsic builders | A builder either constructs/checks finite syntax or invokes a fixed finite number of computable callbacks with fresh scoped handles. For example, a function builder assembles the parameter packet before calling the body builder. An ordinary conditional invokes its selected branch. A returned checked-term recipe represents object code and its construction does not execute a host call. [Binder callbacks](../../kio-rs/src/normalization/execution/callback.rs) |
-| Fills, specialization and diagnostics | Appending a fill extends a finite immutable transcript. Specialization traverses finite types and constructs a recipe. Neither operation retries the macro or waits on the solver. Display and concatenation consume finite inputs. Diagnostic constructors build a result carrying the declared diagnostic. The surrounding validation interprets that result. [Fill and specialization rules](elaboration.md#74-macro-calls) |
+| Fills, specialization and diagnostics | Appending a fill extends a finite immutable transcript. Specialization traverses finite types and constructs a recipe. Neither operation retries the macro or waits on the solver. Display and concatenation consume finite inputs. Rejection constructors build finite checked values. The surrounding validation interprets the returned recipe. [Fill and specialization rules](elaboration.md#74-macro-calls) |
 
 The [primitive inventory](../../verification/lean/KioSurface/inventory.rs)
 is compiled against the production `ComptimeBuiltin` enum. Its exhaustive
@@ -253,6 +253,32 @@ executes just the selected thunk. For counted folds, `FoldItems::next`
 decrements a positive count or consumes one existing iterator entry.
 A zero count ends the fold. The universal-prefix fold also returns the
 untouched suffix. The callback cannot replace the iterator.
+
+### Locating a rejected input
+
+`__macro_error__` packages a finite message. `__macro_error_at__` can also
+select an input of the current call. Start at its finite checked term with
+an empty stack of product selectors.
+
+- At a projection, push its left or right selector and visit the operand.
+- At a checked pair with a pending selector, pop it and visit the chosen
+  child. There is no need to inspect the other child.
+- At an input quotation, return its slot and the remaining selectors in
+  order from that input toward the component. Otherwise stop with no input
+  selected. This includes a pair with no pending selector.
+
+Each transition goes to a proper subterm, even when the selector stack grows.
+No step evaluates the quotation, inspects an unresolved type, runs a callback
+or resumes inference. The result adds at most a finite path to the message.
+The checked term retains its usual atomic weight for structural recursion.
+
+For a returned rejection, the compiler [locates the selected input](../diagnostics.md#macro-rejections)
+in the current call. Each step through a written product consumes a selector.
+At a computed product, stop at the expression supplying that product. With
+no corresponding input, use the invocation. This finite source walk happens
+outside evaluation. A [reused rejection](../../verification/lean/KioSurface/MacroReuse.md)
+carries the same relative selection as a fresh one. The caller supplies
+its own spelling and source positions in either case.
 
 ### Branch callbacks and residual expressions
 

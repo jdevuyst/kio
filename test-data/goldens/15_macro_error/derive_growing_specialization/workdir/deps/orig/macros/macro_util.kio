@@ -44,7 +44,7 @@ pub pure fn err(_ct: __Comptime__, message: __Diagnostic_text__) -> Macro_result
   __right__[__Checked_term__][__Diagnostic_text__](message);
 }
 
-/// Turns an macro result into a checked term or emits the diagnostic text.
+/// Returns the checked term on success or a rejection carrying the diagnostic message.
 pub pure fn finish_macro_result(ct: __Comptime__, result: Macro_result) -> __Checked_term__ {
   __either__[__Checked_term__][__Diagnostic_text__][__Checked_term__] (
     , result
@@ -53,7 +53,7 @@ pub pure fn finish_macro_result(ct: __Comptime__, result: Macro_result) -> __Che
     );
 }
 
-/// Reports whether an macro result is a checked-term success.
+/// Reports whether the result contains a checked term.
 pub pure fn macro_result_ok(ct: __Comptime__, result: Macro_result) -> Comptime_bool {
   __either__[__Checked_term__][__Diagnostic_text__][Comptime_bool] (
     , result

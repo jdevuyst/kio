@@ -674,7 +674,7 @@ fn surface_forms_appear_in_corpus() {
                             "generated compile-time guard: {body}"
                         );
                         assert!(
-                            body.contains("__type_error__(ct, __\""),
+                            body.contains("__macro_error__(ct, __\""),
                             "generated compile-time diagnostic: {body}"
                         );
                     }
@@ -707,7 +707,7 @@ fn surface_forms_appear_in_corpus() {
         }
         proof_threaded_helper_seen |= generated.contains("__type_equal__(ct")
             || generated.contains("__term_type__(ct")
-            || generated.contains("__type_error__(ct")
+            || generated.contains("__macro_error__(ct")
             || generated.contains("__term_let__(\n  , ct")
             || generated.contains("__type_product__(ct")
             || generated.contains("__type_sum__(ct");
@@ -715,7 +715,7 @@ fn surface_forms_appear_in_corpus() {
             !generated.contains("__type_equal__(source")
                 && !generated.contains("__type_equal__(__term_type__")
                 && !generated.contains("__term_type__(value")
-                && !generated.contains("__type_error__(\"")
+                && !generated.contains("__macro_error__(\"")
                 && !generated.contains("__term_let__(\n  , source")
                 && !generated.contains("__type_product__(source")
                 && !generated.contains("__type_sum__(source"),

@@ -274,6 +274,10 @@ verification required for changes and release gates.
    and the unguarded markers. Replay the same recipe at distinct callers.
    Compare type application order, argument ownership and error locations
    with fresh computation in both the batch and singleflight paths.
+   For a [targeted rejection](../../../specs/formal/macro-termination.md#locating-a-rejected-input),
+   distinguish equality of the modeled input path from current source
+   mapping. Check projection order through a constructed pair, stopping at
+   a computed product, and invocation fallback without a quoted input.
    For [artifact admission](../../../verification/lean/KioSurface/Admission.md),
    trace each disk writer through planning and dispatch. Ensure unplanned
    targets cannot write and that a failed restore rechecks the current

@@ -1,4 +1,5 @@
 use super::*;
+use crate::codes::ProblemCode;
 use crate::pass::full::FullPipeline;
 use crate::pipeline::Pipeline;
 use std::path::{Path, PathBuf};
@@ -54,16 +55,6 @@ fn ordinary_natural_result_ignores_target_then_validates_it() {
         fn written() -> . {{ produce[.](()) }}"
     ))
     .unwrap();
-    for body in ["produce(())", "produce[Token](())"] {
-        let error = check(&format!(
-            "{source} type {{ Token: . {{ mk; get }} }} fn wrong() -> Token {{ {body} }}"
-        ))
-        .unwrap_err();
-        assert!(
-            error.contains("returned") || error.contains("type mismatch"),
-            "{error}"
-        );
-    }
 }
 
 #[test]
@@ -76,14 +67,52 @@ fn marked_natural_result_uses_closed_return_after_producers() {
         fn written() -> . {{ produce[.](()) }}"
     ))
     .unwrap();
-    let error = check(&format!(
-        "{source} type {{ Token: . {{ mk; get }} }} fn wrong() -> Token {{ produce(()) }}"
-    ))
-    .unwrap_err();
-    assert!(
-        error.contains("type mismatch") || error.contains("expected"),
-        "{error}"
-    );
+}
+
+#[test]
+fn result_mismatch_depends_on_the_requirement_seen_by_the_implementation() {
+    for marked in [false, true] {
+        for (required, expected) in [
+            (false, ProblemCode::TypeError),
+            (true, ProblemCode::MacroError),
+        ] {
+            let source = prefix(marked, required, false);
+            for call in ["produce(())", "produce[Token](())"] {
+                let error = check_source(&format!(
+                    "{source} host type Token; fn wrong() -> Token {{ {call} }}"
+                ))
+                .unwrap_err();
+                assert_eq!(error.code(), expected, "{source} {call}: {error:?}");
+                if !required {
+                    let message = &error.diagnostic().message;
+                    assert!(message.contains("expected `Token`, found `.`"), "{message}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn macro_result_checks_keep_the_callers_rigid_type_under_shadowing() {
+    for marked in [false, true] {
+        let required = prefix(marked, true, false);
+        let mixed = prefix(marked, false, false)
+            .replace("_target: .", "_a: __Type__, _target: .")
+            .replace("[R] . -> R", "[A][N] A -> (A & N)");
+        for extra in ["", "host type T;", "type T = .;"] {
+            for (source, use_site) in [
+                (&required, "fn bad[T]() -> T { produce[T](()) }"),
+                (&mixed, "fn bad[T](x: T) -> T & . { produce[T][.](x) }"),
+            ] {
+                let error = check_source(&format!("{source} {extra} {use_site}")).unwrap_err();
+                assert_eq!(
+                    error.code(),
+                    ProblemCode::MacroError,
+                    "{source} {extra}: {error:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -182,13 +211,161 @@ fn mixed_result_modes_preserve_required_readiness_and_validation() {
         ))
         .unwrap_err();
         assert!(missing.contains("cannot infer"), "{missing}");
-        let wrong = check(&format!("{source} type {{ Token: . {{ mk; get }} }} fn run() {{ let value = produce[_][Token](()); let _ = value; () }}")).unwrap_err();
-        assert!(
-            wrong.contains("type mismatch")
-                || wrong.contains("returned")
-                || wrong.contains("expected"),
-            "{wrong}"
+        for (args, expected) in [
+            ("[_][Token]", ProblemCode::MacroError),
+            ("[.][Token]", ProblemCode::MacroError),
+            ("[Token][.]", ProblemCode::TypeError),
+        ] {
+            for context in ["host type Token; fn run()", "fn run[Token]()"] {
+                let error = check_source(&format!(
+                    "{source} {context} {{ let _value = produce{args}(()); () }}"
+                ))
+                .unwrap_err();
+                assert_eq!(
+                    error.code(),
+                    expected,
+                    "{source} {context} {args}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_natural_result_must_admit_one_consistent_type() {
+    for marked in [false, true] {
+        let source = prefix(marked, false, false).replace(". -> R", ". -> (R & R)");
+        let unit = "__term_unit__(ct)";
+        let pair = format!("__intrinsic_pair__(ct, {unit}, {unit})");
+        for (right, expected) in [
+            (unit, ProblemCode::TypeError),
+            (pair.as_str(), ProblemCode::MacroError),
+        ] {
+            let implementation =
+                source.replace(unit, &format!("__intrinsic_pair__(ct, {unit}, {right})"));
+            let error = check_source(&format!(
+                "{implementation} host type Token; fn bad() {{ let _value = produce[Token](()); () }}"
+            ))
+            .unwrap_err();
+            assert_eq!(error.code(), expected, "{implementation}: {error:?}");
+        }
+    }
+}
+
+#[test]
+fn natural_binder_cannot_change_the_fixed_result_shape() {
+    for marked in [false, true] {
+        let source = prefix(marked, false, false).replace(". -> R", ". -> (R & .)");
+        for call in ["produce(())", "produce[.](())"] {
+            let error = check_source(&format!("{source} fn run() {{ let _value = {call}; () }}"))
+                .unwrap_err();
+            assert_eq!(
+                error.code(),
+                ProblemCode::MacroError,
+                "{source} {call}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_result_uses_the_callers_type_names_for_both_types() {
+    for (schedule, fills, result, body) in [
+        ("impl", "", "__Checked_term__", "value"),
+        (
+            "impl(fills)",
+            "fills: __Fill_ctx__,",
+            "__Checked_term__ & __Fill_ctx__",
+            "(value, fills)",
+        ),
+    ] {
+        let provider = format!(
+            "mod provider; import __comptime__;
+             pub host type Token;
+             pub host fn token() -> Token;
+             pure fn build(_ct: __Comptime__, {fills} _a: __Type__, _t: __Type__,
+                 value: __Checked_term__) -> {result} {{ {body} }}
+             pub macro bad : [A][T] A -> T {{ {schedule} build }}"
         );
+        let caller = "mod main; import provider {type Token as Supplied; fn token; macro bad}
+            host type Token;
+            fn wrong() -> Token { bad[_][Token](token()) }";
+        let error = super::tests::check_package_sources(&[&provider, caller]).unwrap_err();
+        assert_eq!(error.code(), ProblemCode::MacroError, "{error:?}");
+        let message = &error.diagnostic().message;
+        assert!(message.contains("produced `Supplied`"), "{message}");
+        assert!(message.contains("requires `Token`"), "{message}");
+    }
+}
+
+#[test]
+fn residual_alias_binder_shadows_a_consumed_macro_argument() {
+    for (schedule, fills, result) in [
+        ("impl", "", "__Checked_term__"),
+        (
+            "impl(fills)",
+            "fills: __Fill_ctx__,",
+            "__Checked_term__ & __Fill_ctx__",
+        ),
+    ] {
+        let program = |term: &str| {
+            let body = if fills.is_empty() {
+                term.to_owned()
+            } else {
+                format!("({term}, fills)")
+            };
+            format!(
+                "mod main; import __comptime__;
+                type Id = [A] A -> A;
+                pure fn build(ct: __Comptime__, {fills} _a: __Type__, _u: __Checked_term__,
+                    _b: __Type__, value: __Checked_term__) -> {result} {{ {body} }}
+                macro produce : [A] A -> Id {{ {schedule} build }}
+                fn partial() -> [B] B -> B {{ produce[.](()) }}"
+            )
+        };
+        check(&program("value")).unwrap();
+        let error = check_source(&program("__term_unit__(ct)")).unwrap_err();
+        assert_eq!(
+            error.code(),
+            ProblemCode::MacroError,
+            "{schedule}: {error:?}"
+        );
+        let message = &error.diagnostic().message;
+        assert!(message.contains("requires `A`"), "{message}");
+    }
+}
+
+#[test]
+fn unconsumed_result_binder_is_rigid_inside_a_returned_function() {
+    for (schedule, fills, result, body) in [
+        ("impl", "", "__Checked_term__", "__term_unit__(ct)"),
+        (
+            "impl(fills)",
+            "fills: __Fill_ctx__,",
+            "__Checked_term__ & __Fill_ctx__",
+            "(__term_unit__(ct), fills)",
+        ),
+    ] {
+        let source = format!(
+            "mod main; import __comptime__;
+            pure fn build(ct: __Comptime__, {fills} _u: __Checked_term__, _natural: .,
+                _v: __Checked_term__) -> {result} {{ {body} }}
+            macro produce : . -> [A] . -> A {{ {schedule} build }}"
+        );
+        let partial = check_source(&format!(
+            "{source} fn partial() -> [B] . -> B {{ produce(()) }}"
+        ))
+        .unwrap_err();
+        assert_eq!(partial.code(), ProblemCode::MacroError, "{partial:?}");
+        assert!(
+            partial.diagnostic().message.contains("requires `A`"),
+            "{partial:?}"
+        );
+        let applied = check_source(&format!(
+            "{source} host type Token; fn full() -> Token {{ produce(())[Token](()) }}"
+        ))
+        .unwrap_err();
+        assert_eq!(applied.code(), ProblemCode::TypeError, "{applied:?}");
     }
 }
 
@@ -207,11 +384,95 @@ fn natural_result_preserves_residual_input_binders_and_values() {
             "__term_unit__(ct)"
         };
         let schedule = if marked { "impl(fills)" } else { "impl" };
-        check(&format!("mod main; import __comptime__;
-            pure fn build(ct: __Comptime__, {capabilities} _natural: ., _unit: __Checked_term__, _input: __Type__, _second: __Checked_term__) -> {result} {{ {body} }}
+        let source = format!("mod main; import __comptime__;
+            pure fn build(ct: __Comptime__, {capabilities} _natural: ., _unit: __Checked_term__, _input: __Type__, _second: __Checked_term__) -> {result} {{ {body} }}");
+        check(&format!(
+            "{source}
             macro produce : [R] . -> [A] A -> R {{ {schedule} build }}
             fn partial() -> [A] A -> . {{ produce[.](()) }}
-            fn run() {{ partial()[.](()) }}")).unwrap();
+            fn run() {{ partial()[.](()) }}"
+        ))
+        .unwrap();
+        let error = check_source(&format!(
+            "{source}
+            macro produce : [R] . -> [A] A -> (R & A) {{ {schedule} build }}
+            fn partial() -> [A] A -> (. & A) {{ produce[.](()) }}"
+        ))
+        .unwrap_err();
+        assert_eq!(error.code(), ProblemCode::MacroError, "{error:?}");
+        let message = &error.diagnostic().message;
+        assert!(message.contains("requires `R & A`"), "{message}");
+        let conflict = source
+            .replace("_second: __Checked_term__", "second: __Checked_term__")
+            .replace(
+                "__term_unit__(ct)",
+                "__intrinsic_pair__(ct, __term_unit__(ct), second)",
+            );
+        let error = check_source(&format!(
+            "{conflict}
+            host type Token;
+            macro produce : [R] . -> [A] A -> (R & A) {{ {schedule} build }}
+            fn partial() -> [B] B -> (Token & B) {{ produce[Token](()) }}"
+        ))
+        .unwrap_err();
+        assert_eq!(error.code(), ProblemCode::TypeError, "{error:?}");
+        assert!(
+            error
+                .diagnostic()
+                .message
+                .contains("expected `Token & A`, found `. & A`"),
+            "{error:?}"
+        );
+
+        let provider = format!(
+            "{}
+            pub type Tail[R] = [A] A -> (R & A);
+            pub macro produce : [R] . -> Tail[R] {{ {schedule} build }}",
+            conflict.replace("mod main;", "mod provider;")
+        );
+        let caller = "mod main; import provider { macro produce }
+            host type Token;
+            fn partial[A]() -> [B] B -> (Token & B) { produce[Token](()) }";
+        let error = super::tests::check_package_sources(&[&provider, caller]).unwrap_err();
+        assert_eq!(error.code(), ProblemCode::TypeError, "{error:?}");
+        assert!(
+            error.diagnostic().message.contains("expected `Token & A`"),
+            "{error:?}"
+        );
+        assert!(error.diagnostic().secondary().is_empty(), "{error:?}");
+
+        // A remaining value parameter need not introduce a type parameter.
+        for expression in ["produce[Token](())", "produce[Token](())(())"] {
+            let provider = format!(
+                "{}
+                pub macro produce : [R] . -> . -> (R & .) {{ {schedule} build }}",
+                conflict
+                    .replace("mod main;", "mod provider;")
+                    .replace("_input: __Type__, ", "")
+            );
+            let caller = format!(
+                "mod main; import provider {{ macro produce }}
+                host type Token;
+                fn run() {{ let _value = {expression}; () }}"
+            );
+            let error = super::tests::check_package_sources(&[&provider, &caller]).unwrap_err();
+            assert_eq!(error.code(), ProblemCode::TypeError, "{error:?}");
+            assert!(
+                error.diagnostic().message.contains("expected `Token & .`"),
+                "{error:?}"
+            );
+            for label in error.diagnostic().secondary() {
+                assert_eq!(
+                    label.file.as_deref(),
+                    Some(Path::new("provider.kio")),
+                    "{error:?}"
+                );
+                assert!(
+                    provider[label.span.start as usize..label.span.end as usize].contains("R & ."),
+                    "{error:?}"
+                );
+            }
+        }
     }
 }
 

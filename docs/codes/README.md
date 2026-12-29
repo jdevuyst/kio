@@ -11,7 +11,8 @@ A shell script receives a number when the command finishes. One number may cover
 - [import-error](entries/import-error.md) — an import cannot be resolved.
 - [internal-error](entries/internal-error.md) — unexpected compiler failure.
 - [literal-type-needed](entries/literal-type-needed.md) — a literal needs a concrete type.
-- [macro-error](entries/macro-error.md) — a macro rejected its input.
+- [macro-error](entries/macro-error.md) — the compiler could not expand a macro or validate its result.
+- [macro-rejected](entries/macro-rejected.md) — a macro declined a call and supplied the explanation.
 - [name-resolution-error](entries/name-resolution-error.md) — a name cannot be bound unambiguously.
 - [parse-error](entries/parse-error.md) — syntax the parser cannot read.
 - [totality-error](entries/totality-error.md) — a termination or recursive-type check failed.

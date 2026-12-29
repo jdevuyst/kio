@@ -397,8 +397,9 @@ A callback whose result still needs context can learn it through a compatible
 sibling or an enclosing expected type connected to that result. A concrete
 result annotation checks the body against the type you wrote. A later use of
 an unannotated local cannot choose a type for its initializer. If a macro
-inspects a type whose required shape is still unknown, the diagnostic points
-to the observation; a type argument or annotation at that input can supply it.
+inspects a type whose required shape is still unknown, the compiler reports
+the failed observation at the macro call. A type argument or annotation at
+that input can supply the missing information.
 
 `__fill__(ct, fills, destination, candidate)` returns a new context with one
 relation appended. Thread that returned context explicitly: the order of those
@@ -660,16 +661,25 @@ set does not grow implicitly.
 
 ## Diagnostics
 
-Return `__macro_error__(ct, message)` when the requested elaboration is not
-defined for the supplied shape. It reports the macro-error category at
-the macro call. Return `__type_error__(ct, message)` when the appropriate result
-is an ordinary type error. Both are checked-term sentinels, not runtime terms.
+When you reject a call, explain which requirement the caller can satisfy.
+Build the message as `__Diagnostic_text__` with `__"message"__(ct)` and the
+display and concatenation helpers. The compiler names the macro and reports
+[`macro-rejected`](../codes/entries/macro-rejected.md) (exit `15`), even
+when your message describes a type requirement.
 
-Build messages as `__Diagnostic_text__` with `__"message"__(ct)` and the display
-and concatenation helpers. Include the operation, the reflected type or shape that failed, and
-the constraint the caller can satisfy. Do not panic for a user-selectable input
-shape; reserve an internal failure for an invariant that earlier checked-term
-construction promised was unreachable.
+- Return `__macro_error__(ct, message)` for a problem with the call as a
+  whole, such as a set of clauses missing an alternative.
+- Return `__macro_error_at__(ct, input, message)` for a particular quoted
+  input. You can select a component with `__intrinsic_fst__` or
+  `__intrinsic_snd__`. If a call computes the product, the compiler marks
+  that call. If you pass a generated local or a capture, it marks the
+  macro invocation. Keep the original quotation for diagnostics when
+  you use `__term_let__` to share a value at runtime.
+
+Both helpers return a checked term. Include it in the result for the
+rejection to take effect. For `impl(fills)`, pair it with the fill context.
+See [Testing macro errors](macro-authoring.md#test-errors-at-the-right-boundary)
+for the difference between a rejection and a compiler error in generated code.
 
 ## Purity
 

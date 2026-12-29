@@ -1,2 +1,2 @@
-A `match!` arms-tuple element that isn't of function type gives the
-imported elaborator no callable clause for that slot.
+The first clause is a number. The macro should identify the clause
+and underline the annotated literal.

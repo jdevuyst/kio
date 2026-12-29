@@ -89,8 +89,8 @@ use crate::pass::typecheck_core::{
     UserMacroEvalArtifactPair, UserMacroMemoInputKey, UserMacroMemoKey, UserMacroPreparedKey,
     UserMacroPreparedPurpose, UserMacroTemplate, UserMacroTemplateGeneratedImport,
     UserMacroTemplateResult, check_well_formed_type, collect_free_type_vars, compute_kind,
-    display_type, fresh_type_var, source_type_spelling, subst_type, synth_literal, synth_path,
-    synth_seq, ty_path, ty_product,
+    display_type, fresh_type_var, subst_type, synth_literal, synth_path, synth_seq, ty_path,
+    ty_product,
 };
 type InternedType = crate::pass::typecheck_core::InternedType<Lowered>;
 type RecordedTypeResolution = crate::pass::typecheck_core::RecordedTypeResolution<Lowered>;
@@ -545,6 +545,13 @@ impl UserMacroSignatureLayout {
         })
     }
 
+    fn type_slot_count(&self) -> usize {
+        self.layers
+            .iter()
+            .map(|layer| layer.type_params.len())
+            .sum()
+    }
+
     fn slot_count(&self) -> usize {
         self.layers
             .iter()
@@ -588,7 +595,7 @@ pub(crate) struct TypedUserMacroCallSource {
 /// is the only point at which goal-free types become ABI values.
 pub(crate) struct PreparedUserMacroAction<'m> {
     node_id: NodeId,
-    name: String,
+    alias: Option<&'m str>,
     macro_def: &'m crate::ast::UserMacroDef<Lowered>,
     macro_module: Option<&'m Module>,
     call_ty: InternedType,
@@ -875,12 +882,7 @@ impl<'m> PreparedUserMacroAction<'m> {
         let mut lexical_binders = Vec::new();
         let mut reserved =
             generated_macro_type_names_projected(&self.layout, &call.observed_types, tcx);
-        let type_count = self
-            .layout
-            .layers
-            .iter()
-            .map(|layer| layer.type_params.len())
-            .sum();
+        let type_count = self.layout.type_slot_count();
         let value_count = self
             .layout
             .layers
@@ -1064,8 +1066,11 @@ impl<'m> PreparedUserMacroAction<'m> {
             result_span: self.result_span,
             schedule: self.macro_def.schedule,
             node_id: self.node_id,
-            name: self.name,
-            macro_module_path: self.macro_module.map(module_path_string),
+            name: self.macro_def.name.as_str().into(),
+            alias: self.alias.map(Into::into),
+            macro_module_path: self
+                .macro_module
+                .map(|module| module_path_string(module).into_boxed_str()),
             values: completed.values,
             abi_inputs,
             residual_shape: typed.result_ty,
@@ -1135,6 +1140,45 @@ pub(crate) struct ReadyProjectedUserMacroAction<'m> {
 }
 
 impl ReadyProjectedUserMacroAction<'_> {
+    pub(crate) fn invalid_natural_result(
+        &self,
+        actual: &InternedType,
+        tcx: &TypeCtx<'_, '_>,
+        mut fixed: impl FnMut(&crate::normalization::Value) -> Option<Type>,
+    ) -> Option<Error> {
+        let (required, natural) = self.action.layout.disproved_result_pattern(
+            self.action.span,
+            actual,
+            tcx,
+            std::iter::empty(),
+            self.residual_reflection_bindings(),
+            |index| match &self.declared_inputs[index] {
+                crate::normalization::Value::Unit => Some(None),
+                value => fixed(value).map(Some),
+            },
+        )?;
+        Some(invalid_macro_result(
+            self.action.span,
+            &self.qualified_name(&tcx.env.module_path),
+            actual,
+            &required,
+            tcx.env.module,
+            tcx.in_scope_type_param_binders(),
+            self.residual_type_binders()
+                .map(|binder| &binder.param)
+                .chain(&natural),
+        ))
+    }
+
+    pub(crate) fn qualified_name(&self, caller: &str) -> String {
+        let module = self.action.macro_module.map(module_path_string);
+        format!(
+            "{}.{}",
+            module.as_deref().unwrap_or(caller),
+            self.action.macro_def.name
+        )
+    }
+
     pub(crate) fn result_span(&self) -> Span {
         self.action.result_span()
     }
@@ -1818,13 +1862,13 @@ fn complete_user_macro_abi(
                     args: Vec::new(),
                     meta: Meta::new(span),
                 };
+                // A returned alias can introduce a binder with the same
+                // spelling as a consumed argument. Its body sees the new binder.
+                substitutions.insert(param.name.clone(), generated_ty.clone());
                 residual_type_params.push(generated.param.clone());
                 residual_reflection_binders.push(generated);
                 InternedType::fresh_canonical(generated_ty)
             };
-            substitutions
-                .entry(param.name.clone())
-                .or_insert_with(|| resolved.clone_type());
             if mode == UserMacroTypeSlotMode::NaturalResult {
                 inputs.push(UserMacroTemplateInput::NaturalResult);
             } else {
@@ -3767,8 +3811,9 @@ enum DeferredElaboration {
 #[derive(Debug)]
 pub(crate) struct DeferredUserMacroElaboration {
     node_id: NodeId,
-    name: String,
-    macro_module_path: Option<String>,
+    name: Box<str>,
+    alias: Option<Box<str>>,
+    macro_module_path: Option<Box<str>>,
     values: Vec<Expr>,
     abi_inputs: Vec<UserMacroTemplateInput>,
     residual_shape: Option<InternedType>,
@@ -3782,11 +3827,159 @@ pub(crate) struct DeferredUserMacroElaboration {
     span: Span,
 }
 
+impl DeferredUserMacroElaboration {
+    pub(crate) fn invalid_natural_result(
+        &self,
+        actual: &InternedType,
+        tcx: &TypeCtx<'_, '_>,
+    ) -> Option<Error> {
+        let (definition, provider) = resolve_user_macro_for_call(
+            self.alias.as_deref().unwrap_or(&self.name),
+            self.span,
+            tcx,
+        )
+        .ok()?;
+        let call_ty = user_macro_call_type(None, definition, provider, tcx);
+        let layout = user_macro_signature_layout(&call_ty, &tcx.env.alias_ctx());
+        let arguments = &self.abi_inputs[self.abi_inputs.len() - layout.slot_count()..];
+        // Discharge runs after the caller's TypeCtx has gone away. Every
+        // reflected argument carries the caller's lexical identities, plus
+        // the residual binders introduced up to that argument.
+        let reflected = arguments.iter().find_map(|slot| match slot {
+            UserMacroTemplateInput::Type(ty)
+            | UserMacroTemplateInput::Term { value_ty: ty, .. }
+            | UserMacroTemplateInput::BoundTerm { value_ty: ty, .. } => Some(ty.clone()),
+            _ => None,
+        });
+        let caller = crate::normalization::ProjectedReflection::closed(reflected)
+            .lexical_bindings()
+            .into_iter()
+            .filter(|(_, variable)| variable.caller_identity().is_some());
+        let module = self
+            .macro_module_path
+            .as_deref()
+            .unwrap_or(&tcx.env.module_path);
+        let (required, natural) = layout.disproved_result_pattern(
+            self.span,
+            actual,
+            tcx,
+            caller,
+            self.residual_reflection_bindings.iter().cloned(),
+            |index| match &arguments[index] {
+                UserMacroTemplateInput::NaturalResult => Some(None),
+                UserMacroTemplateInput::Type(ty) => {
+                    Some(Some(crate::ast::convert_type(ty.as_type())))
+                }
+                _ => unreachable!("a declared type parameter has a type or natural result slot"),
+            },
+        )?;
+        Some(invalid_macro_result(
+            self.span,
+            &format!("{module}.{}", self.name),
+            actual,
+            &required,
+            tcx.env.module,
+            self.ambient_type_names.clone(),
+            self.residual_abstraction
+                .layers
+                .iter()
+                .flat_map(|layer| &layer.type_params)
+                .chain(&natural),
+        ))
+    }
+
+    fn rejection(
+        &self,
+        caller: &str,
+        report: &crate::pass::typecheck_core::MacroRejection,
+    ) -> Error {
+        let owner = self.macro_module_path.as_deref().unwrap_or(caller);
+        let at = report.target.as_ref().and_then(|target| {
+            let crate::normalization::DiagnosticInput::Template(index) = target.input else {
+                return None;
+            };
+            self.values
+                .get(index)
+                .map(|input| macro_input_span(input, target))
+        });
+        macro_rejection(
+            owner,
+            &self.name,
+            self.alias.as_deref(),
+            self.span,
+            at,
+            &report.message,
+        )
+    }
+}
+
+// Only a written product exposes component locations. A quotation of a
+// variable or computed pair stops at the supplying expression, regardless of
+// what the compiler might know about how that value was produced.
+pub(crate) fn macro_input_span(
+    mut input: &Expr,
+    target: &crate::normalization::DiagnosticTarget,
+) -> Span {
+    for &right in &target.steps {
+        let Expr::Call { callee, args, .. } = input else {
+            break;
+        };
+        let Expr::Path { segments, .. } = callee.as_ref() else {
+            break;
+        };
+        if !matches!(segments.as_slice(), [name] if name.as_str() == "__pair__") {
+            break;
+        }
+        let ([CallArg::Value(first), CallArg::Value(second)]
+        | [
+            CallArg::Type(_),
+            CallArg::Value(first),
+            CallArg::Value(second),
+        ]
+        | [
+            CallArg::Type(_),
+            CallArg::Type(_),
+            CallArg::Value(first),
+            CallArg::Value(second),
+        ]) = args.as_slice()
+        else {
+            break;
+        };
+        input = if right { second } else { first };
+    }
+    input.span()
+}
+
+fn macro_rejection(
+    owner: &str,
+    name: &str,
+    alias: Option<&str>,
+    call: Span,
+    at: Option<Span>,
+    message: &str,
+) -> Error {
+    let reporter = match alias {
+        Some(written) => format!("`{written}` (macro `{owner}.{name}`)"),
+        None => format!("macro `{owner}.{name}`"),
+    };
+    // The author supplies only the quoted text. Keep every continuation
+    // inside the report even in clients that render plain strings.
+    let text = crate::diagnostic::printable(message).replace('\n', "\n    ");
+    let primary = at.unwrap_or(call);
+    let error = Error::macro_rejected(primary, format!("{reporter} reports “{text}”"));
+    if primary == call {
+        error
+    } else {
+        error.with_secondary(call, "in this macro call")
+    }
+}
+
 pub(crate) struct ReadyUserMacroAction {
     schedule: crate::ast::MacroSchedule,
     node_id: NodeId,
-    name: String,
-    macro_module_path: Option<String>,
+    name: Box<str>,
+    alias: Option<Box<str>>,
+    macro_module_path: Option<Box<str>>,
     values: Vec<Expr>,
     abi_inputs: Vec<UserMacroTemplateInput>,
     residual_shape: Option<InternedType>,
@@ -3821,6 +4014,7 @@ impl ReadyUserMacroAction {
         DeferredUserMacroElaboration {
             node_id: self.node_id,
             name: self.name,
+            alias: self.alias,
             macro_module_path: self.macro_module_path,
             values: self.values,
             abi_inputs: self.abi_inputs,
@@ -3877,7 +4071,7 @@ pub(crate) fn evaluate_ready_user_macro_action<'m>(
     )?;
     let result_ty = match &computed {
         Ok(template) => crate::ast::convert_type::<UncheckedPrime, Lowered>(template.result_ty()),
-        Err(message) => return Err(Error::macro_error(obligation.span, message.clone())),
+        Err(report) => return Err(obligation.rejection(&tcx.env.module_path, report)),
     };
     check_well_formed_type(&result_ty)?;
     let result_ty = InternedType::fresh_canonical(result_ty);
@@ -3892,7 +4086,7 @@ pub(crate) fn evaluate_ready_projected_user_macro_action<'m>(
 ) -> Result<StagedReadyProjectedUserMacroEvaluation<'m>, Error> {
     let packet = ready.eval_packet();
     let evaluated = evaluate_user_macro_packet(
-        &ready.action.name,
+        &ready.action.macro_def.name,
         ready.action.macro_module.map(module_path_string).as_deref(),
         &ready.captures.imports,
         ready.action.span,
@@ -3907,6 +4101,8 @@ pub(crate) fn evaluate_ready_projected_user_macro_action<'m>(
 
 pub(crate) fn prevalidate_ready_projected_user_macro_action<'m>(
     evaluation: StagedReadyProjectedUserMacroEvaluation<'m>,
+    caller: &str,
+    locate: impl FnOnce(&crate::normalization::DiagnosticTarget) -> Option<Span>,
 ) -> Result<
     (
         ReadyProjectedUserMacroAction<'m>,
@@ -3930,6 +4126,18 @@ pub(crate) fn prevalidate_ready_projected_user_macro_action<'m>(
         &evaluation.ready.proof,
         &evaluation.ready.fills,
         span,
+        |message, target| {
+            let action = &evaluation.ready.action;
+            let owner = action.macro_module.map(module_path_string);
+            macro_rejection(
+                owner.as_deref().unwrap_or(caller),
+                &action.macro_def.name,
+                action.alias,
+                span,
+                target.and_then(locate),
+                message,
+            )
+        },
     )?;
     Ok((evaluation.ready, checked, returned_context))
 }
@@ -3940,6 +4148,7 @@ fn prevalidate_projected_returned_values(
     proof: &crate::pass::typecheck_core::apply::fills::MarkedComptimeProof,
     initial_context: &crate::pass::typecheck_core::apply::fills::FillContext,
     span: Span,
+    reject: impl FnOnce(&str, Option<&crate::normalization::DiagnosticTarget>) -> Error,
 ) -> Result<
     (
         crate::pass::typecheck_core::apply::fills::ProjectedCheckedResult,
@@ -3959,7 +4168,7 @@ fn prevalidate_projected_returned_values(
     let checked = match checked {
         crate::normalization::Value::CheckedTerm(checked) => {
             crate::pass::typecheck_core::apply::fills::ProjectedCheckedResult::Closed(
-                prevalidate_projected_closed_checked_result(checked.clone(), span)?,
+                checked.clone(),
             )
         }
         crate::normalization::Value::Projected(_) => {
@@ -3973,7 +4182,6 @@ fn prevalidate_projected_returned_values(
                         "fills macro returned a projected value other than an authenticated `__Checked_term__`",
                     )
                 })?;
-            prevalidate_projected_checked_error(recipe.checked_error(), span)?;
             crate::pass::typecheck_core::apply::fills::ProjectedCheckedResult::Recipe(recipe)
         }
         _ => {
@@ -3983,28 +4191,18 @@ fn prevalidate_projected_returned_values(
             ));
         }
     };
-    Ok((checked, returned_context))
-}
-
-fn prevalidate_projected_closed_checked_result(
-    checked: crate::normalization::EvalRef<crate::normalization::CheckedTerm>,
-    span: Span,
-) -> Result<crate::normalization::EvalRef<crate::normalization::CheckedTerm>, Error> {
-    prevalidate_projected_checked_error(checked.checked_error(), span)?;
-    Ok(checked)
-}
-
-fn prevalidate_projected_checked_error(
-    checked_error: Option<(crate::normalization::CheckedTermErrorKind, &str)>,
-    span: Span,
-) -> Result<(), Error> {
-    if let Some((kind, message)) = checked_error {
+    use crate::pass::typecheck_core::apply::fills::ProjectedCheckedResult;
+    let failure = match &checked {
+        ProjectedCheckedResult::Closed(term) => term.checked_error_with_target(),
+        ProjectedCheckedResult::Recipe(recipe) => recipe.checked_error(),
+    };
+    if let Some((kind, message, target)) = failure {
         return Err(match kind {
             crate::normalization::CheckedTermErrorKind::Macro => Error::macro_error(span, message),
-            crate::normalization::CheckedTermErrorKind::Type => Error::type_(span, message),
+            crate::normalization::CheckedTermErrorKind::Rejected => reject(message, target),
         });
     }
-    Ok(())
+    Ok((checked, returned_context))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5760,7 +5958,9 @@ impl Elaborations {
                 validation?;
             }
             let elaborated = user_macro_template_to_elaboration(
-                template,
+                template
+                    .as_ref()
+                    .map_err(|report| ob.rejection(&env.module_path, report)),
                 UserMacroReplayInputs {
                     values: &ob.values,
                     residual_eta: Some(&ob.residual_abstraction),
@@ -7255,7 +7455,7 @@ pub(crate) fn prepare_user_macro_action<'m>(
         result_span: span,
         node_id: elaboration_node_id(original)
             .expect("a user-macro expression carries an elaboration node"),
-        name: macro_def.name.clone(),
+        alias: (name != macro_def.name).then_some(name),
         macro_def,
         macro_module,
         call_ty,
@@ -8319,9 +8519,10 @@ fn user_macro_template_memo_key_with_budget(
     }
     let mut key = UserMacroMemoKey::new(
         ob.macro_module_path
-            .clone()
-            .unwrap_or_else(|| env.module_path.clone()),
-        ob.name.clone(),
+            .as_deref()
+            .unwrap_or(&env.module_path)
+            .to_owned(),
+        ob.name.to_string(),
         inputs,
     )
     .with_result_type(
@@ -8661,8 +8862,10 @@ fn compute_user_macro_template<'m>(
                 trusted_user_macro_template(checked, request.residual_reflection_bindings);
             Ok(Ok(template))
         }
-        Err(UserMacroDecodeError::Diagnostic(message)) => Ok(Err(message)),
-        Err(UserMacroDecodeError::Type(message)) => Err(Error::type_(request.span, message)),
+        Err(UserMacroDecodeError::Diagnostic(message)) => {
+            Err(Error::macro_error(request.span, message))
+        }
+        Err(UserMacroDecodeError::Rejected(report)) => Ok(Err(report)),
         Err(UserMacroDecodeError::Evaluation(fault)) => Err(fault.into_error(request.span)),
     }
 }
@@ -8743,20 +8946,222 @@ fn validate_user_macro_template_result<'m>(
     )
     .is_err()
     {
-        let target_display =
-            source_type_spelling(target.as_type(), env.module, target.identity_is_canonical());
-        let checked_display = source_type_spelling(checked.ty(), artifact_module, true);
-        return Err(Error::macro_error(
+        let actual = InternedType::fresh_canonical(crate::ast::convert_type(checked.ty()));
+        if ob
+            .abi_inputs
+            .iter()
+            .any(|slot| matches!(slot, UserMacroTemplateInput::NaturalResult))
+        {
+            let mut scratch = Elaborations::default();
+            let tcx = TypeCtx::new(env, &mut scratch);
+            return Err(ob.invalid_natural_result(&actual, &tcx).unwrap_or_else(|| {
+                macro_caller_mismatch(
+                    ob.span,
+                    &actual,
+                    target,
+                    env.module,
+                    binders,
+                    ob.residual_abstraction
+                        .layers
+                        .iter()
+                        .flat_map(|layer| &layer.type_params),
+                )
+            }));
+        }
+        return Err(invalid_macro_result(
             ob.span,
-            format!(
-                "user macro returned a checked term of type `{}` but the declared \
-                 result type was `{}`",
-                display_type(&checked_display),
-                display_type(&target_display)
-            ),
+            &format!("{macro_module_path}.{}", ob.name),
+            &actual,
+            target,
+            env.module,
+            ob.ambient_type_names.clone(),
+            ob.residual_abstraction
+                .layers
+                .iter()
+                .flat_map(|layer| &layer.type_params),
         ));
     }
     Ok(())
+}
+
+impl UserMacroSignatureLayout {
+    // Only after the result equation fails, ask whether *any* instantiation
+    // of the natural binders could have produced the returned type. A fixed
+    // component or a repeated binder can disprove this even in a mixed result.
+    fn disproved_result_pattern(
+        &self,
+        span: Span,
+        actual: &InternedType,
+        tcx: &TypeCtx<'_, '_>,
+        caller: impl Iterator<Item = (String, crate::normalization::ReflectedVariable)>,
+        residual: impl Iterator<Item = (String, crate::normalization::ReflectedVariable)>,
+        mut argument: impl FnMut(usize) -> Option<Option<Type>>,
+    ) -> Option<(InternedType, Vec<TypeParam>)> {
+        use crate::pass::typecheck_core::{
+            GoalOwnerKind, GoalStore, IsolatedSpecialization, IsolatedSpecializationContextBuilder,
+            solve_scoped_specialization_by_name,
+        };
+        let mut fixed = HashMap::new();
+        let mut natural = Vec::new();
+        let mut reserved = tcx.in_scope_type_param_binders();
+        collect_free_type_vars(actual.as_type(), &mut reserved);
+        // Application consumes a prefix. Each remaining type parameter binds
+        // the body of the returned function, even if the macro sees Unit.
+        let residual = residual.collect::<Vec<_>>();
+        let consumed = self.type_slot_count() - residual.len();
+        let mut type_slots = std::iter::repeat_n(None, consumed).chain(residual.iter().map(Some));
+        for (index, slot) in self.slots().enumerate() {
+            let UserMacroSignatureSlot::Type(param) = slot else {
+                continue;
+            };
+            if let Some((name, _)) = type_slots
+                .next()
+                .expect("one entry per declaration type slot")
+            {
+                fixed.insert(param.name.clone(), ty_path(name, span));
+            } else if let Some(ty) = argument(index)? {
+                collect_free_type_vars(&ty, &mut reserved);
+                fixed.insert(param.name.clone(), ty);
+            } else {
+                natural.push(param.clone());
+            }
+        }
+        if matches!(self.result_ty.as_type(), Type::Path { segments, args, .. }
+            if args.is_empty() && segments.len() == 1 && natural.iter().any(|p| p.name == segments[0].as_str()))
+        {
+            return None;
+        }
+        let bindings = caller
+            .chain(residual)
+            .map(|(name, variable)| {
+                reserved.insert(name.clone());
+                (
+                    name,
+                    crate::ast::Kind::arrow_chain(variable.arity()),
+                    variable.caller_identity(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for param in &mut natural {
+            let original = param.name.clone();
+            *param = generated_macro_type_param(param, &mut reserved);
+            fixed.insert(original, ty_path(&param.name, span));
+        }
+        let pattern = InternedType::fresh_with_identity(
+            subst_type(self.result_ty.as_type(), &fixed),
+            self.result_ty.identity_is_canonical(),
+        );
+        let mut store = GoalStore::new();
+        let owner = store
+            .begin_owner(
+                None,
+                store.scope_from_type_ctx(tcx),
+                GoalOwnerKind::Application,
+                span,
+            )
+            .ok()?;
+        let pattern = store
+            .scoped_type_with_lexical_foralls(owner, pattern, &natural, span)
+            .ok()?
+            .projected_reflection_rebind(&HashMap::new(), &bindings)?;
+        let target = store
+            .scoped_type(owner, actual.clone(), span)
+            .ok()?
+            .projected_reflection_rebind(&HashMap::new(), &bindings)?;
+        let mut context = IsolatedSpecializationContextBuilder::new(tcx);
+        let pattern = context.canonicalize_carrier(&pattern, tcx).ok()?;
+        let target = context.canonicalize_carrier(&target, tcx).ok()?;
+        match solve_scoped_specialization_by_name(
+            &natural,
+            &pattern,
+            &target,
+            span,
+            &context.finish(),
+            None,
+        ) {
+            Ok(IsolatedSpecialization::NoMatch) => Some((pattern.ty().clone(), natural)),
+            Ok(IsolatedSpecialization::Matched(_)) | Err(_) => None,
+        }
+    }
+}
+
+fn macro_result_spellings<'a>(
+    actual: &InternedType,
+    required: &InternedType,
+    module: &Module,
+    mut bound: HashSet<String>,
+    params: impl Iterator<Item = &'a TypeParam>,
+) -> ([Type; 2], std::collections::BTreeSet<String>) {
+    use crate::pass::visit_mut::TypecheckVisitMut;
+    let mut free = HashSet::new();
+    collect_free_type_vars(actual.as_type(), &mut free);
+    collect_free_type_vars(required.as_type(), &mut free);
+    let mut names = HashMap::new();
+    let mut displayed = free.clone();
+    for param in params {
+        bound.insert(param.name.clone());
+        if free.contains(&param.name)
+            && let Some(written) = param.written_name()
+            && displayed.insert(written.to_owned())
+        {
+            bound.insert(written.to_owned());
+            names.insert(param.name.clone(), written.to_owned());
+        }
+    }
+    let (mut types, owners) = crate::pass::typecheck_core::diagnostic_spellings(
+        module,
+        &bound,
+        [
+            (actual.as_type(), actual.identity_is_canonical()),
+            (required.as_type(), required.identity_is_canonical()),
+        ],
+    );
+    if !names.is_empty() {
+        for ty in &mut types {
+            crate::pass::binder_presentation::TypeNameProjection::new(ty, names.clone())
+                .visit_type(ty);
+        }
+    }
+    (types, owners)
+}
+
+pub(crate) fn macro_caller_mismatch<'a>(
+    span: Span,
+    actual: &InternedType,
+    expected: &InternedType,
+    module: &Module,
+    bound: HashSet<String>,
+    params: impl Iterator<Item = &'a TypeParam>,
+) -> Error {
+    // A substituted result can still carry offsets from a provider or one
+    // of its aliases. Only a located requirement identifies its source file.
+    crate::pass::typecheck_core::type_mismatch_from_spellings(
+        actual.as_type(),
+        None,
+        span,
+        expected.requirement_source().map(AsRef::as_ref),
+        macro_result_spellings(actual, expected, module, bound, params),
+    )
+}
+
+pub(crate) fn invalid_macro_result<'a>(
+    span: Span,
+    name: &str,
+    actual: &InternedType,
+    required: &InternedType,
+    module: &Module,
+    bound: HashSet<String>,
+    params: impl Iterator<Item = &'a TypeParam>,
+) -> Error {
+    let (types, owners) = macro_result_spellings(actual, required, module, bound, params);
+    let [actual, required] = types.each_ref().map(display_type);
+    Error::macro_error(
+        span,
+        format!(
+            "Macro `{name}` produced `{actual}`. Its declaration requires `{required}` for this call."
+        ),
+    )
+    .with_displayed_type_owners(owners)
 }
 
 struct UserMacroReplayInputs<'a> {
@@ -8775,7 +9180,7 @@ struct UserMacroReplayResult {
 }
 
 fn user_macro_template_to_elaboration(
-    template: &UserMacroTemplateResult,
+    template: Result<&UserMacroTemplate, Error>,
     inputs: UserMacroReplayInputs<'_>,
     span: Span,
     replay: &mut UserMacroReplayEnv<'_>,
@@ -9054,7 +9459,7 @@ fn user_macro_template_to_elaboration(
                 computation: emitted_computation,
             })
         }
-        Err(message) => Err(Error::macro_error(span, message.clone())),
+        Err(error) => Err(error),
     };
     if let Some(replay_start) = replay_start {
         replay
@@ -9207,7 +9612,7 @@ fn user_macro_template_verification_expr(
 
 enum UserMacroDecodeError {
     Diagnostic(String),
-    Type(String),
+    Rejected(crate::pass::typecheck_core::MacroRejection),
     Evaluation(crate::normalization::ComptimeFault),
 }
 
@@ -9221,13 +9626,18 @@ fn decode_user_macro_result(
     }
     match value {
         Value::CheckedTerm(term) => {
-            if let Some((kind, message)) = term.checked_error() {
+            if let Some((kind, message, target)) = term.checked_error_with_target() {
                 match kind {
                     crate::normalization::CheckedTermErrorKind::Macro => {
                         Err(UserMacroDecodeError::Diagnostic(message.to_owned()))
                     }
-                    crate::normalization::CheckedTermErrorKind::Type => {
-                        Err(UserMacroDecodeError::Type(message.to_owned()))
+                    crate::normalization::CheckedTermErrorKind::Rejected => {
+                        Err(UserMacroDecodeError::Rejected(
+                            crate::pass::typecheck_core::MacroRejection {
+                                message: message.to_owned(),
+                                target: target.cloned().map(Box::new),
+                            },
+                        ))
                     }
                 }
             } else {
@@ -9331,6 +9741,65 @@ mod tests {
     }
 
     #[test]
+    fn macro_rejections_locate_written_inputs_in_both_schedules() {
+        for fills in [false, true] {
+            let (ctx, result, schedule) = if fills {
+                (
+                    "fills: __Fill_ctx__,",
+                    "(__Checked_term__ & __Fill_ctx__)",
+                    "impl(fills)",
+                )
+            } else {
+                ("", "__Checked_term__", "impl")
+            };
+            for (input, target, expected) in [
+                ("(a, (b, c))", "value", "(a, (b, c))"),
+                ("a, (b, c)", "value", "blame(a, (b, c))"),
+                (
+                    "(a, (b, c))",
+                    "__intrinsic_snd__(ct, __term_type__(ct, value), value)",
+                    "(b, c)",
+                ),
+                (
+                    "((a, b), c)",
+                    "__intrinsic_fst__(ct, __term_type__(ct, value), value)",
+                    "(a, b)",
+                ),
+                (
+                    "saved",
+                    "__intrinsic_snd__(ct, __term_type__(ct, value), value)",
+                    "saved",
+                ),
+                ("a", "__intrinsic_pair__(ct, value, value)", "blame(a)"),
+            ] {
+                let rejection = format!(r#"__macro_error_at__(ct, {target}, __"invalid"__(ct))"#);
+                let body = if fills {
+                    format!("({rejection}, fills)")
+                } else {
+                    rejection
+                };
+                let source = format!("mod main;
+                    import __comptime__;
+                    pure fn build(ct: __Comptime__, {ctx} _r: __Type__, value: __Checked_term__) -> {result} {{ {body} }}
+                    macro blame : [R] R -> . {{ {schedule} build }}
+                    fn run(a: ., b: ., c: .) {{ let saved = (a, (b, c)); blame({input}) }}");
+                let error = check_package_sources(&[&source]).unwrap_err();
+                assert_eq!(
+                    error.code(),
+                    crate::codes::ProblemCode::MacroRejected,
+                    "{error:?}"
+                );
+                let start = source.rfind(expected).unwrap() as u32;
+                assert_eq!(
+                    error.diag().0,
+                    Span::new(start, start + expected.len() as u32),
+                    "{schedule}, {input}, {target}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn comptime_literal_diagnostic_payload_is_evaluated() {
         let error = check_package_sources(&[r#"mod main;
             import __comptime__;
@@ -9342,7 +9811,7 @@ mod tests {
         "#])
         .expect_err("the constructed diagnostic must reach the macro error operation");
         assert!(error.diag().1.contains("literal-type-needed"), "{error:?}");
-        assert_eq!(error.code(), crate::codes::ProblemCode::MacroError);
+        assert_eq!(error.code(), crate::codes::ProblemCode::MacroRejected);
         assert_eq!(error.exit_code(), crate::exit_code::ExitCode::Macro);
     }
 
@@ -9922,6 +10391,7 @@ mod tests {
             &proof,
             &fills,
             span,
+            |message, _| Error::macro_rejected(span, message.to_owned()),
         ) {
             Err(error) => error,
             Ok(_) => panic!("a foreign context must be rejected before its checked payload"),
@@ -9942,8 +10412,8 @@ mod tests {
                 "projected macro failure",
             ),
             (
-                crate::normalization::CheckedTermErrorKind::Type,
-                "projected type failure",
+                crate::normalization::CheckedTermErrorKind::Rejected,
+                "projected rejection",
             ),
         ] {
             let checked =
@@ -9956,15 +10426,17 @@ mod tests {
                 &proof,
                 &fills,
                 span,
+                |message, _| Error::macro_rejected(span, message.to_owned()),
             ) {
                 Err(error) => error,
                 Ok(_) => panic!("a checked error must not reach fills result adoption"),
             };
             let diagnostic = match (kind, error) {
                 (crate::normalization::CheckedTermErrorKind::Macro, Error::Macro(diagnostic))
-                | (crate::normalization::CheckedTermErrorKind::Type, Error::Type(diagnostic)) => {
-                    diagnostic
-                }
+                | (
+                    crate::normalization::CheckedTermErrorKind::Rejected,
+                    Error::Macro(diagnostic),
+                ) => diagnostic,
                 (_, other) => panic!("checked error changed category: {other:?}"),
             };
             assert_eq!(diagnostic.span, span);
@@ -9991,6 +10463,7 @@ mod tests {
             &proof,
             &fills,
             span,
+            |message, _| Error::macro_rejected(span, message.to_owned()),
         ) {
             Err(error) => error,
             Ok(_) => panic!("a foreign context must win before a nested checked error"),
@@ -10010,6 +10483,7 @@ mod tests {
             &foreign_proof,
             &fills,
             span,
+            |message, _| Error::macro_rejected(span, message.to_owned()),
         ) {
             Err(error) => error,
             Ok(_) => panic!("a foreign recipe must win before its nested checked error"),
@@ -10029,6 +10503,7 @@ mod tests {
             &proof,
             &fills,
             span,
+            |message, _| Error::macro_rejected(span, message.to_owned()),
         ) {
             Err(error) => error,
             Ok(_) => {
@@ -10048,15 +10523,16 @@ mod tests {
             &proof,
             &fills,
             span,
+            |message, _| Error::macro_rejected(span, message.to_owned()),
         ) {
             Err(error) => error,
             Ok(_) => panic!("the first nested checked error must win"),
         };
-        let Error::Type(ordered_diagnostic) = ordered_error else {
+        let Error::Macro(ordered_diagnostic) = ordered_error else {
             panic!("projected checked-error traversal changed order: {ordered_error:?}")
         };
         assert_eq!(ordered_diagnostic.span, span);
-        assert_eq!(ordered_diagnostic.message, "left projected type failure");
+        assert_eq!(ordered_diagnostic.message, "left projected rejection");
     }
 
     #[test]
@@ -10962,7 +11438,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
         }
     }
 
-    fn check_package_sources(sources: &[&str]) -> Result<(), Error> {
+    pub(super) fn check_package_sources(sources: &[&str]) -> Result<(), Error> {
         if sources
             .iter()
             .any(|source| source_imports_control_support(source))
@@ -16047,7 +16523,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
         .expect("ordinary row update source checks");
     }
 
-    fn row_update_macro_err(source: &str) -> String {
+    fn row_update_type_err(source: &str) -> String {
         let error = check_package(&lowered_control_package(&[
             (
                 "row_macros.kio",
@@ -16057,8 +16533,8 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
         ]))
         .expect_err("ordinary row update source rejects");
         match error.error {
-            Error::Macro(diagnostic) => diagnostic.message,
-            other => panic!("expected Macro error, got {other:?}"),
+            Error::Type(diagnostic) => diagnostic.message,
+            other => panic!("expected caller type error, got {other:?}"),
         }
     }
 
@@ -16098,12 +16574,11 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
         row_update_ok(
             "mod main; import row_macros {macro with_} host type First_payload; host type Second_payload; type { First: First_payload { mk; get; }; Second: Second_payload { mk; get; }; }; type State = First & Second; fn consume[A][B](_row: A & B, _left: A, _right: B) -> . { () } fn run( state: State, first: First_payload, second: Second_payload ) -> . { consume( state.>with_ { Second.mk(second) }, Second.mk(second), First.mk(first) ) }",
         );
-        let message = row_update_macro_err(
+        let message = row_update_type_err(
             "mod main; import row_macros {macro with_} host type First_payload; host type Second_payload; type { First: First_payload { mk; get; }; Second: Second_payload { mk; get; }; }; type State = First & Second; fn consume[A][B](_row: A & B, _left: A, _right: B) -> . { () } fn run( state: State, first: First_payload, second: Second_payload ) -> . { consume( state.>with_ { Second.mk(second) }, First.mk(first), Second.mk(second) ) }",
         );
         assert!(
-            message.contains("returned a checked term of type `main.Second & main.First`")
-                && message.contains("declared result type was `First & Second`"),
+            message.contains("`Second & First`") && message.contains("`First & Second`"),
             "the natural result must retain its source order: {message}"
         );
     }
@@ -17026,7 +17501,10 @@ fn generic_last() -> . {
         let Error::Macro(Diagnostic { message, .. }) = error else {
             panic!("expected the macro rejection, got {error:?}")
         };
-        assert_eq!(message, "unexpected residual input");
+        assert_eq!(
+            message,
+            "macro `main.relay` reports “unexpected residual input”"
+        );
     }
 
     #[test]
@@ -19035,7 +19513,7 @@ fn generic_last() -> . {
             arg,
             unit.clone(),
         );
-        let template = Ok(trusted_user_macro_template(checked, &[]));
+        let template = trusted_user_macro_template(checked, &[]);
         let memo = crate::pass::typecheck_core::MemoCtx::default();
         let mut replay = UserMacroReplayEnv {
             module_path: "caller",
@@ -19045,7 +19523,7 @@ fn generic_last() -> . {
             memo: &memo,
         };
         user_macro_template_to_elaboration(
-            &template,
+            Ok(&template),
             UserMacroReplayInputs {
                 values,
                 residual_eta: None,
@@ -19258,7 +19736,7 @@ fn generic_last() -> . {
             },
             unit.clone(),
         );
-        let template = Ok(trusted_user_macro_template(checked, &[]));
+        let template = trusted_user_macro_template(checked, &[]);
         let current_capture_imports = [UserMacroTemplateGeneratedImport {
             module_path: "current/helper".to_owned(),
             alias: "_q0".to_owned(),
@@ -19274,7 +19752,7 @@ fn generic_last() -> . {
         };
 
         let replayed = user_macro_template_to_elaboration(
-            &template,
+            Ok(&template),
             UserMacroReplayInputs {
                 values: &[],
                 residual_eta: None,
@@ -20523,7 +21001,10 @@ fn generic_last() -> . {
                 format!("mod main; import macros {{macro probe}} fn run() -> . {{ {call} }}");
             match check_package_sources(&[macro_def, &main]) {
                 Err(Error::Macro(Diagnostic { message, .. })) => {
-                    assert_eq!(message, ".", "{call} reflected the wrong type")
+                    assert_eq!(
+                        message, "macro `macros.probe` reports “.”",
+                        "{call} reflected the wrong type"
+                    )
                 }
                 other => panic!("{call} must reach its evaluator with `A = .`, got {other:?}"),
             }
@@ -26417,7 +26898,7 @@ fn generic_last() -> . {
         let (elaborations, scope, errors) = check_retained_module_error(&package, "main");
         assert_eq!(errors.len(), 1, "{errors:#?}");
         assert!(
-            matches!(&errors[0], Error::Macro(diagnostic) if diagnostic.message == "outer failure")
+            matches!(&errors[0], Error::Macro(diagnostic) if diagnostic.message == "macro `macros.fail` reports “outer failure”")
         );
         assert_eq!(scope.memo().user_macro_template_executions(), 2);
         assert_eq!(
@@ -27273,7 +27754,7 @@ fn generic_last() -> . {
         let Error::Type(diagnostic) = &errors[0] else {
             panic!("the later source must be a Type error: {errors:#?}")
         };
-        assert_eq!(diagnostic.span, source_span(main, "\"wrong\""));
+        assert_eq!(diagnostic.span, source_span(main, "\"wrong\"[String]"));
         assert!(
             diagnostic.message.contains("type mismatch"),
             "unexpected later-source diagnostic: {diagnostic:#?}"
@@ -27752,13 +28233,15 @@ fn generic_last() -> . {
             check_retained_function_at_final(&package, "main", "run");
         let error = result.expect_err("the Unit action result must reject the String target");
 
-        let Error::Macro(diagnostic) = &error else {
-            panic!("the incoherent checked result must be a macro error: {error:#?}");
+        // The implementation never receives Target. Its Unit result conflicts
+        // with the explicit String supplied by the caller.
+        let Error::Type(diagnostic) = &error else {
+            panic!("the caller's target must be a type error: {error:#?}");
         };
         assert_eq!(diagnostic.span, original.span());
         assert_eq!(
             diagnostic.message,
-            "user macro returned a checked term of type `.` but the declared result type was `String`"
+            "type mismatch: expected `String`, found `.`"
         );
         assert!(
             elaborations.elaboration_for("main", &original).is_none(),
@@ -27778,13 +28261,13 @@ fn generic_last() -> . {
         );
 
         let (errored, error_scope, errors) = check_retained_module_error(&package, "main");
-        let [Error::Macro(diagnostic)] = errors.as_slice() else {
-            panic!("the module check must report one macro error: {errors:#?}");
+        let [Error::Type(diagnostic)] = errors.as_slice() else {
+            panic!("the module check must report one caller type error: {errors:#?}");
         };
         assert_eq!(diagnostic.span, original.span());
         assert_eq!(
             diagnostic.message,
-            "user macro returned a checked term of type `.` but the declared result type was `String`"
+            "type mismatch: expected `String`, found `.`"
         );
         assert_eq!(error_scope.memo().user_macro_template_executions(), 1);
         assert!(
@@ -30333,11 +30816,14 @@ fn generic_last() -> . {
         );
         let (elaborations, scope, errors) = check_retained_module_error(&package, "main");
 
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.diagnostic().message.contains("type mismatch")),
-            "the evaluator's exact String result must reject the declared product: {errors:#?}"
+        let [error] = errors.as_slice() else {
+            panic!("expected one invalid expansion: {errors:#?}");
+        };
+        assert_eq!(error.code(), crate::codes::ProblemCode::MacroError);
+        assert_eq!(error.diagnostic().span, original.span());
+        assert_eq!(
+            error.diagnostic().message,
+            "Macro `macros.wrong_shape` produced `String`. Its declaration requires `I32 & A` for this call."
         );
         assert_retained_call_unpublished(&elaborations, "main", &original);
         assert_eq!(scope.memo().user_macro_template_executions(), 1);
@@ -30568,7 +31054,10 @@ fn generic_last() -> . {
             .unwrap_or_else(|| {
                 panic!("same-module macro reports its captured type: {same_errors:#?}")
             });
-        assert_eq!(same_message, "main.Local");
+        assert_eq!(
+            same_message,
+            "macro `main.reveal_capture` reports “main.Local”"
+        );
         assert_eq!(same_scope.memo().user_macro_template_executions(), 1);
 
         let owner_types = "mod owner/types; pub type { Owner: . { pub mk; pub get; }; };";
@@ -30592,7 +31081,10 @@ fn generic_last() -> . {
             .unwrap_or_else(|| {
                 panic!("imported macro reports its captured type: {imported_errors:#?}")
             });
-        assert_eq!(imported_message, "owner/types.Owner");
+        assert_eq!(
+            imported_message,
+            "macro `owner/macros.reveal_capture` reports “owner/types.Owner”"
+        );
         assert!(!imported_message.contains("other/types"));
         assert_eq!(imported_scope.memo().user_macro_template_executions(), 1);
     }
@@ -30611,7 +31103,10 @@ fn generic_last() -> . {
             .unwrap_or_else(|| {
                 panic!("same-module macro reports the captured function type: {same_errors:#?}")
             });
-        assert_eq!(same_message, "main.I32 -> main.I32");
+        assert_eq!(
+            same_message,
+            "macro `main.expose` reports “main.I32 -> main.I32”"
+        );
         assert_eq!(same_scope.memo().user_macro_template_executions(), 1);
 
         let owner = "mod owner/macros; import __comptime__; pub host type I32; pub pure fn helper(value: I32) -> I32 { value } pure fn capture_impl( ct: __Comptime__, captured: __Checked_term__, _source: __Type__, _value: __Checked_term__ ) -> __Checked_term__ { __macro_error__(ct, __type_display__(ct, __term_type__(ct, captured))) } pub macro expose : [T] T -> . { captures helper; impl capture_impl; };";
@@ -30629,7 +31124,10 @@ fn generic_last() -> . {
             .unwrap_or_else(|| {
                 panic!("imported macro reports the captured function type: {imported_errors:#?}")
             });
-        assert_eq!(imported_message, "owner/macros.I32 -> owner/macros.I32");
+        assert_eq!(
+            imported_message,
+            "macro `owner/macros.expose` reports “owner/macros.I32 -> owner/macros.I32”"
+        );
         assert_eq!(imported_scope.memo().user_macro_template_executions(), 1);
     }
 

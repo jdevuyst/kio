@@ -39,7 +39,10 @@ An expression, declaration or annotation failed typechecking. The terminal or ed
 
 ## 15. Macro error
 
-A macro rejected a call or could not derive its result. For example, a match can fail because an alternative is missing. See [macro-error](entries/macro-error.md).
+Macro expansion failed. The keyword tells you who identified the problem.
+
+- [macro-rejected](entries/macro-rejected.md) means the macro rejected a call. For example, a `match` can be missing an alternative.
+- [macro-error](entries/macro-error.md) means the compiler could not expand the macro or validate its result.
 
 ## 16. Totality error
 

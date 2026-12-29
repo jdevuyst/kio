@@ -17,6 +17,8 @@
 
 #![cfg(feature = "repl")]
 
+#[path = "fixtures/macro_rejection.rs"]
+mod macro_rejection;
 mod support;
 
 use std::fs;
@@ -78,6 +80,19 @@ impl Drop for TempPackage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn repl_macro_rejection_identifies_the_author_of_the_message() {
+    use macro_rejection::{APP, CALL, REPORT, TOOLS};
+
+    let package = TempPackage::new("macro-rejection");
+    package.write("app.pkg.kio", "pkg app;\n");
+    package.write("src/tools.kio", TOOLS);
+    package.write("src/app.kio", APP);
+    let output = run_repl(package.path(), &[":enter app", CALL, ":quit"]);
+    let expected = format!("error[macro-rejected]  {REPORT}");
+    assert!(output.lines().any(|line| line == expected), "{output}");
 }
 
 #[test]

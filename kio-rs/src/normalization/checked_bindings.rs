@@ -706,9 +706,14 @@ fn map_node(
             true_body: child(true_body),
             false_body: child(false_body),
         },
-        MacroError { kind, message } => MacroError {
+        MacroError {
+            kind,
+            message,
+            target,
+        } => MacroError {
             kind: *kind,
             message: message.clone(),
+            target: target.clone(),
         },
     }
 }

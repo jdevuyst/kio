@@ -452,7 +452,7 @@ fn module_path_key(path: &ModulePath) -> String {
         .join("/")
 }
 
-#[cfg(feature = "surface")]
+#[cfg(all(test, feature = "surface"))]
 pub(crate) fn source_type_spelling<P>(
     ty: &Type<P>,
     module: &Module<P>,
@@ -506,7 +506,7 @@ where
 /// If a provider path left in the message also names an unrelated
 /// import, use provider paths throughout. Keep bare local names,
 /// selected imports and lexical binders in their ordinary spelling.
-pub(super) fn diagnostic_spellings<
+pub(crate) fn diagnostic_spellings<
     P,
     L: crate::pass::resolve::ContractBinderLookup + ?Sized,
     const N: usize,

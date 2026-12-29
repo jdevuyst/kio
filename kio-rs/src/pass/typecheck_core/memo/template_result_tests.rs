@@ -142,9 +142,13 @@ fn cached_template_errors_guard_target_presentation() {
             crate::pass::typecheck_core::display_type(&target)
         );
         let result = memo
-            .user_macro_template_or_compute(key, || Ok::<_, ()>(Err(message.clone())), |_| {})
+            .user_macro_template_or_compute(
+                key,
+                || Ok::<_, ()>(Err(message.as_str().into())),
+                |_| {},
+            )
             .unwrap();
-        assert_eq!(result.unwrap_err(), message);
+        assert_eq!(result.unwrap_err().message, message);
     }
     assert_eq!(
         memo.snapshot().user_macro,
@@ -232,8 +236,8 @@ fn singleflight_waiter_with_different_presentation_returns_its_own_error() {
             )
             .unwrap()
         });
-        assert_eq!(winner.join().unwrap().unwrap_err(), "target [A] A");
-        assert_eq!(waiter.join().unwrap().unwrap_err(), "target [B] B");
+        assert_eq!(winner.join().unwrap().unwrap_err().message, "target [A] A");
+        assert_eq!(waiter.join().unwrap().unwrap_err().message, "target [B] B");
     });
     assert_eq!(
         memo.snapshot().user_macro,
@@ -289,7 +293,7 @@ fn template_diagnostic_result_keeps_its_existing_memo_path() {
     let first = memo
         .user_macro_template_or_compute(
             key.clone(),
-            || Ok::<_, ()>(Err("exact diagnostic".to_owned())),
+            || Ok::<_, ()>(Err("exact diagnostic".into())),
             |_| {},
         )
         .unwrap();
@@ -300,7 +304,7 @@ fn template_diagnostic_result_keeps_its_existing_memo_path() {
             |_| {},
         )
         .unwrap();
-    assert_eq!(first.unwrap_err(), "exact diagnostic");
-    assert_eq!(hit.unwrap_err(), "exact diagnostic");
+    assert_eq!(first.unwrap_err().message, "exact diagnostic");
+    assert_eq!(hit.unwrap_err().message, "exact diagnostic");
     assert_eq!(memo.user_macro_stats.snapshot().hits, 1);
 }

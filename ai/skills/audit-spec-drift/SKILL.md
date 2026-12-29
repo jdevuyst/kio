@@ -215,6 +215,16 @@ host's responsibility for its custom carriers and supplied values.
 
 This is broad — focus on recent typer changes (`git log --since="3 months ago" -- kio-rs/src/pass/typecheck_core/ kio-rs/src/pass/typecheck_full.rs`) and check whether each commit has a corresponding spec update.
 
+### Macro rejections
+
+Check [failure ownership](../../topics/macros.md#macro-rejections) in
+both `impl` and `impl(fills)`. Compare a discarded rejection, one inside a
+returned term, and an evaluated primitive fault whose result is discarded.
+Try a generated unit term where a known input fixes a different declared
+result. Contrast that with a natural result incompatible with the caller
+and with disagreeing fill candidates. Check the keyword as well as the
+exit status. The same cases must work through an unrelated user macro.
+
 ### Semantic function reflection
 
 Check [the reflection boundary](../../topics/macros.md#semantic-function-reflection)

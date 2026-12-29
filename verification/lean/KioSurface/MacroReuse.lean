@@ -186,8 +186,7 @@ theorem call (c : Caller) (f : Callee) (packet : Recipe) (tag : Nat)
   simpa using prepareList c (operands f ++ [packet]) _ _ _ tail
 
 /-- Shared evaluation sees a fixed declaration, import mapping and
-    residual export identities. Only successful templates and diagnostic
-    messages can be retained. Each caller supplies its own replay state. -/
+    residual export identities. Each caller supplies its own replay state. -/
 structure Request where
   declaration : Nat
   imports : List (Nat × Nat)
@@ -198,7 +197,11 @@ def agrees (x y : Request) : Prop :=
   x.declaration = y.declaration ∧ x.imports = y.imports ∧ x.exports = y.exports ∧
   x.args.map field = y.args.map field ∧ x.args.filterMap guard = y.args.filterMap guard
 
-theorem reuse (compute : Request → Except String Recipe) (a b : Request) (h : agrees a b) :
+structure Rejection where
+  message : String
+  target : Option (Nat × List Bool)
+
+theorem reuse (compute : Request → Except Rejection Recipe) (a b : Request) (h : agrees a b) :
     compute a = compute b := by
   cases a
   cases b
@@ -208,7 +211,7 @@ theorem reuse (compute : Request → Except String Recipe) (a b : Request) (h : 
   subst_vars
   rfl
 
-theorem caller_replay (compute : Request → Except String Recipe) (a b : Request)
+theorem caller_replay (compute : Request → Except Rejection Recipe) (a b : Request)
     (h : agrees a b) (cached : compute a = .ok t) (c : Caller) (z : Stack) :
     Run c [.visit t] [] z ↔ ∃ u, compute b = .ok u ∧ z = [fresh c u] := by
   rw [replay, ← reuse compute a b h, cached]

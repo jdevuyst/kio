@@ -105,7 +105,10 @@ private def result (s : Sample) (captures : Bool := false) :=
 private def code : Except Failure α → Nat
   | .ok _ => 0
   | .error .typing => 14
-  | .error .observation => 15
+  | .error .observation | .error .invalidResult => 15
+
+example : Ordinary.elaborate (fun _ => none) [] ctx (some unary) (marked (.give .unit) bare) =
+    .error .invalidResult := rfl
 
 private def allCases := samples.map (fun s => (s, false)) ++ [(captured, true)]
 

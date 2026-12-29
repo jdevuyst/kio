@@ -871,6 +871,11 @@ Evaluation proceeds as follows:
    insertion. Discarding the value or returning another error cannot hide it;
    an unevaluated branch creates no failure. This does not change structural
    fuel measurements or the retained-body schedule.
+   An [explicit rejection](../diagnostics.md#macro-rejections) is data.
+   Constructing and discarding it has no effect. A rejection in the returned
+   recipe prevents successful expansion in either mode. Its location depends
+   only on the selected input path and the current invocation. Locating it
+   cannot request a type observation, resume a body or publish fills.
 7. In ordinary mode, match the returned checked term's actual type against the
    declaration result as before; it may solve only result goals allocated in
    step 1. In marked mode, flatten the returned context to its ordered
@@ -891,8 +896,12 @@ Evaluation proceeds as follows:
    typing modes. After all producers finish, a natural result may be related
    to the returned recipe's complete type through the existing result equation.
    This cannot supply a missing expectation to a producer that has not finished.
-   Validate the returned recipe against the declared result. The transcript
-   relations, retained-body writes, and
+   Validate the returned recipe against the declared result. In either mode,
+   a proven violation of an established result type by the generated term
+   is a [macro error](../exit-codes.md#macro-failures). A conflict between
+   a natural result and its use in the caller, a common-result mismatch or
+   an underdetermined relation remains a type error.
+   The transcript relations, retained-body writes, and
    elaboration output become visible atomically, or none does on failure.
    Record the closed Kio' term in the side channel for substitution at the
    Lowered → Prime boundary.

@@ -478,8 +478,44 @@ fn declaration_selectors_repl() -> Repl {
 }
 
 #[cfg(test)]
+#[path = "../../kio-rs/tests/fixtures/macro_rejection.rs"]
+mod macro_rejection;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn browser_macro_rejection_agrees_in_preview_and_on_submission() {
+        use macro_rejection::{APP, CALL, REPORT, TOOLS};
+
+        let root = PathBuf::from("/kio-wasm-tests/macro-rejection");
+        let files = BTreeMap::from([
+            (root.join("app.pkg.kio"), "pkg app;\n".to_owned()),
+            (root.join("src/tools.kio"), TOOLS.to_owned()),
+            (root.join("src/app.kio"), APP.to_owned()),
+        ]);
+        let mut repl = Repl {
+            poc_id: "macro-rejection".to_owned(),
+            prompt: Prompt::default(),
+            session: Session::new_in_memory(root, files),
+            init_banner: String::new(),
+            completion_names: OnceCell::new(),
+        };
+        repl.run_command(Command::Enter("app".to_owned()));
+        let expected = format!("error[macro-rejected]  {REPORT}");
+        let preview = Preview {
+            scope: repl.prompt.preview_scope(&repl.session).unwrap(),
+        };
+        let hint = preview.check(CALL, None).unwrap();
+        assert_eq!(strip_ansi(&hint), expected);
+        let turn = repl.run_command(parse_command(CALL).unwrap());
+        assert_eq!(
+            strip_ansi(&turn.output).lines().next(),
+            Some(expected.as_str())
+        );
+    }
 
     #[test]
     fn browser_highlight_uses_loaded_module_and_retracts_after_leave() {

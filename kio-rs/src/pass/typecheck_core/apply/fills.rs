@@ -634,7 +634,6 @@ impl<'m> MarkedProjection<'m> {
         Ok(())
     }
 
-    #[allow(clippy::unused_enumerate_index)] // indices pin exact link/seal order in cfg(test) causals
     fn seal_declared_headers(
         &mut self,
         frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
@@ -643,7 +642,7 @@ impl<'m> MarkedProjection<'m> {
         let mut specialization = self.specialization.take().unwrap_or_else(|| {
             crate::pass::typecheck_core::IsolatedSpecializationContextBuilder::new(tcx)
         });
-        for (_source_index, source) in self.sources.iter_mut().enumerate() {
+        for (source_index, source) in self.sources.iter_mut().enumerate() {
             let RetainedProjectedHeader::Prepared {
                 structural,
                 exports: None,
@@ -657,6 +656,7 @@ impl<'m> MarkedProjection<'m> {
                 store.zonk_for_progress(delta, structural.clone(), tcx)?
             };
             let recipe = project_operand_recipe_from_header(
+                Some(source_index),
                 source
                     .state
                     .as_ref()
@@ -668,7 +668,7 @@ impl<'m> MarkedProjection<'m> {
             )?;
             source.header = RetainedProjectedHeader::Sealed(recipe);
             #[cfg(test)]
-            record_projected_header_work(ProjectedHeaderWorkEvent::Seal(_source_index));
+            record_projected_header_work(ProjectedHeaderWorkEvent::Seal(source_index));
         }
         assert!(
             self.specialization.replace(specialization).is_none(),
@@ -2574,7 +2574,7 @@ fn projected_recipe_at_path<'a>(
 ) -> &'a ProjectedCheckedRecipe {
     let mut recipe = recipe;
     for &index in path {
-        let ProjectedRecipeNode::Pair(left, right) = recipe.node.as_ref() else {
+        let ProjectedRecipeNode::Pair(_, left, right) = recipe.node.as_ref() else {
             unreachable!("a fills producer recipe path crossed a non-pair node")
         };
         recipe = match index {
@@ -3584,7 +3584,7 @@ impl<'a, 'f, 'm, 'e> ProjectedRecipeCloser<'a, 'f, 'm, 'e> {
             | ProjectedRecipeNode::Local { .. } => {
                 unreachable!("projected leaf recipe escaped its direct close path")
             }
-            ProjectedRecipeNode::Pair(left, right) => {
+            ProjectedRecipeNode::Pair(_, left, right) => {
                 let expected_left = self.child(
                     &closed,
                     crate::pass::typecheck_core::ScopedTypeEdge::ProductLeft,
@@ -5583,12 +5583,12 @@ impl<'a> DeferredTailClassifier<'a> {
                 let symbol = self.aliases.get(name);
                 self.reference(symbol, role)
             }
-            ProjectedRecipeNode::Pair(left, right) if role == Alias => {
+            ProjectedRecipeNode::Pair(_, left, right) if role == Alias => {
                 let left = self.fold(left, Alias);
                 let right = self.fold(right, Alias);
                 self.pair(left, right)
             }
-            ProjectedRecipeNode::Pair(left, right) => {
+            ProjectedRecipeNode::Pair(_, left, right) => {
                 self.fold(left, Escape);
                 self.fold(right, Escape);
                 Empty
@@ -6021,15 +6021,69 @@ fn stage_projected_source_operand<'m>(
     }
 }
 
-fn staged_operand_span(operand: &StagedOperand<'_>) -> crate::span::Span {
-    match operand {
-        StagedOperand::Pair(pair) => pair.source.span(),
-        StagedOperand::Lambda(lambda, _) => lambda.source.span(),
-        StagedOperand::DeferredRecLambda(deferred, _) => deferred.lambda.source.span(),
-        StagedOperand::Completed { source, .. } | StagedOperand::OpenCompleted { source, .. } => {
-            source.span()
+impl MarkedProjection<'_> {
+    // The caller has authenticated the returned context and recipe. On the
+    // failure path read only the existing slot or live input. Never run a
+    // pending producer to obtain a better diagnostic.
+    pub(super) fn rejection_span(
+        &self,
+        target: &crate::normalization::DiagnosticTarget,
+    ) -> Option<crate::span::Span> {
+        let locate = |input| crate::pass::typecheck_full::macro_input_span(input, target);
+        use crate::normalization::DiagnosticInput;
+        let index = match target.input {
+            DiagnosticInput::WrittenPair(index) => {
+                let input = self.sources.get(index)?.state.as_ref()?;
+                return Some(locate(staged_operand_source(input)));
+            }
+            DiagnosticInput::Template(index) => index,
+        };
+        if let Some(saved) = &self.template_slots.get(index)?.source {
+            return Some(locate(&saved.source));
         }
-        StagedOperand::Ordinary(continuation, _) => continuation.cursor.source.span(),
+        let mut inputs: Vec<_> = self
+            .sources
+            .iter()
+            .filter_map(|slot| slot.state.as_ref())
+            .collect();
+        while let Some(input) = inputs.pop() {
+            let leaf = match input {
+                StagedOperand::Pair(pair) => {
+                    inputs.extend(pair.operands.iter().filter_map(|slot| slot.state.as_ref()));
+                    continue;
+                }
+                StagedOperand::Lambda(_, leaf)
+                | StagedOperand::DeferredRecLambda(_, leaf)
+                | StagedOperand::Ordinary(_, leaf)
+                | StagedOperand::Completed { leaf, .. }
+                | StagedOperand::OpenCompleted { leaf, .. } => leaf,
+            };
+            if leaf
+                .as_ref()
+                .is_some_and(|l| l.template_index as usize == index)
+            {
+                return Some(locate(staged_operand_source(input)));
+            }
+        }
+        None
+    }
+}
+
+fn staged_operand_span(operand: &StagedOperand<'_>) -> crate::span::Span {
+    staged_operand_source(operand).span()
+}
+
+fn staged_operand_source<'m>(
+    operand: &StagedOperand<'m>,
+) -> &'m crate::ast::Expr<crate::ast::Lowered> {
+    match operand {
+        StagedOperand::Pair(pair) => pair.source,
+        StagedOperand::Lambda(lambda, _) => lambda.source,
+        StagedOperand::DeferredRecLambda(deferred, _) => deferred.lambda.source,
+        StagedOperand::Completed { source, .. } | StagedOperand::OpenCompleted { source, .. } => {
+            source
+        }
+        StagedOperand::Ordinary(continuation, _) => continuation.cursor.source,
     }
 }
 
@@ -6824,6 +6878,7 @@ fn install_projected_header_exports<'m>(
 }
 
 fn project_operand_recipe_from_header(
+    source_index: Option<usize>,
     operand: &StagedOperand<'_>,
     header: crate::pass::typecheck_core::ScopedType,
     seal: &InvocationSeal,
@@ -6854,6 +6909,7 @@ fn project_operand_recipe_from_header(
                 })?;
             let [left, right] = &pair.operands;
             let left = Arc::new(project_operand_recipe_from_header(
+                None,
                 left.state
                     .as_ref()
                     .expect("a staged pair operand lost its header state"),
@@ -6863,6 +6919,7 @@ fn project_operand_recipe_from_header(
                 tcx,
             )?);
             let right = Arc::new(project_operand_recipe_from_header(
+                None,
                 right
                     .state
                     .as_ref()
@@ -6875,7 +6932,11 @@ fn project_operand_recipe_from_header(
             let producers = left.ty.producers.union(&right.ty.producers);
             Ok(ProjectedCheckedRecipe {
                 ty: projected_type(seal, header, None, None, producers, specialization, tcx)?,
-                node: crate::normalization::EvalRef::new(ProjectedRecipeNode::Pair(left, right)),
+                node: crate::normalization::EvalRef::new(ProjectedRecipeNode::Pair(
+                    source_index,
+                    left,
+                    right,
+                )),
             })
         }
         StagedOperand::Lambda(_, leaf)
@@ -6920,7 +6981,7 @@ fn seal_projected_operand_for_test<'m>(
         let (store, _owner, delta, _publication) = frontier.parts_mut();
         store.zonk_for_progress(delta, reserved_header, tcx)?
     };
-    project_operand_recipe_from_header(operand, progressed, seal, specialization, tcx)
+    project_operand_recipe_from_header(Some(0), operand, progressed, seal, specialization, tcx)
 }
 
 pub(super) fn projected_call_header_result(
@@ -7209,7 +7270,7 @@ fn snapshot_projected_recipe<'m>(
 ) -> Result<(), crate::error::Error> {
     snapshot_projected_type(&mut recipe.ty, specialization, frontier, tcx)?;
     match crate::normalization::EvalRef::make_mut(&mut recipe.node) {
-        ProjectedRecipeNode::Pair(left, right) => {
+        ProjectedRecipeNode::Pair(_, left, right) => {
             snapshot_projected_recipe(Arc::make_mut(left), specialization, frontier, tcx)?;
             snapshot_projected_recipe(Arc::make_mut(right), specialization, frontier, tcx)?;
         }
@@ -7503,7 +7564,7 @@ fn projected_source_blocker<'m>(
 
     match operand {
         StagedOperand::Pair(pair) => {
-            let ProjectedRecipeNode::Pair(left, right) = recipe.node.as_ref() else {
+            let ProjectedRecipeNode::Pair(_, left, right) = recipe.node.as_ref() else {
                 unreachable!("a staged pair lost its sealed recipe topology")
             };
             let [left_operand, right_operand] = &pair.operands;
@@ -7638,6 +7699,7 @@ fn fold_projected_recipe_packet(
                 producers,
             },
             node: crate::normalization::EvalRef::new(ProjectedRecipeNode::Pair(
+                None,
                 Arc::new(left),
                 Arc::new(packet),
             )),
@@ -9054,7 +9116,13 @@ const _: () = {
 pub(crate) enum ProjectedRecipeNode {
     Closed(crate::normalization::EvalRef<crate::normalization::CheckedTerm>),
     TemplateValue(u32),
-    Pair(Arc<ProjectedCheckedRecipe>, Arc<ProjectedCheckedRecipe>),
+    // Only the root of a staged input pair belongs to a written source.
+    // Packing arguments or constructing a new pair cannot create that origin.
+    Pair(
+        Option<usize>,
+        Arc<ProjectedCheckedRecipe>,
+        Arc<ProjectedCheckedRecipe>,
+    ),
     ProductProjection {
         product_type: ProjectedType,
         product: Arc<ProjectedCheckedRecipe>,
@@ -9129,7 +9197,7 @@ impl crate::normalization::ownership::Reclaim for ProjectedRecipeNode {
         match self {
             Self::Closed(term) => crate::normalization::ownership::shared(term, pending),
             Self::TemplateValue(_) | Self::Local { .. } => {}
-            Self::Pair(left, right) | Self::IntrinsicBoolean { left, right, .. } => {
+            Self::Pair(_, left, right) | Self::IntrinsicBoolean { left, right, .. } => {
                 recipe(left, pending);
                 recipe(right, pending);
             }
@@ -9183,13 +9251,51 @@ impl ProjectedCheckedRecipe {
         }
     }
 
+    pub(crate) fn diagnostic_target(&self) -> Option<crate::normalization::DiagnosticTarget> {
+        let mut pending = Vec::new();
+        let mut recipe = self;
+        loop {
+            match recipe.node.as_ref() {
+                ProjectedRecipeNode::Closed(term) => {
+                    return term.diagnostic_target_with_pending(pending);
+                }
+                ProjectedRecipeNode::TemplateValue(index) => {
+                    pending.reverse();
+                    return Some(crate::normalization::DiagnosticTarget {
+                        input: crate::normalization::DiagnosticInput::Template(*index as usize),
+                        steps: pending,
+                    });
+                }
+                ProjectedRecipeNode::Pair(Some(index), ..) => {
+                    pending.reverse();
+                    return Some(crate::normalization::DiagnosticTarget {
+                        input: crate::normalization::DiagnosticInput::WrittenPair(*index),
+                        steps: pending,
+                    });
+                }
+                ProjectedRecipeNode::Pair(None, left, right) => {
+                    recipe = if pending.pop()? { right } else { left };
+                }
+                ProjectedRecipeNode::ProductProjection { product, left, .. } => {
+                    pending.push(!*left);
+                    recipe = product;
+                }
+                _ => return None,
+            }
+        }
+    }
+
     pub(crate) fn checked_error(
         &self,
-    ) -> Option<(crate::normalization::CheckedTermErrorKind, &str)> {
+    ) -> Option<(
+        crate::normalization::CheckedTermErrorKind,
+        &str,
+        Option<&crate::normalization::DiagnosticTarget>,
+    )> {
         match self.node.as_ref() {
-            ProjectedRecipeNode::Closed(term) => term.checked_error(),
+            ProjectedRecipeNode::Closed(term) => term.checked_error_with_target(),
             ProjectedRecipeNode::TemplateValue(_) | ProjectedRecipeNode::Local { .. } => None,
-            ProjectedRecipeNode::Pair(left, right)
+            ProjectedRecipeNode::Pair(_, left, right)
             | ProjectedRecipeNode::IntrinsicBoolean { left, right, .. } => {
                 left.checked_error().or_else(|| right.checked_error())
             }
@@ -10072,7 +10178,7 @@ impl ProjectedTypeAlignment {
                 *original = mapped;
             };
             match &mut node {
-                ProjectedRecipeNode::Pair(left, right)
+                ProjectedRecipeNode::Pair(_, left, right)
                 | ProjectedRecipeNode::IntrinsicBoolean { left, right, .. } => {
                     child(left);
                     child(right);
@@ -10212,7 +10318,7 @@ fn projected_recipe_children<'a>(
         ProjectedRecipeNode::Closed(_)
         | ProjectedRecipeNode::TemplateValue(_)
         | ProjectedRecipeNode::Local { .. } => {}
-        ProjectedRecipeNode::Pair(left, right)
+        ProjectedRecipeNode::Pair(_, left, right)
         | ProjectedRecipeNode::IntrinsicBoolean { left, right, .. } => {
             visit(left);
             visit(right);
@@ -11309,6 +11415,7 @@ pub(crate) fn projected_intrinsic_pair(
                 producers,
             },
             node: crate::normalization::EvalRef::new(ProjectedRecipeNode::Pair(
+                None,
                 Arc::new(left),
                 Arc::new(right),
             )),
@@ -12652,8 +12759,9 @@ impl FillAdoption {
     }
 
     #[allow(clippy::too_many_arguments)] // one producer transition shares its projection, checked output, mode, and retained frontier
-    pub(super) fn advance<'m>(
+    pub(super) fn advance<'a, 'm: 'a>(
         &mut self,
+        action: impl Fn() -> &'a crate::pass::typecheck_full::ReadyProjectedUserMacroAction<'m>,
         projection: &mut MarkedProjection<'m>,
         checked: &mut ProjectedCheckedResult,
         output: &crate::pass::typecheck_core::ScopedType,
@@ -12823,6 +12931,7 @@ impl FillAdoption {
                         .as_ref()
                         .expect("a fills adoption lost its projected eta-body result");
                     install_checked_result_expectation(
+                        &action,
                         checked,
                         terminal_result,
                         projection.natural_result,
@@ -12871,7 +12980,8 @@ fn require_relations_closed<'m>(
     Ok(())
 }
 
-fn install_checked_result_expectation<'m>(
+fn install_checked_result_expectation<'a, 'm: 'a>(
+    action: &impl Fn() -> &'a crate::pass::typecheck_full::ReadyProjectedUserMacroAction<'m>,
     checked: &ProjectedCheckedResult,
     output: &crate::pass::typecheck_core::ScopedType,
     natural_result: bool,
@@ -12896,10 +13006,85 @@ fn install_checked_result_expectation<'m>(
     let (store, _owner, delta, _publication) = frontier.parts_mut();
     if natural_result {
         let result = store.require_goal_free_after_delta(delta, result, tcx)?;
-        store.constrain(delta, output.clone(), result, span, tcx)
+        store
+            .constrain(delta, output.clone(), result.clone(), span, tcx)
+            .map_err(|error| {
+                if !matches!(error, crate::error::Error::Type(_)) {
+                    return error;
+                }
+                if let Some(invalid) = action().invalid_natural_result(result.ty(), tcx, |input| {
+                    let projected = crate::normalization::projected_value_from_value(input)?;
+                    let ProjectedValueKind::Type(ty) = &projected.0 else {
+                        return None;
+                    };
+                    Some(
+                        store
+                            .try_zonk_goal_free(delta, ty.ty.clone(), tcx)
+                            .ok()??
+                            .ty()
+                            .clone_type(),
+                    )
+                }) {
+                    return invalid;
+                }
+                // The natural result supplied the equation's right side, but
+                // the caller's context is the expectation in a diagnostic.
+                match store.try_zonk_goal_free(delta, output.clone(), tcx) {
+                    Ok(Some(expected)) => crate::pass::typecheck_full::macro_caller_mismatch(
+                        span,
+                        result.ty(),
+                        expected.ty(),
+                        tcx.env.module,
+                        tcx.in_scope_type_param_binders(),
+                        action().residual_type_binders().map(|binder| &binder.param),
+                    ),
+                    _ => error,
+                }
+            })
     } else {
         let output = store.require_goal_free_after_delta(delta, output.clone(), tcx)?;
-        store.constrain(delta, result, output, span, tcx)
+        // A failed equation has already rolled back its speculative bindings.
+        // Only a contradiction between two independently fixed types proves
+        // the expansion violated its declaration. Preserve inference errors.
+        store
+            .constrain(delta, result.clone(), output.clone(), span, tcx)
+            .map_err(|error| {
+                use crate::pass::typecheck_core::require_type_equiv_state;
+                if !matches!(error, crate::error::Error::Type(_)) {
+                    return error;
+                }
+                let Ok(Some(actual)) = store.try_zonk_goal_free(delta, result, tcx) else {
+                    return error;
+                };
+                let (found, required) = (actual.ty(), output.ty());
+                let mut bound = tcx.in_scope_type_param_binders();
+                bound.extend(
+                    action()
+                        .residual_type_binders()
+                        .map(|binder| binder.param.name.clone()),
+                );
+                if require_type_equiv_state(
+                    found.as_type(),
+                    required.as_type(),
+                    span,
+                    &tcx.binder_alias_ctx(&bound),
+                    found.identity_is_canonical(),
+                    required.identity_is_canonical(),
+                )
+                .is_ok()
+                {
+                    return error;
+                }
+                crate::pass::typecheck_full::invalid_macro_result(
+                    span,
+                    &action().qualified_name(&tcx.env.module_path),
+                    found,
+                    required,
+                    tcx.env.module,
+                    bound,
+                    action().residual_type_binders().map(|binder| &binder.param),
+                )
+            })
     }
 }
 
@@ -13098,8 +13283,8 @@ pub(crate) fn projected_error_recipes_for_test() -> (
     let nested_left = projected_intrinsic_pair(
         &proof,
         &checked_error(
-            crate::normalization::CheckedTermErrorKind::Type,
-            "left projected type failure",
+            crate::normalization::CheckedTermErrorKind::Rejected,
+            "left projected rejection",
         ),
         &source,
     )
@@ -13858,7 +14043,7 @@ mod tests {
                 std::mem::size_of::<FillProducerRequest>(),
                 std::mem::size_of::<FillAdoptionAdvance>(),
             ),
-            (456, 1288, 128, 128,)
+            (456, 1280, 128, 128,)
         );
     }
 
@@ -13983,6 +14168,7 @@ mod tests {
                 recipe = Arc::new(ProjectedCheckedRecipe {
                     ty: ty.clone(),
                     node: crate::normalization::EvalRef::new(ProjectedRecipeNode::Pair(
+                        None,
                         recipe,
                         unit.clone(),
                     )),
@@ -14154,6 +14340,7 @@ mod tests {
     #[test]
     fn deferred_tail_pair_alias_preserves_distinct_terminal_and_escape_roles() {
         let pair = deferred_tail_test_recipe(ProjectedRecipeNode::Pair(
+            None,
             deferred_tail_test_template(0),
             deferred_tail_test_local("empty"),
         ));
@@ -14216,6 +14403,7 @@ mod tests {
     #[test]
     fn deferred_tail_pair_alias_marks_opaque_sibling_before_exact_projection() {
         let pair = deferred_tail_test_recipe(ProjectedRecipeNode::Pair(
+            None,
             deferred_tail_test_template(0),
             deferred_tail_test_recipe(ProjectedRecipeNode::IntrinsicInjection {
                 sum_type: deferred_tail_test_type(),
@@ -14379,6 +14567,7 @@ mod tests {
             (
                 "pair",
                 deferred_tail_test_recipe(ProjectedRecipeNode::Pair(
+                    None,
                     deferred_tail_test_template(0),
                     ordinary(),
                 )),
@@ -14524,6 +14713,7 @@ mod tests {
     #[test]
     fn deferred_tail_unselected_pair_member_does_not_hide_a_terminal_use() {
         let pair = deferred_tail_test_recipe(ProjectedRecipeNode::Pair(
+            None,
             deferred_tail_test_template(0),
             deferred_tail_test_local("ordinary_callback"),
         ));
@@ -14661,6 +14851,7 @@ mod tests {
             } else {
                 let previous = format!("pair{}", index - 1);
                 deferred_tail_test_recipe(ProjectedRecipeNode::Pair(
+                    None,
                     deferred_tail_test_local(&previous),
                     deferred_tail_test_local(&previous),
                 ))
@@ -15400,6 +15591,7 @@ mod tests {
         let root = ProjectedCheckedRecipe {
             ty,
             node: crate::normalization::EvalRef::new(ProjectedRecipeNode::Pair(
+                None,
                 leaf.clone(),
                 leaf.clone(),
             )),
@@ -15413,7 +15605,7 @@ mod tests {
             &aligned.node
         ));
         assert!(aligned.ty.closed.shares_storage_with(&root.ty.closed));
-        let ProjectedRecipeNode::Pair(left, right) = aligned.node.as_ref() else {
+        let ProjectedRecipeNode::Pair(_, left, right) = aligned.node.as_ref() else {
             unreachable!()
         };
         assert!(Arc::ptr_eq(left, &leaf) && Arc::ptr_eq(right, &leaf));
@@ -16165,6 +16357,7 @@ mod tests {
         let mut specialization =
             crate::pass::typecheck_core::IsolatedSpecializationContextBuilder::new(&tcx);
         let recipe = project_operand_recipe_from_header(
+            Some(0),
             &staged,
             progressed,
             &seal,
@@ -16292,7 +16485,7 @@ mod tests {
             pair.operands[0].state.as_ref(),
             Some(StagedOperand::Completed { leaf: None, .. })
         ));
-        let ProjectedRecipeNode::Pair(left_recipe, right_recipe) = recipe.node.as_ref() else {
+        let ProjectedRecipeNode::Pair(_, left_recipe, right_recipe) = recipe.node.as_ref() else {
             panic!("the sealed mixed source lost its pair recipe")
         };
         assert!(left_recipe.ty.producers.is_empty());
@@ -17020,6 +17213,7 @@ mod tests {
         assert!(matches!(
             adoption
                 .advance(
+                    || unreachable!("the test operation has no invalid expansion"),
                     &mut projection,
                     &mut checked,
                     &output,
@@ -17288,6 +17482,7 @@ mod tests {
             assert_eq!(adoption.independent_producers, [0]);
             let request = match adoption
                 .advance(
+                    || unreachable!("the test operation has no invalid expansion"),
                     &mut projection,
                     &mut checked,
                     &result,
@@ -17353,6 +17548,7 @@ mod tests {
             assert!(matches!(
                 adoption
                     .advance(
+                        || unreachable!("the test operation has no invalid expansion"),
                         &mut projection,
                         &mut checked,
                         &result,
@@ -18943,14 +19139,14 @@ mod tests {
             &mut tcx,
         )
         .expect("seal canonical pair recipe");
-        let ProjectedRecipeNode::Pair(left, right) = recipe.node.as_ref() else {
+        let ProjectedRecipeNode::Pair(_, left, right) = recipe.node.as_ref() else {
             panic!("canonical pair lost its ordered recipe wrapper")
         };
         assert!(matches!(
             left.node.as_ref(),
             ProjectedRecipeNode::TemplateValue(0)
         ));
-        let ProjectedRecipeNode::Pair(right_left, right_right) = right.node.as_ref() else {
+        let ProjectedRecipeNode::Pair(_, right_left, right_right) = right.node.as_ref() else {
             panic!("nested canonical pair lost its ordered recipe wrapper")
         };
         assert!(matches!(

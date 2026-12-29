@@ -76,7 +76,7 @@ def samples : List Sample := [
   ⟨"unit-selects-constant", some .unit, effect, inspect, 0⟩,
   ⟨"arrow-selects-call", some unary, identity, inspect, 0⟩,
   ⟨"ignored-bad-callback", none, identity, anchor .unit (.give .unit), 14⟩,
-  ⟨"wrong-recipe", none, identity, anchor unary (.give .unit), 14⟩,
+  ⟨"wrong-recipe", none, identity, anchor unary (.give .unit), 15⟩,
   ⟨"self-then-ground", none, effect, Program.relate .target (anchor .unit invoke), 0⟩,
   ⟨"ground-then-self", none, effect, anchor .unit (.relate .target invoke), 0⟩,
   ⟨"conflict-forward", none, literal, anchor .unit (anchor unary invoke), 14⟩,
@@ -100,7 +100,7 @@ def run (s : Sample) : Nat × String :=
     let header := s.header.orElse fun _ => s.callback.independentResult (fun _ => none) [] [unary]
     match elaborate (fun _ => none) [] [unary] header s.callback p with
     | .error .typing => (14, "")
-    | .error .observation => (15, "")
+    | .error .observation | .error .invalidResult => (15, "")
     | .ok (term, _) => (0, termText ["action"] term)
 
 example : samples.all (fun s => (run s).1 == s.expected) = true := by decide

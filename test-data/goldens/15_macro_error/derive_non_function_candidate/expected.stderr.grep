@@ -1,0 +1,2 @@
+:16:45: error\[macro-rejected\].*macros/derive\.derive.*candidate 2 must be a function
+\| +\^{7}$

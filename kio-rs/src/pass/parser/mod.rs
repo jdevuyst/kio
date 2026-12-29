@@ -8878,6 +8878,26 @@ op_var [* *] {{ foldr cons nil; }};"
     }
 
     #[test]
+    fn annotated_literal_span_includes_the_actual_closing_bracket() {
+        for literal in ["100[(I32) ]", "3.14[F64]", r#""a"[String]"#, ".t[Bool]"] {
+            let text = format!("mod x; fn f() -> . {{ let n = {literal}; () }}");
+            let module = p(&text);
+            let Item::FnDef(f) = &module.items[0] else {
+                unreachable!()
+            };
+            let Expr::Let { value, .. } = &f.body else {
+                unreachable!()
+            };
+            let span = value.span();
+            assert_eq!(&text[span.start as usize..span.end as usize], literal);
+            if let Expr::IntLit { diagnostic, .. } = value.as_ref() {
+                let token = diagnostic.token.unwrap();
+                assert_eq!(&text[token.start as usize..token.end as usize], "100");
+            }
+        }
+    }
+
+    #[test]
     fn int_literal_bracket_form_carries_annotation() {
         // `100[I32]` — the trailing `[Type]` is the explicit
         // annotation, parsed onto the literal node.

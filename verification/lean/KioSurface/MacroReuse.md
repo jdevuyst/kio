@@ -62,8 +62,64 @@ add qualified providers for captured terms, never replace an existing
 binding. The call applies the prepared value in the corresponding
 artifact. Preferred bindings participate in `align_for_export` even
 before the recipe is stored. Caller-specific validation is still required.
-An outer evaluation fault carries the current span and is propagated
-separately from a reusable diagnostic message.
+
+A reusable rejection contains the message and an optional location hint.
+The hint identifies an argument slot and a sequence of product projections.
+[Checked terms](../../../kio-rs/src/normalization.rs) record each projection
+while walking back toward its input. A constructed pair consumes the next
+projection and follows only that child. Reaching an input slot records the
+remaining projections in order from the slot to the component. A local,
+a capture or an unselected pair supplies no hint. Each step visits a child
+of the current finite recipe and requires no observation of its type.
+
+The same request therefore determines the same hint. Each caller resolves
+it against its own argument expressions. A computed pair can have one
+supplying expression where a written pair has two distinct component spans.
+Neither those spans nor an invocation capability enters the shared result.
+The `reuse` theorem establishes equality of rejections. The caller's source
+mapping is outside the model. An outer evaluation fault carries the current
+span and is propagated separately.
+
+## Distinguishing an invalid expansion from a caller error
+
+An expansion that succeeds can still have the wrong type. For example,
+if the implementation of a macro returning `A & B` determines `A` itself
+and receives `B` as an input, it must return a pair whose second member
+has type `B`. A different first member may instead conflict with the
+caller’s expected type.
+
+The comparison must use the same bindings as the call. At each layer
+of the function type, substitute the arguments supplied so far. A binder
+introduced by a returned function takes precedence over an earlier binder
+of the same name, even when expanding a type alias introduced the function.
+The body must work for every choice of that parameter. Passing Unit to the
+implementation in place of its type gives the implementation no way to
+choose one particular type for the returned function.
+For example, if `Id` is `[A] A -> A`, supplying Unit to the outer `A` of
+`[A] A -> Id` leaves the parameter of `Id` free to range over all types.
+
+After a failed result equation, keep the types passed to the implementation
+as reflected types, the caller’s bound parameters and the binders of the
+returned function fixed. Restore the caller’s lexical bindings when
+checking a deferred expansion.
+
+Give each consumed natural result parameter one fresh variable of its
+declared kind, shared by all its occurrences. This applies even if the
+caller wrote a type argument. For example, suppose the result parameter
+is `R` and the expansion always produces Unit. A caller that supplies
+`Token` for `R` gets a type error. The expansion is consistent with the
+declaration at `R = .`.
+
+The comparison takes place in the body of the returned function.
+`disproved_result_pattern` relies on the isolated solver returning
+`NoMatch` only for incompatible equations. Only that outcome proves
+a violation of the declaration. A match in the body need not give a
+substitution in the caller’s scope. A match or an inconclusive comparison
+leaves the ordinary type error in place. The comparison publishes no
+bindings and cannot make a failed call succeed.
+
+The Lean reuse theorem does not establish the classification of result
+errors.
 
 ## How a recipe gets its arguments
 

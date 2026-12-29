@@ -446,12 +446,12 @@ def callbackEvidence (atoms : AtomKinds) (ks : List Kind) (ctx : List Ty)
 def annotationOK (atoms : AtomKinds) (ks : List Kind) (written : Option Ty) : Bool :=
   written.all (fun t => kindOf atoms ks t == some .star)
 
-private def require (input : Option α) : Except Failure α :=
+private def require (input : Option α) (reason : Failure := .typing) : Except Failure α :=
   match input with
   | some a => .ok a
-  | none => .error .typing
+  | none => .error reason
 
-private theorem require_ok : require input = .ok a ↔ input = some a := by
+private theorem require_ok {reason : Failure} : require input reason = .ok a ↔ input = some a := by
   cases input <;> simp [require]
 
 private theorem bind_ok (input : Except Failure α) (next : α → Except Failure β) :
@@ -581,7 +581,7 @@ def elaborate (atoms : AtomKinds) (ks : List Kind) (ctx : List Ty)
       let (op, goal) ← prepareCallback head header
       let (q,t) ← elaborate atoms ks (.unit :: ctx) goal body
       if kindOf atoms ks t = some .star ∧ supportedArgument header t = true then
-        let term ← require (op.finish q t)
+        let term ← require (op.finish q t) .invalidResult
         .ok (term, t)
       else .error .typing
     else .error .typing

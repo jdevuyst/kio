@@ -32,6 +32,11 @@ part of those bytes.
 
 Kio reports a compiler error as `error[keyword]` and a warning as `warning[keyword]`. Source locations, messages, related spans and suggested edits describe the individual occurrence. The keyword identifies a documented condition across the CLI and language server. An error without a more specific keyword uses its family, such as `type-error`. The process exit status identifies the command outcome. Several keywords can share an error category. The [code index](../docs/codes/README.md) lists the published keywords.
 
+For macro failures, `macro-rejected` identifies an explanation supplied
+by the macro. The compiler uses `macro-error` for its own expansion errors.
+Both keywords have exit status `15`. The terminal and language server share
+the [attribution and input location](diagnostics.md#macro-rejections).
+
 Commands that report warnings (`check`, `build`, `test`, `sig`, `dep fetch`, `dep remap`, `dep update` and `clean dep`) accept the repeatable option `--ignore-warning KEYWORD`. Each occurrence suppresses that kind for this invocation. An unknown keyword, error keyword, number or missing argument is a usage error (status 2), checked before the command changes files. Suppression affects reporting and strict warning counts. All other validation, including authorization for a breaking dependency update, still applies.
 
 ## `kio explain`

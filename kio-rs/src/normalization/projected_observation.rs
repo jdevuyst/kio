@@ -62,7 +62,7 @@ fn requirements(
         | TypeArityDisplay
         | DiagnosticConcat
         | MacroError
-        | TypeError
+        | MacroErrorAt
         | StructuralRecur
         | ComptimeIfThenElse
         | TermType
@@ -365,8 +365,8 @@ mod tests {
                     "later macro error",
                 ))),
                 Value::CheckedTerm(EvalRef::new(CheckedTerm::checked_error_for_test(
-                    CheckedTermErrorKind::Type,
-                    "later type error",
+                    CheckedTermErrorKind::Rejected,
+                    "later macro rejection",
                 ))),
             ] {
                 let function = super::super::tests::test_eval_function(

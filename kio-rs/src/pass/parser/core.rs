@@ -10864,11 +10864,12 @@ impl<'a> Parser<'a> {
     }
 
     /// A literal's optional single carrier annotation, such as `42[I32]`.
-    fn parse_literal_annotation(&mut self) -> Result<Option<Type>, Error> {
+    fn parse_literal_annotation(&mut self, token: Span) -> Result<(Option<Type>, Span), Error> {
         if self.at_sym("[") {
-            self.type_argument_bracket().map(|(ty, _)| Some(ty))
+            let (ty, end) = self.type_argument_bracket()?;
+            Ok((Some(ty), Span::new(token.start, end)))
         } else {
-            Ok(None)
+            Ok((None, token))
         }
     }
 
@@ -11507,7 +11508,7 @@ impl<'a> Parser<'a> {
         match self.peek() {
             Some(TokenKind::StrLit(_)) => {
                 let (value, span) = self.read_str_literal();
-                let annotation = self.parse_literal_annotation()?;
+                let (annotation, span) = self.parse_literal_annotation(span)?;
                 Ok(Expr::StrLit {
                     occurrence: Default::default(),
                     value,
@@ -11520,7 +11521,7 @@ impl<'a> Parser<'a> {
                 let TokenKind::IntLit { mut digits, .. } = tok.kind else {
                     unreachable!()
                 };
-                let annotation = self.parse_literal_annotation()?;
+                let (annotation, span) = self.parse_literal_annotation(tok.span)?;
                 digits.retain(|c| c != '_');
                 Ok(Expr::IntLit {
                     occurrence: Default::default(),
@@ -11531,7 +11532,7 @@ impl<'a> Parser<'a> {
                     },
                     digits,
                     annotation,
-                    meta: Meta::new(tok.span),
+                    meta: Meta::new(span),
                 })
             }
             Some(TokenKind::FloatLit { .. }) => {
@@ -11539,12 +11540,12 @@ impl<'a> Parser<'a> {
                 let TokenKind::FloatLit { digits } = tok.kind else {
                     unreachable!()
                 };
-                let annotation = self.parse_literal_annotation()?;
+                let (annotation, span) = self.parse_literal_annotation(tok.span)?;
                 Ok(Expr::FloatLit {
                     occurrence: Default::default(),
                     digits,
                     annotation,
-                    meta: Meta::new(tok.span),
+                    meta: Meta::new(span),
                 })
             }
             // Expression-leading words are contextual keywords — they
@@ -11805,7 +11806,7 @@ impl<'a> Parser<'a> {
             }
             Some(TokenKind::Ident(s)) if s == "t" || s == "f" => {
                 let (value, span) = self.boolean_after_dot(dot_span)?;
-                let annotation = self.parse_literal_annotation()?;
+                let (annotation, span) = self.parse_literal_annotation(span)?;
                 Ok(Expr::BoolLit {
                     occurrence: Default::default(),
                     value,

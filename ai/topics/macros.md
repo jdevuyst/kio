@@ -206,6 +206,29 @@ descendants, and the finite returned relation transcript. They never search
 for a declaration by spelling or scan an ambient candidate pool, so adding an
 unrelated declaration cannot change an existing call.
 
+## Macro rejections
+
+Preserve the origin of a [macro failure](../../specs/exit-codes.md#macro-failures)
+through ordinary and fills evaluation, validation and replay.
+
+- Only an explicit rejection in the returned checked term has code
+  `macro-rejected`. Keep it distinct from compiler faults even when both
+  carry the same text. A discarded rejection is inert. Discarding a value
+  cannot suppress an evaluated primitive fault.
+- Compare the generated term with the established declaration result.
+  A proven violation is a compiler-detected `macro-error`. Preserve ordinary
+  type errors for caller constraints, inference and common-result conflicts.
+  In particular, seeing a mismatch during fills does not establish its cause.
+- Keep a rejection's [input path](../../specs/formal/macro-termination.md#locating-a-rejected-input)
+  relative to a quotation. Walk only checked pairs and projections to find
+  that quotation. Resolve the path against this caller's expressions, even
+  on a cache hit. Stop at the nearest supplying expression and fall back
+  to the invocation when there is no such input.
+- Build [attribution](../../specs/diagnostics.md#macro-rejections) from the
+  resolved invocation, including its alias. Helpers can supply the text.
+  A nested rejecting macro has its own invocation. Never derive a code,
+  source position or automatic edit from the text.
+
 ## Phase and cache boundary
 
 Macro implementations, projected values, fill contexts, retained

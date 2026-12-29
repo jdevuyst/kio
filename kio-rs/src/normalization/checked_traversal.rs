@@ -560,12 +560,14 @@ pub(super) fn node_equal<'a>(
             MacroError {
                 kind: lk,
                 message: lm,
+                target: lt,
             },
             MacroError {
                 kind: rk,
                 message: rm,
+                target: rt,
             },
-        ) => lk == rk && lm == rm,
+        ) => lk == rk && lm == rm && lt == rt,
         _ => false,
     };
     if same {
@@ -696,9 +698,14 @@ impl<'a> CanonicalFrame<'a> {
                 true_body: true_body.clone(),
                 false_body: false_body.clone(),
             },
-            CheckedTermNode::MacroError { kind, message } => CheckedTermNode::MacroError {
+            CheckedTermNode::MacroError {
+                kind,
+                message,
+                target,
+            } => CheckedTermNode::MacroError {
                 kind: *kind,
                 message: message.clone(),
+                target: target.clone(),
             },
         };
         Self {
@@ -888,8 +895,9 @@ mod tests {
 
         let error = CheckedTerm::from_node(
             CheckedTermNode::MacroError {
-                kind: CheckedTermErrorKind::Type,
+                kind: CheckedTermErrorKind::Rejected,
                 message: "diagnostic".into(),
+                target: None,
             },
             Type::Unit { meta: zero_meta() },
         );

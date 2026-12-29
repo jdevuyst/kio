@@ -416,7 +416,11 @@ impl Error {
                 .as_ref()
                 .and_then(|extra| extra.specific_code)
                 .unwrap_or(ProblemCode::TypeError),
-            Error::Macro(_) => ProblemCode::MacroError,
+            Error::Macro(diagnostic) => diagnostic
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.specific_code)
+                .unwrap_or(ProblemCode::MacroError),
             Error::Totality(_) => ProblemCode::TotalityError,
             Error::Bridge(_) => ProblemCode::BridgeError,
             Error::Dep(_) => ProblemCode::DependencyError,
@@ -705,6 +709,12 @@ impl Error {
         let mut diagnostic = Diagnostic::new(span, message);
         diagnostic.extra_mut().specific_code = Some(ProblemCode::LiteralTypeNeeded);
         Error::Type(diagnostic)
+    }
+    #[cfg(feature = "surface")]
+    pub(crate) fn macro_rejected(span: Span, message: String) -> Self {
+        let mut diagnostic = Diagnostic::new(span, message);
+        diagnostic.extra_mut().specific_code = Some(ProblemCode::MacroRejected);
+        Error::Macro(diagnostic)
     }
     pub fn macro_error(span: Span, message: impl Into<String>) -> Self {
         Error::Macro(Diagnostic::new(span, message))

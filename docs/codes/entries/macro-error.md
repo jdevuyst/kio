@@ -1,5 +1,12 @@
 # macro-error
 
-A macro rejected its input.
+The compiler could not expand a macro or validate the code it returned.
 
-Read the macro’s own explanation at the call site. For example, a match can be missing an alternative or contain a clause already covered by an earlier one. Those cases call for different edits. Check the alternatives of the scrutinee and the order of the clauses. See [Structural sums and pattern matching](../../guides/sums.md).
+If a compile-time operation needs more type information, supply a concrete
+type argument or annotate the relevant input. If the macro returned a term
+of the wrong type, compare its implementation with its declared result.
+For a library macro, give the maintainer the call and the types in the
+diagnostic.
+
+When the macro itself rejects the call, see [macro-rejected](macro-rejected.md).
+For examples of both failures, see [Testing macro errors](../../guides/macro-authoring.md#test-errors-at-the-right-boundary).

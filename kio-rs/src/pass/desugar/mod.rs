@@ -3181,7 +3181,7 @@ impl DesugarVisitor {
                     ctx,
                 )
             }
-            Expr::Tuple { items, .. } => {
+            Expr::Tuple { items, meta, .. } => {
                 let items = items
                     .into_iter()
                     .map(|item| {
@@ -3195,7 +3195,7 @@ impl DesugarVisitor {
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(self.fold_desugared_tuple(items))
+                Ok(self.fold_desugared_tuple(items, Some(meta.span)))
             }
             Expr::Let {
                 name,
@@ -3543,7 +3543,7 @@ impl DesugarVisitor {
                     meta: Meta::new(span),
                 },
                 1 => values.pop().unwrap(),
-                _ => self.fold_desugared_tuple(values),
+                _ => self.fold_desugared_tuple(values, None),
             };
             args.push(CallArg::Value(value));
         }
@@ -3574,16 +3574,22 @@ impl DesugarVisitor {
         }
     }
 
-    fn fold_desugared_tuple(&mut self, values: Vec<Expr<Desugared>>) -> Expr<Desugared> {
+    fn fold_desugared_tuple(
+        &mut self,
+        values: Vec<Expr<Desugared>>,
+        written: Option<Span>,
+    ) -> Expr<Desugared> {
         debug_assert!(values.len() >= 2);
         self.state.needs_intrinsics = true;
         let mut values = values.into_iter().rev();
         let mut value = values.next().expect("non-empty");
-        for left in values {
-            // The source-item start makes every nested synthetic call span
-            // unique, so intrinsic type-argument resolution keys cannot
-            // collide within the fold.
-            let span = Span::new(left.span().start, value.span().end);
+        let pairs = values.len();
+        for (index, left) in values.enumerate() {
+            // Keep the delimiters of an explicit tuple. Each synthetic tail
+            // starts at its own item, keeping resolution keys distinct.
+            let span = written
+                .filter(|_| index + 1 == pairs)
+                .unwrap_or_else(|| Span::new(left.span().start, value.span().end));
             value = call_intrinsic("__pair__", vec![left, value], span);
         }
         value
@@ -5053,13 +5059,13 @@ impl SurfaceToDesugared for DesugarVisitor {
     fn rewrite_expr_tuple(
         &mut self,
         items: Vec<Expr<Surface>>,
-        _meta: Meta<Surface>,
+        meta: Meta<Surface>,
     ) -> Result<Expr<Desugared>, Error> {
         let items: Vec<Expr<Desugared>> = items
             .into_iter()
             .map(|i| self.walk_expr(i))
             .collect::<Result<_, _>>()?;
-        Ok(self.fold_desugared_tuple(items))
+        Ok(self.fold_desugared_tuple(items, Some(meta.span)))
     }
 
     fn rewrite_expr_fn_placeholder(

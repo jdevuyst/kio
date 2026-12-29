@@ -627,18 +627,16 @@ the package's declarations.
 
 ## Test errors at the right boundary
 
-Use negative consumers to distinguish an unsupported input, a generated type
-error, and a purity error. Each example below includes a consumer call.
+Try calls that expose an unsupported input, an invalid generated result and a
+purity error. The diagnostic keyword tells you who detected each problem.
 
 ### Report a user-selectable shape
 
-This standalone module accepts only unit. Its diagnostic tells the caller
-which operation failed and what it accepts:
+This standalone module accepts only unit. Pass the original quotation to
+`__macro_error_at__` so the compiler can mark the input that failed the check.
 
 ```kio {check_exit_code=15}
 mod unit_only;
-
-import __intrinsics__;
 
 import __comptime__;
 
@@ -646,20 +644,26 @@ pure fn unit_impl(ct: __Comptime__, source: __Type__, value: __Checked_term__) -
   __comptime_if_then_else__(ct) (
     , __type_equal__(ct, source, __type_unit__(ct))
     , .() -> __Checked_term__ { value }
-    , .() -> __Checked_term__ { __macro_error__(ct, __"unit_only requires a unit source"__(ct)) }
+    , .() -> __Checked_term__ { __macro_error_at__(ct, value, __"expected unit"__(ct)) }
     );
 }
 
 macro unit_only : [A] A -> . { impl unit_impl }
 
-fn trigger() { unit_only(((), ())) }
+fn example() { () }
+
+fn trigger() { unit_only(example) }
 ```
 
-`__macro_error__` reports macro error `15` at the call. For diagnostics
-that depend on a reflected shape, build text with `__type_display__` and
-`__diagnostic_concat__`; do not parse display text to decide type identity.
-Transparent aliases may appear as their expanded types in macro diagnostics;
-nominal type names are preserved.
+The compiler names `unit_only`, marks `example` and reports `macro-rejected`
+(exit `15`). The argument is a function. Pass `example()` to supply its
+unit result. If the problem concerns the whole call, return
+`__macro_error__(ct, message)` instead.
+
+For diagnostics that depend on a reflected shape, build text with
+`__type_display__` and `__diagnostic_concat__`. Transparent aliases may
+appear as their expanded types. Nominal types keep their names. Use
+`__type_equal__` to compare types.
 
 ### Reject a generated result of the wrong type
 
@@ -680,9 +684,9 @@ macro wrong : [A] A -> (A & A) { impl wrong_impl }
 fn trigger() { let _pair = wrong(()); () }
 ```
 
-The macro call rejects the returned term with macro error `15`. Checked
-construction ensures the unit term itself is valid; it does not make it
-satisfy every declared macro result.
+Here the compiler reports `macro-error` (exit `15`). The unit term is
+valid on its own. The compiler detects the mistake when it compares that
+term with the pair promised by `wrong`. Fix the macro implementation.
 
 ### Keep a captured host call at runtime
 

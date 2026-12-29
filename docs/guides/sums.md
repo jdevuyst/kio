@@ -163,7 +163,8 @@ type or a clause whose result is already known can supply that type; see
 [inferring a match result](typechecking.md#inferring-a-match-result) for a
 worked example and where to add an annotation.
 
-Clauses must cover the scrutinee. Leaving out the `Int` branch is a macro error:
+Clauses must cover the scrutinee. Leaving out the `Int` branch makes
+`match` report [`macro-rejected`](../codes/entries/macro-rejected.md).
 
 ```kio {@module check_exit_code=15}
 fn incomplete(v: String | Int) -> String {

@@ -157,21 +157,24 @@ pub(crate) use intern::{PresentedTypeMemoKey, TypeMemoKey};
 pub(crate) mod kind_scheme;
 
 mod requalify;
+#[cfg(all(test, feature = "surface"))]
+pub(crate) use requalify::source_type_spelling;
 pub(crate) use requalify::{
     PrimeLocalTypeAlias, PrimeTypeRequalifier, materialize_type_binder_names,
     source_type_spelling_with_bound,
 };
 #[cfg(feature = "surface")]
-pub(crate) use requalify::{compact_source_type_spelling_with_bound, source_type_spelling};
+pub(crate) use requalify::{compact_source_type_spelling_with_bound, diagnostic_spellings};
 
 mod memo;
-pub use memo::{
-    MemoCtx, PolymorphicInstantiationKey, UserMacroTimingSnapshot, memo_verify_enabled,
-};
 #[cfg(feature = "surface")]
 pub use memo::{
-    PreparedUserMacro, UserMacroMemoKey, UserMacroPreparedKey, UserMacroPreparedPurpose,
-    UserMacroTemplate, UserMacroTemplateGeneratedImport, UserMacroTemplateResult,
+    MacroRejection, PreparedUserMacro, UserMacroMemoKey, UserMacroPreparedKey,
+    UserMacroPreparedPurpose, UserMacroTemplate, UserMacroTemplateGeneratedImport,
+    UserMacroTemplateResult,
+};
+pub use memo::{
+    MemoCtx, PolymorphicInstantiationKey, UserMacroTimingSnapshot, memo_verify_enabled,
 };
 #[cfg(feature = "surface")]
 pub(crate) use memo::{
@@ -189,12 +192,12 @@ pub(crate) use aliases::{
 };
 pub(crate) mod annotation_plan;
 mod persistent_exact;
-#[cfg(feature = "surface")]
-pub(crate) use aliases::canonicalize_for_comparison;
 pub use aliases::{
     AliasCtx, AliasDef, PayloadCtx, require_type_equiv, type_equiv, unfold_and_qualify, unfold_top,
 };
 pub(crate) use aliases::{canonical_declared_alias_body, require_type_equiv_state};
+#[cfg(feature = "surface")]
+pub(crate) use aliases::{canonicalize_for_comparison, type_mismatch_from_spellings};
 #[cfg(feature = "surface")]
 pub(crate) use aliases::{materialize_aliases_in_scope, measure_materialized_aliases_in_scope};
 

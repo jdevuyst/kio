@@ -87,6 +87,42 @@ one without the other.
   computation, comments, or design intent. Tools may offer it, but should
   not apply it automatically.
 
+### Macro rejections
+
+The compiler assigns `macro-rejected` when a macro returns an explicit
+[rejection](language.md#macros-are-imported-not-ambient). The message
+identifies the resolved macro and distinguishes the macro's explanation
+from the compiler's own findings. For instance, given
+`import tools {macro keep as copy}`, the message can read
+
+> `copy` (macro `tools.keep`) reports “expected a number”
+
+Use the written alias when available and the original declaration
+identity. A helper that constructs the rejection speaks for the macro
+being evaluated. When a nested macro call itself rejects, identify
+that call and its macro.
+
+The primary span for `__macro_error__` is the invocation.
+For `__macro_error_at__`, use the following rule on the supplied term.
+
+- A quotation of one input expression identifies that expression at this call.
+- For checked product projections rooted in that input, follow the selected
+  components through the supplied product. For example, given `m((a, b))`,
+  a projection of the second component identifies `b`. With
+  `m(make_pair(a, b))`, the same projection identifies `make_pair(a, b)`.
+  An ordinary function may rearrange its inputs. Stop at the nearest
+  supplying expression when the component has no separate source.
+- A projection from a pair built by the implementation selects just that
+  child. Continue from there. A constructed pair by itself, a capture or
+  a generated local has no unique input location. Use the invocation
+  whenever the term cannot be traced to a supplying expression.
+
+Resolve the location and spelling at the current invocation even when
+the compiler reuses a macro result. The macro supplies diagnostic text
+and can select an input. The compiler owns the keyword, attribution
+and source locations. A compiler-detected [expansion failure](exit-codes.md#macro-failures)
+keeps its own diagnostic even if a macro supplies identical text.
+
 ### Invalid source characters
 
 Invalid-token and invalid-string-escape diagnostics identify the complete

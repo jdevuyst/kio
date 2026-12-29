@@ -1512,31 +1512,48 @@ pure fn candidate_rules(ct: __Comptime__, index: Rule_index, goal: __Type__) -> 
     );
 }
 
-type Rule_error = __Diagnostic_text__ | .;
+type Rule_error = __Diagnostic_text__ | __Type_arity__;
 
-pure fn rule_error_message(_ct: __Comptime__, message: __Diagnostic_text__) -> Rule_error {
-  __left__[__Diagnostic_text__][.](message);
+// The generated rules use a shared local. Only the original quotation identifies the caller's candidate.
+pure fn reject_candidate(ct: __Comptime__, candidates: __Checked_term__, offset: __Type_arity__) -> __Checked_term__ {
+  let tail =
+    __type_arity_fold__(ct)[__Checked_term__] (
+      , offset
+      , candidates
+      , .(rest: __Checked_term__) -> __Checked_term__ {
+          __intrinsic_snd__(ct, __term_type__(ct, rest), rest);
+        }
+      );
+  let tail_type = __term_type__(ct, tail);
+  let candidate =
+    __comptime_if_then_else__(ct) (
+      , __type_is_product_root__(ct, tail_type)
+      , .() -> __Checked_term__ { __intrinsic_fst__(ct, tail_type, tail) }
+      , .() -> __Checked_term__ { tail }
+      );
+  let position = __type_arity_display__(ct, __type_arity_succ__(ct, offset));
+  __macro_error_at__ (
+    , ct
+    , candidate
+    , __diagnostic_concat__ (
+        , ct
+        , __"candidate "__(ct)
+        , __diagnostic_concat__(ct, position, __" must be a function"__(ct))
+        )
+    );
 }
 
-pure fn rule_error_non_function(_ct: __Comptime__) -> Rule_error {
-  __right__[__Diagnostic_text__][.](());
-}
-
-pure fn finish_rule_error(ct: __Comptime__, error: Rule_error) -> __Checked_term__ {
-  __either__[__Diagnostic_text__][.][__Checked_term__] (
+pure fn finish_rule_error(ct: __Comptime__, candidates: __Checked_term__, error: Rule_error) -> __Checked_term__ {
+  __either__[__Diagnostic_text__][__Type_arity__][__Checked_term__] (
     , error
-    , .(message: __Diagnostic_text__) -> __Checked_term__ {
-        finish_macro_result(ct, err(ct, message));
-      }
-    , .(_non_function: .) -> __Checked_term__ {
-        __type_error__(ct, __"`derive` candidate must be an expression of function type"__(ct));
-      }
+    , .(message: __Diagnostic_text__) -> __Checked_term__ { __macro_error__(ct, message) }
+    , .(offset: __Type_arity__) -> __Checked_term__ { reject_candidate(ct, candidates, offset) }
     );
 }
 
 type Peel_result = Rule | Rule_error;
 
-pure fn rule_from_slot(ct: __Comptime__, slot: Slot) -> Peel_result {
+pure fn rule_from_slot(ct: __Comptime__, slot: Slot, offset: __Type_arity__) -> Peel_result {
   let prefix =
     __type_forall_prefix_fold__(ct)[Type_var_list] (
       , slot_type(ct, slot)
@@ -1556,19 +1573,13 @@ pure fn rule_from_slot(ct: __Comptime__, slot: Slot) -> Peel_result {
               )
           );
       }
-    , .() -> Peel_result { __right__[Rule][Rule_error](rule_error_non_function(ct)) }
+    , .() -> Peel_result {
+        __right__[Rule][Rule_error](__right__[__Diagnostic_text__][__Type_arity__](offset));
+      }
     );
 }
 
-type Build_rules_state = Slot_list & Rule_list;
-
-pure fn build_rules_slots(state: Build_rules_state) -> Slot_list {
-  __fst__[Slot_list][Rule_list](state);
-}
-
-pure fn build_rules_rules(state: Build_rules_state) -> Rule_list {
-  __snd__[Slot_list][Rule_list](state);
-}
+type Build_rules_state = Slot_list & Rule_list & __Type_arity__;
 
 type Build_rules_result = Rule_list | Rule_error;
 
@@ -1577,20 +1588,21 @@ type Build_rules_next = Type_list & Build_rules_state;
 type Build_rules_step = Build_rules_result | Build_rules_next;
 
 pure fn build_rules_step(ct: __Comptime__, fuel: Type_list, state: Build_rules_state) -> Build_rules_step {
+  let .(slots, rules, offset) = state;
   __either__[.][__Type__ & Type_list][Build_rules_step] (
     , Type_list.get(fuel)
     , .(_done: .) -> Build_rules_step {
-        __left__[Build_rules_result][Build_rules_next](__left__[Rule_list][Rule_error](build_rules_rules(state)));
+        __left__[Build_rules_result][Build_rules_next](__left__[Rule_list][Rule_error](rules));
       }
     , .(type_cell: __Type__ & Type_list) -> Build_rules_step {
         __either__[.][Slot & Slot_list][Build_rules_step] (
-          , Slot_list.get(build_rules_slots(state))
+          , Slot_list.get(slots)
           , .(_missing_slot: .) -> Build_rules_step {
-              __left__[Build_rules_result][Build_rules_next](__left__[Rule_list][Rule_error](build_rules_rules(state)));
+              __left__[Build_rules_result][Build_rules_next](__left__[Rule_list][Rule_error](rules));
             }
           , .(slot_cell: Slot & Slot_list) -> Build_rules_step {
               __either__[Rule][Rule_error][Build_rules_step] (
-                , rule_from_slot(ct, __fst__[Slot][Slot_list](slot_cell))
+                , rule_from_slot(ct, __fst__[Slot][Slot_list](slot_cell), offset)
                 , .(rule: Rule) -> Build_rules_step {
                     __either__[.][__Diagnostic_text__][Build_rules_step] (
                       , validate_rule(ct, rule)
@@ -1600,15 +1612,14 @@ pure fn build_rules_step(ct: __Comptime__, fuel: Type_list, state: Build_rules_s
                                 , __snd__[__Type__][Type_list](type_cell)
                                 , (
                                     , __snd__[Slot][Slot_list](slot_cell)
-                                    , rule_cons(ct, rule, build_rules_rules(state))
+                                    , rule_cons(ct, rule, rules)
+                                    , __type_arity_succ__(ct, offset)
                                     )
                                 )
                             );
                         }
                       , .(message: __Diagnostic_text__) -> Build_rules_step {
-                          __left__[Build_rules_result][Build_rules_next] (
-                            , __right__[Rule_list][Rule_error](rule_error_message(ct, message))
-                            );
+                          __left__[Build_rules_result][Build_rules_next](__right__[Rule_list][Rule_error](__left__[__Diagnostic_text__][__Type_arity__](message)));
                         }
                       );
                   }
@@ -1629,7 +1640,7 @@ pure fn build_rules(ct: __Comptime__, candidates_type: __Type__, candidates: __C
     , .() -> Build_rules_result {
         __structural_recur__(ct)[Type_list][Build_rules_state][Build_rules_result] (
           , product_spine(ct, candidates_type)
-          , (product_slots(ct, candidates_type, candidates), rule_nil())
+          , (product_slots(ct, candidates_type, candidates), rule_nil(), __type_arity_zero__(ct))
           , .(
               , loop_recur: (Type_list & Build_rules_state) -> Build_rules_result
               , loop_fuel: Type_list
@@ -2514,10 +2525,11 @@ pure fn derive_checked_impl (
   , ct: __Comptime__
   , candidates_type: __Type__
   , candidates: __Checked_term__
+  , saved: __Checked_term__
   , target: __Type__
   ) -> __Checked_term__ {
   __either__[Rule_index][Rule_error][__Checked_term__] (
-    , build_rule_index(ct, candidates_type, candidates)
+    , build_rule_index(ct, candidates_type, saved)
     , .(rules: Rule_index) -> __Checked_term__ {
         __either__[Viable][__Diagnostic_text__][__Checked_term__] (
           , resolve_goal(ct, rules, target)
@@ -2533,7 +2545,9 @@ pure fn derive_checked_impl (
             }
           );
       }
-    , .(rule_error: Rule_error) -> __Checked_term__ { finish_rule_error(ct, rule_error) }
+    , .(rule_error: Rule_error) -> __Checked_term__ {
+        finish_rule_error(ct, candidates, rule_error);
+      }
     );
 }
 
@@ -2551,7 +2565,7 @@ pure fn derive_checked (
         , candidates_type
         , candidates
         , .(saved: __Checked_term__) -> __Checked_term__ {
-            derive_checked_impl(ct, candidates_type, saved, target);
+            derive_checked_impl(ct, candidates_type, candidates, saved, target);
           }
         )
     , fills

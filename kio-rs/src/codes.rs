@@ -67,6 +67,7 @@ problem_codes! {
     }
     details {
         LiteralTypeNeeded => "literal-type-needed", Type;
+        MacroRejected => "macro-rejected", Macro;
     }
     warnings {
         UnusedBinding => "unused-binding";

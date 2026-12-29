@@ -237,7 +237,7 @@ theorem Body.independentResult_iff (body : Body) :
     exact ⟨(q, t), (complete_iff body).mpr h, rfl⟩
 
 inductive Failure where
-  | observation | typing
+  | observation | typing | invalidResult
   deriving Repr, DecidableEq
 
 /-- Execute once from the immutable header, then adopt the returned equations.
@@ -291,7 +291,7 @@ def elaborate (atoms : AtomKinds) (ks : List Kind) (ctx : List Ty)
     (header : Option Ty) (body : Body) (impl : Program) : Except Failure (Term × Ty) := do
   let (x, expect) ← prepareMacro header impl
   let some (q, t) := complete atoms ks (.unit :: ctx) expect body | throw .typing
-  let some out := x.recipe.finish q t | throw .typing
+  let some out := x.recipe.finish q t | throw .invalidResult
   return (out, t)
 
 /-- A successful expansion is an ordinary well-typed term in the caller's

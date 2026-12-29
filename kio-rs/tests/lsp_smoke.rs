@@ -12,6 +12,8 @@
 
 #![cfg(all(feature = "surface", feature = "lsp"))]
 
+#[path = "fixtures/macro_rejection.rs"]
+mod macro_rejection;
 mod support;
 
 #[path = "lsp_smoke/binding_edits.rs"]
@@ -11245,6 +11247,53 @@ fn lsp_nested_recursive_markers_are_removed_from_mutual_type_groups() {
 
         assert_eq!(lsp.shutdown(), 0);
     }
+}
+
+#[test]
+fn macro_rejection_tracks_the_current_alias_and_input_after_an_edit() {
+    use macro_rejection::{APP, CALL, REPORT, TOOLS};
+
+    let dir = TempDir::new("macro-rejection");
+    dir.write("app.pkg.kio", "pkg app;\n");
+    dir.write("src/tools.kio", TOOLS);
+    let source = format!("{APP}pub fn run() -> Source {{ {CALL} }}\n");
+    let uri = path_to_file_uri(&dir.write("src/app.kio", &source));
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize_with_capabilities(
+        &path_to_file_uri(dir.path()),
+        json!({"textDocument":{"publishDiagnostics":{"relatedInformation":true}}}),
+    );
+    lsp.send_notification(
+        "textDocument/didOpen",
+        json!({"textDocument": {
+            "uri": uri, "languageId": "kio", "version": 1, "text": source,
+        }}),
+    );
+    let verify = |publish: Value, text: &str, alias: &str| {
+        let error = &publish["diagnostics"][0];
+        assert_eq!(error["code"], "macro-rejected", "{publish}");
+        assert_eq!(error["message"], REPORT.replace("copy", alias), "{publish}");
+        assert!(error["data"].get("fixes").is_none(), "{publish}");
+        let range = |part: &str| source_range(text, text.rfind(part).unwrap(), part.len());
+        assert_eq!(json_range(&error["range"]), range("sample()"));
+        let call = &error["relatedInformation"][0]["location"];
+        assert_eq!(call["uri"], uri);
+        assert_eq!(
+            json_range(&call["range"]),
+            range(&CALL.replace("copy", alias))
+        );
+    };
+    verify(wait_for_publish_version(&mut lsp, &uri, 1), &source, "copy");
+    let edited = source
+        .replace("copy", "duplicate")
+        .replace("pub fn", "\npub fn");
+    send_full_text_change(&mut lsp, &uri, 2, &edited);
+    verify(
+        wait_for_publish_version(&mut lsp, &uri, 2),
+        &edited,
+        "duplicate",
+    );
+    assert_eq!(lsp.shutdown(), 0);
 }
 
 #[test]

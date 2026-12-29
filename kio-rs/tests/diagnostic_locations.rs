@@ -2,12 +2,109 @@
 
 #![cfg(all(feature = "surface", feature = "prime", feature = "cli"))]
 
+#[path = "fixtures/macro_rejection.rs"]
+mod macro_rejection;
 mod support;
 
 use std::{fs, path::Path, process::Command};
 use support::test_binary;
 
 use tempfile::TempDir;
+
+fn check_macro_diagnostic(modules: &[(&str, &str)], exit: i32) -> String {
+    let fixture = TempDir::new().unwrap();
+    let root = fixture.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("demo.pkg.kio"), "pkg demo;\n").unwrap();
+    for (name, source) in modules {
+        fs::write(root.join("src").join(format!("{name}.kio")), source).unwrap();
+    }
+    let output = Command::new(test_binary!("kio"))
+        .args(["check", "--no-cache"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap().replace('\\', "/");
+    assert_eq!(output.status.code(), Some(exit), "{stderr}");
+    assert!(output.stdout.is_empty());
+    stderr
+}
+
+#[test]
+fn macro_rejection_distinguishes_the_authors_message_from_a_type_error() {
+    use macro_rejection::{APP, CALL, REPORT, TOOLS};
+
+    let source = format!("{APP}pub fn run() -> Source {{ {CALL} }}\n");
+    let stderr = check_macro_diagnostic(&[("tools", TOOLS), ("app", &source)], 15);
+    let line = source.lines().count();
+    let column = source
+        .lines()
+        .next_back()
+        .unwrap()
+        .find("sample()")
+        .unwrap()
+        + 1;
+    assert!(
+        stderr.contains(&format!(
+            "src/app.kio:{line}:{column}: error[macro-rejected]: {REPORT}"
+        )),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn macro_result_mismatch_marks_the_requirement_in_the_provider() {
+    let provider = r#"mod provider;
+import __comptime__;
+pure fn build(ct: __Comptime__, _r: ., _first: __Checked_term__,
+              second: __Checked_term__) -> __Checked_term__ {
+  __intrinsic_pair__(ct, __term_unit__(ct), second)
+}
+pub macro produce : [R] . -> . -> (R & .) { impl build }
+"#;
+    let caller = "mod main; import provider { macro produce } host type Token;\n\
+                  fn run() { let _value = produce[Token](())(()); () }\n";
+    let stderr = check_macro_diagnostic(&[("provider", provider), ("main", caller)], 14);
+    assert!(
+        stderr.contains("src/main.kio:2:25: error[type-error]"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("src/provider.kio:7:21"), "{stderr}");
+    assert!(
+        stderr.contains("expected `Token & .` because of this"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn renamed_macro_cannot_hide_an_impossible_result_shape() {
+    for (schedule, fills, result, body) in [
+        ("impl", "", "__Checked_term__", "value"),
+        (
+            "impl(fills)",
+            "fills: __Fill_ctx__,",
+            "__Checked_term__ & __Fill_ctx__",
+            "(value, fills)",
+        ),
+    ] {
+        let provider = format!(
+            "mod provider; import __comptime__;
+             pure fn build(_ct: __Comptime__, {fills} _source: __Type__,
+                 value: __Checked_term__, _a: .) -> {result} {{ {body} }}
+             pub macro produce : [Source] Source -> [A] . & A {{ {schedule} build }}"
+        );
+        let caller = "mod main; import provider { macro produce as renamed } host type Token;
+                      fn run(x: Token) { let _value = renamed(x); () }";
+        let stderr = check_macro_diagnostic(&[("provider", &provider), ("main", caller)], 15);
+        assert!(
+            stderr.contains(concat!(
+                "error[macro-error]: Macro `provider.produce` produced `Token`. ",
+                "Its declaration requires `. & A` for this call."
+            )),
+            "{schedule}: {stderr}"
+        );
+    }
+}
 
 #[test]
 fn an_unavailable_package_root_reports_the_internal_error_code() {

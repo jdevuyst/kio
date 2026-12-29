@@ -1,1 +1,1 @@
-match clause is not a function
+error\[macro-rejected\].*macros/match\.match.*clause 1 must be a function.*catch-all

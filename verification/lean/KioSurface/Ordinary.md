@@ -134,6 +134,9 @@ returning equations. The same recursive `Elaborates` judgment now checks the
 thunk body in its lexical context, including calls and lets inside it. The
 ordinary completion retains an appropriately specialized value application.
 The macro completion materializes its recipe with the checked callback.
+If that recipe gives a different type from the established result, the
+macro implementation has supplied an invalid result (exit 15). A conflict
+between anchors or a callback that fails to check is a type error (exit 14).
 Strictly inspecting an unresolved head produces an observation failure that
 propagates through enclosing ordinary calls and lets.
 

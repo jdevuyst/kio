@@ -1,0 +1,18 @@
+mod dnf/main;
+
+import dnf { type I32 }
+import macros/derive { macro derive }
+
+pub type { Box[A]: A { pub mk; pub get } }
+
+pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
+
+fn box_monad() -> Monad[Box] {
+  Monad.mk(.[A][B](m, k) { k(Box.get(m)) });
+}
+
+// The first candidate is a valid rule. The macro should reject the
+// second and underline the entire annotated literal.
+fn bad() -> Monad[Box] { derive((box_monad, 42[I32]))[Monad[Box]] }
+
+pub fn main() { () }

@@ -677,6 +677,11 @@ clause is *called* with its argument reconstructed from the matched scrutinee
 components. If no clause accepts a branch, the diagnostic names the first
 uncovered branch.
 
+When a clause lacks a function type, `match` reports its position and uses
+`__macro_error_at__` with the quoted clause. For a preassembled tuple the
+compiler can mark the expression supplying the tuple. The clause number
+then tells you which component to inspect.
+
 Every clause must return the same type. A surrounding return annotation can
 select that type; otherwise an independently known clause result can determine
 it. The other results must agree, even for a clause that an earlier clause
@@ -812,6 +817,13 @@ functions; every candidate must be function-typed. `derive` finds the
 error — with kind-aware unification and a static termination guarantee from
 the candidates' shapes alone. The target type is the trailing slot; it may be
 omitted, or written `_`, when a check-mode position pins it.
+
+To report a non-function candidate, `derive` counts the candidates already
+checked. It projects past that many components of the original quotation
+and passes the offending candidate to `__macro_error_at__`. The generated
+code uses a separate local binding to evaluate the candidates once.
+Keeping the original quotation for the diagnostic preserves the caller’s
+location without adding another runtime use.
 
 The simplest cases pick one target from a candidate argument:
 

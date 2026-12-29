@@ -1369,7 +1369,7 @@ fn user_macro_template_memo_preserves_free_binders_in_both_forced_orders() {
             assert_eq!(code, 15, "returning B must not satisfy target A: {log}");
             assert!(
                 log.contains(
-                    "user macro returned a checked term of type `B` but the declared result type was `A`"
+                    "Macro `elaborators.second_value` produced `B`. Its declaration requires `A` for this call."
                 ),
                 "the negative control must reach checked-result validation: {log}"
             );
@@ -1707,7 +1707,7 @@ fn typed_cache_follows_qualified_helpers_through_macro_implementations() {
     assert_eq!(status, fresh_status, "{log}");
     assert!(log.contains("typed-cache: miss pkg pkg/main "), "{log}");
     assert!(log.contains("typed-cache: hit pkg proxy "), "{log}");
-    assert!(fresh.contains("checked term of type `.`"), "{fresh}");
+    assert!(fresh.contains("produced `.`"), "{fresh}");
     assert!(
         log.ends_with(&fresh),
         "{log}\nexpected diagnostic:\n{fresh}"
@@ -1747,8 +1747,7 @@ fn typed_cache_misses_when_imported_user_macro_impl_changes() {
         "changing only the private macro helper must force pkg/main to re-typecheck: {log3}"
     );
     assert!(
-        log3.contains("checked term of type `.`")
-            && log3.contains("declared result type was `String`"),
+        log3.contains("produced `.`") && log3.contains("Its declaration requires `String`"),
         "the fresh user-macro error should be visible, not hidden by typed cache: {log3}"
     );
 }

@@ -726,8 +726,8 @@ their ordinary categories (`12`/`13`). Once the macro is resolved,
 missing, duplicate, unknown, or out-of-order blocks, invalid block contents,
 and projected-call type mismatches are type errors (`14`), with source and
 declaration context. An ignored non-unit sequence step explains the required
-`F[.]` and suggests `<-`. Library-reported errors retain their ordinary
-`14`/`15` distinction; these categories impose no diagnostic precedence.
+`F[.]` and suggests `<-`. An explicit rejection by the macro is
+`macro-rejected` (`15`). These categories impose no diagnostic precedence.
 
 Parsing and formatting depend only on written syntax. Block projection depends
 only on written structure and the resolved declaration's descriptors, and generated
@@ -952,6 +952,39 @@ paths remain available on the separate surfaces that define them, including
 type paths, REPL and Kiodoc name queries, and dynamic-loader identity strings.
 
 Every item named by `captures` must have visibility equal to or wider than the macro declaration. Captures differ from implementation helpers: a captured type becomes a quoted `__Type__` descriptor and a captured value becomes a quoted `__Checked_term__` that the implementation may place in the generated runtime term. A capture does not execute the captured declaration at compile time, so it may name a host type, host function, or other runtime-provided item. The visibility floor applies because that dependency can survive the macro call; it does not grant the implementation general access to private declarations.
+
+**Reporting a rejection.** A macro implementation can return a checked term
+that rejects the invocation. The following constructors are available through
+`import __comptime__;` in both implementation schedules.
+
+```text
+__macro_error__ :
+  (__Comptime__ & __Diagnostic_text__) -> __Checked_term__
+
+__macro_error_at__ :
+  (__Comptime__ & __Checked_term__ & __Diagnostic_text__) -> __Checked_term__
+```
+
+`__macro_error__(ct, message)` reports at the call.
+`__macro_error_at__(ct, input, message)` asks the compiler to mark the
+source supplying a quoted input or a product component projected from it.
+The [location and attribution rules](diagnostics.md#macro-rejections)
+also cover computed products and terms without an input location.
+The implementation cannot read source locations or choose arbitrary spans.
+
+These constructors produce values. A rejection takes effect only if it
+occurs in the returned checked term, including inside a larger term.
+In `impl(fills)` the implementation returns the term together with the
+fill context. A rejected call publishes neither generated code nor fills.
+An evaluated primitive fault still takes effect even if the implementation
+discards the faulty result.
+
+Every explicit rejection has keyword `macro-rejected` and exit status `15`,
+including one that describes an input type requirement. The compiler checks
+the macro's declared result independently. A returned term that violates a
+determined result contract gives `macro-error` (`15`). Ordinary conflicts
+between caller constraints, including incompatible candidates for a shared
+result, are [type errors](exit-codes.md#macro-failures) (`14`).
 
 **Fill and specialization helpers.** Alongside the compile-time proof and
 reflection helpers, `import __comptime__;` introduces the opaque type
@@ -2465,9 +2498,9 @@ explicit `-> R` return annotation; that annotation is checked against the
 common result and also seeds its body when no match result is otherwise
 available (see [Anonymous functions](#anonymous-functions)).
 
-**Exhaustiveness.** The DNF branches of the scrutinee's type must be **covered**: every DNF branch must fit at least one clause's parameter-product type. A `match` whose clauses leave some DNF branch uncovered is a compile-time error in the macro-error category (exit code `15` — `match` is a user-defined macro, so its coverage failures surface via `__macro_error__`; see [`exit-codes.md`](exit-codes.md)). A trailing `.() { … }` catch-all covers everything, so it always makes a `match` exhaustive regardless of earlier clauses.
+**Exhaustiveness.** The DNF branches of the scrutinee's type must be **covered**: every DNF branch must fit at least one clause's parameter-product type. A `match` whose clauses leave some DNF branch uncovered is a [macro rejection](diagnostics.md#macro-rejections) (`macro-rejected`, exit `15`). A trailing `.() { … }` catch-all covers everything, so it always makes a `match` exhaustive regardless of earlier clauses.
 
-**Reachability.** Every clause must cover at least one DNF branch that earlier clauses do not cover. A clause that adds no new coverage is unreachable — a compile-time error in the same macro-error category (exit code `15`). A clause that covers nothing at all is also a `15` macro error — including a slot whose type DNF-normalizes to zero branches (a `!`-typed slot covers no branch). First-match ordering means an earlier clause can eclipse a later one. A slot type **wider** than the branches it ends up covering is *not* an error: a sum slot whose later arms were already taken by narrower sibling clauses is fine — the slot type is an upper bound, not a coverage obligation.
+**Reachability.** Every clause must cover at least one DNF branch that earlier clauses do not cover. A clause that adds no new coverage is unreachable — a `macro-rejected` error (exit `15`). The same rule applies to a clause that covers nothing at all — including a slot whose type DNF-normalizes to zero branches (a `!`-typed slot covers no branch). First-match ordering means an earlier clause can eclipse a later one. A slot type **wider** than the branches it ends up covering is *not* an error: a sum slot whose later arms were already taken by narrower sibling clauses is fine — the slot type is an upper bound, not a coverage obligation.
 
 **Desugaring.** `match` lowers to ordinary Kio': it `let`-binds the combined scrutinee and clauses once, evaluating the scrutinee and then clause expressions in source order before any branch is taken; it projects the bound values, builds a decision tree of nested `__either__` calls over the scrutinee's DNF branches, and at each leaf calls the selected clause function with its argument reconstructed by `let` / `__either__` / projection-intrinsic glue. The reconstruction is duplication-free — a scrutinee factor is never threaded through two slot positions of one clause leaf, and the clause's return value is evaluated once. The elaboration is recorded in the side channel and substituted at the Lowered → Prime boundary; no `match` form survives into Kio'. The per-leaf coercion algorithm is worked through in [`docs/poc/optics.md`](../docs/poc/optics.md) and [`docs/poc/macros.md`](../docs/poc/macros.md).
 
@@ -2506,7 +2539,9 @@ DNF, and polymorphic clause binders (`.[A](…)`) are solved from the branch
 selected for each leaf.
 
 **Clauses.** The projected block value is a single clause or a product of
-clauses. A non-function clause is a type error at the offending position.
+clauses. `match` rejects a non-function clause with `macro-rejected` (exit
+`15`), identifying the [input supplying the clause](diagnostics.md#macro-rejections).
+An empty product block supplies unit, which also fails this check.
 Grouping a single clause does not construct a unary product.
 
 **Result type derived from the clauses.** `match` carries a **same-result type
@@ -2580,7 +2615,9 @@ fn <rule-name>[T1](…)[TN](// binders, each with optional kind annotation
 
 **The semantic domain determines preconditions.** The imported `derive` implementation takes no preconditions from a Unit domain. For every other domain, it walks the right product spine: each left component is one sub-goal, and traversal continues through the right component. A non-product is one sub-goal. Declaration parameter grouping does not affect this rule: split parameters, one product parameter, and a grouped final product tail have the same prerequisites when their semantic domains agree. A base instance is the zero-precondition case (`. -> R`) and can explicitly produce any result type `R`, including `.`, a host type, a product, a sum, or an opaque nominal type. Kio canonicalizes both `fn base() -> R` and `fn base(_unit: .) -> R` to that same logical zero-slot function shape; neither requires a candidate that derives `.`. A Unit parameter within a multi-slot value group remains an ordinary precondition. To admit a rule that takes an ordinary parameter that is *not* a precondition (a literal, a flag), partially apply it inside an inline function literal in the candidate argument. Binders may carry any kind (`[A]` is `*`, `[*F]` is `*→*`, `[**G]` is `*→*→*`); the implementation respects the annotation when unifying.
 
-A singleton candidate that is not of function type, or an element of a multi-candidate product that is not of function type, is a type error pointing at the offending position (`derive_non_function_candidate`).
+If a candidate lacks a function type, `derive` reports `macro-rejected`
+(exit `15`) at the [input supplying that candidate](diagnostics.md#macro-rejections).
+This applies to a single candidate and to each element of a candidate product.
 
 **Resolution.** Given the goal `T` and the candidate set, the `derive` implementation finds the **unique** composition of candidates whose result types thread together to produce `T`, treating each candidate's domain prerequisites as sub-goals to discharge from the same set. Resolution is kind-aware (a candidate binder of kind `*→*` binds only to a kind-`*→*` argument), reports a macro error when no composition applies or when two distinct compositions exist, and is total by the structural-decrease rules governing its compile-time recursion. The [HKT case study](../docs/poc/hkt.md#deriving-an-instance-with-derive) shows dictionary derivation. The [macro case study](../docs/poc/macros.md#derive--instance-deriving) explains the resolution algorithm, exactly-one-coherence rule, termination conditions, and recursive and polymorphic compositions of wrapper rules.
 

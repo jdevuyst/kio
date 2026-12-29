@@ -84,6 +84,19 @@ Grep every `Error::… {` / error-constructor call site
   preserve written domain spans and use an honest declaration context for
   synthetic empty domains, never caller offsets in a provider file. Keep
   argument-internal errors attached to their own constraints.
+  For [macro rejections](../../../specs/diagnostics.md#macro-rejections),
+  try an imported alias, a helper and a nested macro. Give the rejection
+  text that looks like a compiler type error, including a second line.
+  Check the named provider and quoting in CLI, REPL and LSP output.
+  For full diagnostics, check the primary input and, when distinct, the
+  enclosing call. Compare a written pair, a computed pair
+  and a generated term with no input location. Check that `kio explain`
+  distinguishes `macro-rejected` from `macro-error` (both exit `15`) and
+  `type-error` (exit `14`). No source edit can rely on the author's prose.
+  Compare an expansion that violates a fixed result requirement with a
+  valid expansion that conflicts with the caller’s expectation. Check both
+  ordinary and `impl(fills)` macros, including a result whose type depends
+  on a parameter of the caller.
 - **Name-resolution errors** (`13_name_resolution_error`) — the richest
   `did you mean` target: an unresolved name should suggest the nearest
   in-scope name when one is close.

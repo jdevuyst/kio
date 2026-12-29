@@ -442,14 +442,14 @@ fn render_generated_macro_body(template: UserMacroTemplate) -> String {
 __comptime_if_then_else__(ct)(
   , __type_equal__(ct, source, target)
   , .() -> __Checked_term__ { value }
-  , .() -> __Checked_term__ { __type_error__(ct, __\"kio-gen source/target mismatch\"__(ct)) }
+  , .() -> __Checked_term__ { __macro_error__(ct, __\"kio-gen source/target mismatch\"__(ct)) }
   )"
         .to_string(),
         UserMacroTemplate::TermTypeGuard => "\
 __comptime_if_then_else__(ct)(
   , __type_equal__(ct, __term_type__(ct, value), target)
   , .() -> __Checked_term__ { value }
-  , .() -> __Checked_term__ { __type_error__(ct, __\"kio-gen term/target mismatch\"__(ct)) }
+  , .() -> __Checked_term__ { __macro_error__(ct, __\"kio-gen term/target mismatch\"__(ct)) }
   )"
         .to_string(),
         UserMacroTemplate::LetIdentity => "\
@@ -1031,13 +1031,14 @@ build {
         assert!(source_guard.contains("__type_equal__(ct, source, target)"));
         assert!(source_guard.contains("__comptime_if_then_else__(ct)("));
         assert!(
-            source_guard.contains("__type_error__(ct, __\"kio-gen source/target mismatch\"__(ct))")
+            source_guard
+                .contains("__macro_error__(ct, __\"kio-gen source/target mismatch\"__(ct))")
         );
         let term_guard = render_generated_macro_body(UserMacroTemplate::TermTypeGuard);
         assert!(term_guard.contains("__type_equal__(ct, __term_type__(ct, value), target)"));
         assert!(term_guard.contains("__comptime_if_then_else__(ct)("));
         assert!(
-            term_guard.contains("__type_error__(ct, __\"kio-gen term/target mismatch\"__(ct))")
+            term_guard.contains("__macro_error__(ct, __\"kio-gen term/target mismatch\"__(ct))")
         );
     }
 }

@@ -1,2 +1,2 @@
 error\[macro-error\]:
-user macro returned a checked term
+syntax\.bad.*`\.`.*left\.Token

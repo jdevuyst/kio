@@ -1,1 +1,2 @@
-match clause is not a function
+:12:8: error\[macro-rejected\].*macros/match\.match.*clause 1 must be a function
+\| +\^{7}$

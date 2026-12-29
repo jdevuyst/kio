@@ -53,7 +53,7 @@ pub enum ComptimeBuiltin {
     TypeArityDisplay,
     DiagnosticConcat,
     MacroError,
-    TypeError,
+    MacroErrorAt,
     StructuralRecur,
     TermType,
     TermLet,
@@ -175,7 +175,7 @@ impl ComptimeBuiltin {
             "__diagnostic_concat__" => Self::DiagnosticConcat,
             "__comptime_if_then_else__" => Self::ComptimeIfThenElse,
             "__macro_error__" => Self::MacroError,
-            "__type_error__" => Self::TypeError,
+            "__macro_error_at__" => Self::MacroErrorAt,
             "__structural_recur__" => Self::StructuralRecur,
             "__term_type__" => Self::TermType,
             "__term_let__" => Self::TermLet,
@@ -252,7 +252,7 @@ impl ComptimeBuiltin {
             Self::DiagnosticConcat => "__diagnostic_concat__",
             Self::ComptimeIfThenElse => "__comptime_if_then_else__",
             Self::MacroError => "__macro_error__",
-            Self::TypeError => "__type_error__",
+            Self::MacroErrorAt => "__macro_error_at__",
             Self::StructuralRecur => "__structural_recur__",
             Self::TermType => "__term_type__",
             Self::TermLet => "__term_let__",
@@ -348,7 +348,7 @@ impl ComptimeBuiltin {
             | Self::TypeArityDisplay
             | Self::DiagnosticConcat
             | Self::MacroError
-            | Self::TypeError
+            | Self::MacroErrorAt
             | Self::StructuralRecur
             | Self::TermType
             | Self::TermLet
@@ -462,7 +462,7 @@ pub const PUBLIC_COMPTIME_NAMES: &[&str] = &[
     "__diagnostic_concat__",
     "__comptime_if_then_else__",
     "__macro_error__",
-    "__type_error__",
+    "__macro_error_at__",
     "__structural_recur__",
     "__term_type__",
     "__term_let__",
@@ -540,7 +540,7 @@ mod tests {
             TypeArityDisplay,
             DiagnosticConcat,
             MacroError,
-            TypeError,
+            MacroErrorAt,
             StructuralRecur,
             TermType,
             TermLet,

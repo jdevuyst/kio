@@ -317,7 +317,7 @@ fn comptime_group(builtin: ComptimeBuiltin) -> &'static str {
         | TypeNameParamAritiesFold => "Type Folds",
         TypeDisplay | TypeShortName | TypeNameDisplay | TypeVarDisplay | TypeArityDisplay
         | DiagnosticConcat => "Diagnostics",
-        MacroError | TypeError => "Error Sentinels",
+        MacroError | MacroErrorAt => "Error Sentinels",
         StructuralRecur => "Compile-Time Recursion",
         ComptimeIfThenElse => "Compile-Time Control",
         TermType | TermLet | TermFn | TermCall | TermTypeFn | TermTypeApp | TermUnit
@@ -398,10 +398,8 @@ fn comptime_summary(builtin: ComptimeBuiltin) -> &'static str {
         TypeVarDisplay => "Renders a reflected type-variable handle as diagnostic text.",
         TypeArityDisplay => "Renders a reflected arity value as diagnostic text.",
         DiagnosticConcat => "Concatenates two pieces of diagnostic text.",
-        MacroError => {
-            "Builds a checked-term sentinel that reports a macro diagnostic at the call site."
-        }
-        TypeError => "Builds a checked-term sentinel that reports a type error at the call site.",
+        MacroError => "Reports a macro rejection at the call site.",
+        MacroErrorAt => "Reports a macro rejection at a quoted input when its source is known.",
         StructuralRecur => {
             "Runs fuel-checked compile-time structural recursion through an ordinary helper call."
         }
@@ -471,7 +469,7 @@ fn comptime_details(builtin: ComptimeBuiltin) -> &'static str {
             "Arity is a compile-time natural number used for kinds. Build it from zero and successor or read it from a type/variable. It is opaque to ordinary arithmetic and has no runtime representation."
         }
         DiagnosticText => {
-            "Diagnostic text is the message payload accepted by `__macro_error__` and `__type_error__`. Produce it with display helpers and concatenation, or with `__\"message\"__(ct)` in a diagnostic-text context. The constructor requires an explicit `__Comptime__` proof and `import __comptime__;`. Transparent aliases preserve this contextual typing. Diagnostic text has no host literal role; its runtime representation is bottom."
+            "Diagnostic text is the message payload accepted by `__macro_error__` and `__macro_error_at__`. Produce it with display helpers and concatenation, or with `__\"message\"__(ct)` in a diagnostic-text context. The constructor requires an explicit `__Comptime__` proof and `import __comptime__;`. Transparent aliases preserve this contextual typing. Diagnostic text has no host literal role; its runtime representation is bottom."
         }
         ComptimeBool => {
             "Reflection predicates return this compiler-owned Boolean type. Construct its values with `__.t__(ct)` or `__.f__(ct)`, requiring an explicit `__Comptime__` proof and `import __comptime__;`. Branch on it with `__comptime_if_then_else__`. It has no `role(bool)` and its runtime representation is bottom."
@@ -594,10 +592,10 @@ fn comptime_details(builtin: ComptimeBuiltin) -> &'static str {
             "Concatenates two diagnostic fragments without inserting whitespace or punctuation. Both inputs must be compile-time diagnostic text; host strings are rejected by the type checker."
         }
         MacroError => {
-            "Returns a checked-term error sentinel carrying the message. When selected as the macro result, the call fails in the macro-error category (exit 15) at the macro call site. It does not construct a runtime term."
+            "Returns a checked-term error sentinel. If the macro returns it in the generated term, the compiler reports `macro-rejected` (exit 15) at the call site and names the macro that supplied the message."
         }
-        TypeError => {
-            "Returns a checked-term error sentinel carrying the message. When selected as the macro result, the call fails in the ordinary type-error category (exit 14) at the macro call site. It does not construct a runtime term."
+        MacroErrorAt => {
+            "Returns the same rejection as `__macro_error__` with a suggested location. Pass a quoted input or a product projection of one. The compiler points at the written component when available, at the supplying expression for a computed product, or at the macro call when it cannot identify a single input. The macro cannot read source locations or evaluate the quoted expression."
         }
         StructuralRecur => {
             "Runs `step(recur, fuel, input)` after measuring the initial `fuel`. Unit, literals, structurally determined reflected values, arities, diagnostic text, checked terms, and finite constructor trees with measurable children are measurable; closures, opaque atoms, stuck terms, case splits, and recursive callbacks are not. An initial projected type uses its authenticated alias-unfolded structural carrier as a conservative lower bound; its exact scoped snapshot remains available for whole-handle reflection and fills. An unresolved outer carrier is unmeasurable, and a direct projected value used on a recursive edge must be complete. Every semantic reflected type nested inside ordinary data counts as one atom, whether closed, projected, or completely opaque. Its contents do not contribute to either initial or recursive data measurement. Removing data constructors can decrease fuel while a carried type grows; shrinking only a type inside a fixed-size tuple does not. Use the type directly as fuel for structural type descent. A structurally determined child can remain measurable even when its parent is open. `recur(next_fuel, next_input)` must give the callback a recursive fuel measure strictly below both the current measure and its stored root measure. Evaluator-created callbacks maintain `current ≤ root`; both bounds are checked independently for a callback constructed directly through the evaluator API. The helper's three operands and the callback's two operands may be written as flattened arguments or as one right-folded product packet. After all operands are evaluated, every fresh invocation uses the initial measure and starts an independent callback root, including nested calls through the same helper and higher-order use. Saved callbacks retain their immutable bounds after the creating invocation returns; sibling applications do not consume each other's bounds. On a callback edge, equal-measure fuel is rejected regardless of value identity, representation, or whether it contains a projected handle. The callback has type `(Fuel & Input) -> Result`, and every path returns the one `Result` type. Unmeasurable initial or recursive fuel, a callback that does not strictly descend from its current measure or stay below its stored root leaves the evaluator stuck and is reported as a totality error (exit 16) with root/current/next measures when available. If both callback bounds fail, the diagnostic reports the current edge; the root-specific diagnostic applies only when the current edge descends but the root bound fails. Once an evaluated edge fails, enclosing compile-time computation cannot discard it; that evaluation reports its first totality failure."

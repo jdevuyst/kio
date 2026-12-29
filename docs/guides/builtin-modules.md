@@ -201,7 +201,7 @@ type __Diagnostic_text__
 
 Compile-time text used in macro diagnostics.
 
-Diagnostic text is the message payload accepted by `__macro_error__` and `__type_error__`. Produce it with display helpers and concatenation, or with `__"message"__(ct)` in a diagnostic-text context. The constructor requires an explicit `__Comptime__` proof and `import __comptime__;`. Transparent aliases preserve this contextual typing. Diagnostic text has no host literal role; its runtime representation is bottom.
+Diagnostic text is the message payload accepted by `__macro_error__` and `__macro_error_at__`. Produce it with display helpers and concatenation, or with `__"message"__(ct)` in a diagnostic-text context. The constructor requires an explicit `__Comptime__` proof and `import __comptime__;`. Transparent aliases preserve this contextual typing. Diagnostic text has no host literal role; its runtime representation is bottom.
 
 #### `Comptime_bool`
 
@@ -664,19 +664,19 @@ pure fn describe(ct: __Comptime__, condition: Comptime_bool) -> __Diagnostic_tex
 __macro_error__ : (__Comptime__ & __Diagnostic_text__) -> __Checked_term__
 ```
 
-Builds a checked-term sentinel that reports a macro diagnostic at the call site.
+Reports a macro rejection at the call site.
 
-Returns a checked-term error sentinel carrying the message. When selected as the macro result, the call fails in the macro-error category (exit 15) at the macro call site. It does not construct a runtime term.
+Returns a checked-term error sentinel. If the macro returns it in the generated term, the compiler reports `macro-rejected` (exit 15) at the call site and names the macro that supplied the message.
 
-#### `__type_error__`
+#### `__macro_error_at__`
 
 ```kio {ignore}
-__type_error__ : (__Comptime__ & __Diagnostic_text__) -> __Checked_term__
+__macro_error_at__ : (__Comptime__ & __Checked_term__ & __Diagnostic_text__) -> __Checked_term__
 ```
 
-Builds a checked-term sentinel that reports a type error at the call site.
+Reports a macro rejection at a quoted input when its source is known.
 
-Returns a checked-term error sentinel carrying the message. When selected as the macro result, the call fails in the ordinary type-error category (exit 14) at the macro call site. It does not construct a runtime term.
+Returns the same rejection as `__macro_error__` with a suggested location. Pass a quoted input or a product projection of one. The compiler points at the written component when available, at the supplying expression for a computed product, or at the macro call when it cannot identify a single input. The macro cannot read source locations or evaluate the quoted expression.
 
 ### Compile-Time Recursion
 

@@ -3370,8 +3370,11 @@ where
             checked_term_ty(),
             span,
         ),
-        "__type_error__" => refl_scheme_from_parts(
-            vec![vp("message", diagnostic_ty(), span)],
+        "__macro_error_at__" => refl_scheme_from_parts(
+            vec![
+                vp("input", checked_term_ty(), span),
+                vp("message", diagnostic_ty(), span),
+            ],
             checked_term_ty(),
             span,
         ),

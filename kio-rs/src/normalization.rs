@@ -340,7 +340,22 @@ pub struct CheckedTerm {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckedTermErrorKind {
     Macro,
-    Type,
+    Rejected,
+}
+
+/// Relative to the current template inputs. Only the caller can supply source spans.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DiagnosticInput {
+    Template(usize),
+    #[cfg(feature = "surface")]
+    WrittenPair(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiagnosticTarget {
+    pub(crate) input: DiagnosticInput,
+    /// Product projections in input-to-component order, false for first and true for second.
+    pub(crate) steps: Vec<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -413,6 +428,7 @@ enum CheckedTermNode {
     MacroError {
         kind: CheckedTermErrorKind,
         message: String,
+        target: Option<DiagnosticTarget>,
     },
 }
 
@@ -758,6 +774,7 @@ impl CheckedTerm {
             CheckedTermNode::MacroError {
                 kind,
                 message: message.into(),
+                target: None,
             },
             Type::Unit { meta: zero_meta() },
         )
@@ -768,7 +785,53 @@ impl CheckedTerm {
     }
 
     pub fn checked_error(&self) -> Option<(CheckedTermErrorKind, &str)> {
+        self.checked_error_with_target()
+            .map(|(kind, message, _)| (kind, message))
+    }
+
+    pub(crate) fn checked_error_with_target(
+        &self,
+    ) -> Option<(CheckedTermErrorKind, &str, Option<&DiagnosticTarget>)> {
         checked_term_macro_error(&self.node)
+    }
+
+    pub(crate) fn diagnostic_target(&self) -> Option<DiagnosticTarget> {
+        self.diagnostic_target_with_pending(Vec::new())
+    }
+
+    /// Follow only explicit projections. At a constructed pair the next
+    /// projection selects a child. A pair by itself has no unique input.
+    pub(crate) fn diagnostic_target_with_pending(
+        &self,
+        mut pending: Vec<bool>,
+    ) -> Option<DiagnosticTarget> {
+        let mut node = self.node.as_ref();
+        loop {
+            match node {
+                CheckedTermNode::TemplateValue { index } => {
+                    pending.reverse();
+                    return Some(DiagnosticTarget {
+                        input: DiagnosticInput::Template(*index),
+                        steps: pending,
+                    });
+                }
+                CheckedTermNode::IntrinsicProjection {
+                    intrinsic, value, ..
+                } => {
+                    pending.push(match intrinsic.as_str() {
+                        "__fst__" => false,
+                        "__snd__" => true,
+                        _ => return None,
+                    });
+                    node = value.node.as_ref();
+                }
+                CheckedTermNode::IntrinsicPair { left, right } => {
+                    let selected = if pending.pop()? { right } else { left };
+                    node = selected.node.as_ref();
+                }
+                _ => return None,
+            }
+        }
     }
 
     pub(crate) fn instantiate_template_pre_prime<FR, FT>(
@@ -2310,11 +2373,18 @@ fn checked_term_node_expr_with(
     }
 }
 
-fn checked_term_macro_error(node: &CheckedTermNode) -> Option<(CheckedTermErrorKind, &str)> {
+fn checked_term_macro_error(
+    node: &CheckedTermNode,
+) -> Option<(CheckedTermErrorKind, &str, Option<&DiagnosticTarget>)> {
     let mut pending = vec![node];
     while let Some(node) = pending.pop() {
-        if let CheckedTermNode::MacroError { kind, message } = node {
-            return Some((*kind, message.as_str()));
+        if let CheckedTermNode::MacroError {
+            kind,
+            message,
+            target,
+        } = node
+        {
+            return Some((*kind, message.as_str(), target.as_ref()));
         }
         let start = pending.len();
         checked_traversal::children(node, |term| pending.push(&term.node));
@@ -6014,10 +6084,10 @@ fn compile_direct_comptime_operands(
                 step,
             })
         }
-        "__diagnostic_concat__" => {
+        "__diagnostic_concat__" | "__macro_error_at__" => {
             let (left, right) = trailing_value_arg2(args)?;
             Some(EvalExpr::CallPrimitive {
-                builtin: ComptimeBuiltin::DiagnosticConcat,
+                builtin,
                 args: vec![
                     compile_eval_expr(left, state)?,
                     compile_eval_expr(right, state)?,
@@ -6026,10 +6096,6 @@ fn compile_direct_comptime_operands(
         }
         "__macro_error__" => Some(EvalExpr::CallPrimitive {
             builtin: ComptimeBuiltin::MacroError,
-            args: vec![compile_eval_expr(trailing_value_arg1(args)?, state)?],
-        }),
-        "__type_error__" => Some(EvalExpr::CallPrimitive {
-            builtin: ComptimeBuiltin::TypeError,
             args: vec![compile_eval_expr(trailing_value_arg1(args)?, state)?],
         }),
         "__term_type__" => Some(EvalExpr::ReflTermType {
@@ -6184,9 +6250,9 @@ fn direct_comptime_runtime_arity(builtin: ComptimeBuiltin) -> Option<usize> {
     use ComptimeBuiltin::*;
     Some(match builtin {
         TypeUnit | TypeBottom | TermUnit => 0,
-        TypeView | TypeIsProductRoot | TypeIsSumRoot | MacroError | TypeError | TermType => 1,
+        TypeView | TypeIsProductRoot | TypeIsSumRoot | MacroError | TermType => 1,
         TypeProduct | TypeSum | TypeEqual | TypeNameEqual | TypeVarEqual | TypeArityEqual
-        | TypeInstantiate | DiagnosticConcat | TermFn | TermTypeFn | TermTypeApp
+        | TypeInstantiate | DiagnosticConcat | MacroErrorAt | TermFn | TermTypeFn | TermTypeApp
         | IntrinsicPair | IntrinsicFst | IntrinsicSnd | IntrinsicLeft | IntrinsicRight
         | IntrinsicAbsurd | IntrinsicAnd | IntrinsicOr => 2,
         TypeProductSpineFold | TypeSumSpineFold | TypeArgsFold | TypeForallPrefixFold | TermLet
@@ -6201,9 +6267,9 @@ fn direct_comptime_runtime_arity(builtin: ComptimeBuiltin) -> Option<usize> {
 fn projected_capable_direct_runtime_arity(builtin: ComptimeBuiltin) -> Option<usize> {
     use ComptimeBuiltin::*;
     Some(match builtin {
-        TypeProduct | TypeSum | TypeEqual | TypeInstantiate | TermFn | TermTypeFn | TermTypeApp
-        | IntrinsicPair | IntrinsicFst | IntrinsicSnd | IntrinsicLeft | IntrinsicRight
-        | IntrinsicAbsurd | IntrinsicAnd | IntrinsicOr => 2,
+        TypeProduct | TypeSum | TypeEqual | TypeInstantiate | MacroErrorAt | TermFn
+        | TermTypeFn | TermTypeApp | IntrinsicPair | IntrinsicFst | IntrinsicSnd
+        | IntrinsicLeft | IntrinsicRight | IntrinsicAbsurd | IntrinsicAnd | IntrinsicOr => 2,
         TypeView | TypeIsProductRoot | TypeIsSumRoot | TermType => 1,
         TypeProductSpineFold | TypeSumSpineFold | TypeArgsFold | TypeForallPrefixFold | TermLet
         | TermCall => 3,
@@ -7312,6 +7378,7 @@ fn reflection_constructor_fault(ctx: &EvalCtx<'_>) -> Value {
         &Value::DiagnosticText(
             "a quantified result contains a parameter opened from another scheme".into(),
         ),
+        None,
     )
     .expect("a diagnostic string constructs a macro error");
     ctx.record_operation_fault(&fault);
@@ -8388,7 +8455,6 @@ fn projected_builtin_class(builtin: ComptimeBuiltin) -> ProjectedBuiltinClass {
         | TypeArityDisplay
         | DiagnosticConcat
         | MacroError
-        | TypeError
         | StructuralRecur
         | ComptimeIfThenElse => ProjectedHelperClass::ContextInsensitive,
         TypeHostConverters | TypeEqual | TypeDisplay | TypeShortName => {
@@ -8397,10 +8463,12 @@ fn projected_builtin_class(builtin: ComptimeBuiltin) -> ProjectedBuiltinClass {
         ReflectType | TypeView | TypeArityFn | TypeIsHost | TypeIsProductRoot | TypeIsSumRoot
         | TypeUnit | TypeBottom | TypeProduct | TypeSum | TypeArrow | TypeForall | TypeVarFn
         | TypeNameType | TypeApply | TypeInstantiate | TypeProductSpineFold | TypeSumSpineFold
-        | TypeArgsFold | TypeForallPrefixFold | TermType | TermLet | TermFn | TermCall
-        | TermHostConvert | TermTypeFn | TermTypeApp | TermUnit | IntrinsicPair | IntrinsicFst
-        | IntrinsicSnd | IntrinsicLeft | IntrinsicRight | IntrinsicEither | IntrinsicAbsurd
-        | IntrinsicIfThenElse | IntrinsicAnd | IntrinsicOr => ProjectedHelperClass::FocusStructural,
+        | TypeArgsFold | TypeForallPrefixFold | MacroErrorAt | TermType | TermLet | TermFn
+        | TermCall | TermHostConvert | TermTypeFn | TermTypeApp | TermUnit | IntrinsicPair
+        | IntrinsicFst | IntrinsicSnd | IntrinsicLeft | IntrinsicRight | IntrinsicEither
+        | IntrinsicAbsurd | IntrinsicIfThenElse | IntrinsicAnd | IntrinsicOr => {
+            ProjectedHelperClass::FocusStructural
+        }
     };
     ProjectedBuiltinClass::Helper(helper)
 }
@@ -8438,11 +8506,16 @@ fn reflection_term_unit_value() -> Value {
     )
 }
 
-fn reflection_error_value(kind: CheckedTermErrorKind, message: &Value) -> Option<Value> {
+fn reflection_error_value(
+    kind: CheckedTermErrorKind,
+    message: &Value,
+    target: Option<DiagnosticTarget>,
+) -> Option<Value> {
     Some(checked_term_node_value(
         CheckedTermNode::MacroError {
             kind,
             message: diagnostic_value(message)?,
+            target,
         },
         Type::Unit { meta: zero_meta() },
     ))
@@ -8934,6 +9007,14 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                 {
                     let runtime_args = reflection_runtime_args(builtin, args);
                     match (builtin, runtime_args) {
+                        (ComptimeBuiltin::MacroErrorAt, [Value::Projected(input), message]) => {
+                            let recipe = input.authenticated_checked_recipe(proof)?;
+                            return reflection_error_value(
+                                CheckedTermErrorKind::Rejected,
+                                message,
+                                recipe.diagnostic_target(),
+                            );
+                        }
                         (ComptimeBuiltin::TermHostConvert, [_, _, converters, value]) => {
                             let types = close_authenticated_projected_args(&runtime_args[..2], proof, ctx)?;
                             if neutral_reflection_is_pending(builtin, &types, ctx) {
@@ -9240,11 +9321,13 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
             diagnostic_value(right)?
         ))),
         ("__macro_error__", [message]) => {
-            reflection_error_value(CheckedTermErrorKind::Macro, message)
+            reflection_error_value(CheckedTermErrorKind::Rejected, message, None)
         }
-        ("__type_error__", [message]) => {
-            reflection_error_value(CheckedTermErrorKind::Type, message)
-        }
+        ("__macro_error_at__", [input, message]) => reflection_error_value(
+            CheckedTermErrorKind::Rejected,
+            message,
+            as_checked_term_ref(input)?.diagnostic_target(),
+        ),
         ("__term_type__", [term]) => reflection_term_type_value(term, ctx),
         ("__term_specialize__", [term, pattern, target]) => {
             term_specialize_value(term, pattern, target, ctx)
@@ -11603,7 +11686,7 @@ mod tests {
             | ComptimeBuiltin::TypeForallPrefixFold => ComptimeEvalSurface::DirectType,
             ComptimeBuiltin::DiagnosticConcat
             | ComptimeBuiltin::MacroError
-            | ComptimeBuiltin::TypeError => ComptimeEvalSurface::DirectDiagnostic,
+            | ComptimeBuiltin::MacroErrorAt => ComptimeEvalSurface::DirectDiagnostic,
             ComptimeBuiltin::TermType
             | ComptimeBuiltin::TermLet
             | ComptimeBuiltin::TermFn
@@ -11827,9 +11910,15 @@ mod tests {
                 invalid_args: Some(vec![Value::Unit]),
             },
             DirectComptimeCase {
-                builtin: ComptimeBuiltin::TypeError,
-                valid_args: vec![text("type failed")],
-                invalid_args: Some(vec![Value::Unit]),
+                builtin: ComptimeBuiltin::MacroErrorAt,
+                valid_args: vec![
+                    Value::CheckedTerm(EvalRef::new(CheckedTerm::template_value(
+                        7,
+                        Type::Unit { meta: zero_meta() },
+                    ))),
+                    text("invalid input"),
+                ],
+                invalid_args: Some(vec![Value::Unit, text("invalid input")]),
             },
         ]
     }
@@ -12140,12 +12229,18 @@ mod tests {
         elaborations: &Elaborations,
     ) -> (Value, EvalMetricsSnapshot) {
         let mut primitives = EvalPrimitiveEnv::default();
+        let mut env = Env::new();
         let call_args = args
             .iter()
             .enumerate()
             .map(|(index, value)| {
+                if matches!(value, Value::CheckedTerm(_)) {
+                    let binding = format!("quoted_input{index}");
+                    env.insert(binding.clone(), value.clone());
+                    return CallArg::Value(path_expr(&binding));
+                }
                 let Value::DiagnosticText(value) = value else {
-                    panic!("valid direct diagnostic fixture must be diagnostic text")
+                    panic!("expected a checked input or diagnostic text")
                 };
                 let binding = format!("literal_message{index}");
                 primitives.grant_literal(
@@ -12160,7 +12255,7 @@ mod tests {
                 ))
             })
             .collect();
-        eval_direct_comptime_call_args(builtin, call_args, &Env::new(), elaborations, primitives)
+        eval_direct_comptime_call_args(builtin, call_args, &env, elaborations, primitives)
     }
 
     fn apply_comptime_builtin(
@@ -12200,23 +12295,24 @@ mod tests {
                     "diagnostic concat produced {value:?}"
                 );
             }
-            ComptimeBuiltin::MacroError | ComptimeBuiltin::TypeError => {
+            ComptimeBuiltin::MacroError | ComptimeBuiltin::MacroErrorAt => {
                 let Value::CheckedTerm(term) = value else {
                     panic!("{} must produce a checked error", builtin.public_name())
                 };
-                let expected_kind = if builtin == ComptimeBuiltin::MacroError {
-                    CheckedTermErrorKind::Macro
+                let (message, target) = if builtin == ComptimeBuiltin::MacroError {
+                    ("elaboration failed", None)
                 } else {
-                    CheckedTermErrorKind::Type
-                };
-                let expected_message = if builtin == ComptimeBuiltin::MacroError {
-                    "elaboration failed"
-                } else {
-                    "type failed"
+                    (
+                        "invalid input",
+                        Some(DiagnosticTarget {
+                            input: DiagnosticInput::Template(7),
+                            steps: vec![],
+                        }),
+                    )
                 };
                 assert_eq!(
-                    term.checked_error(),
-                    Some((expected_kind, expected_message)),
+                    term.checked_error_with_target(),
+                    Some((CheckedTermErrorKind::Rejected, message, target.as_ref())),
                     "{}",
                     builtin.public_name()
                 );
@@ -12421,6 +12517,7 @@ mod tests {
                 "valid `{name}` row got {direct:?}"
             );
             assert_expected_diagnostic_result(case.builtin, &direct);
+            assert_expected_diagnostic_result(case.builtin, &generic);
             assert!(
                 nf_eq(
                     &canonicalize_checked_term_result(&direct),
@@ -20129,7 +20226,7 @@ mod tests {
 
     fn diagnostic_literal_ctx() -> EvalCtx<'static> {
         let mut primitives = EvalPrimitiveEnv::default();
-        for builtin in [ComptimeBuiltin::MacroError, ComptimeBuiltin::TypeError] {
+        for builtin in [ComptimeBuiltin::MacroError, ComptimeBuiltin::MacroErrorAt] {
             primitives.grant("", builtin);
         }
         for (name, payload) in [("message_boom", "boom"), ("message_nope", "nope")] {
@@ -20143,7 +20240,7 @@ mod tests {
     }
 
     #[test]
-    fn macro_and_type_error_reduce_to_diagnostic_error_values() {
+    fn macro_rejections_require_checked_diagnostic_text() {
         let ctx = diagnostic_literal_ctx();
         let eval_body = |body: &str| {
             let m = parse_module(&format!(
@@ -20154,6 +20251,13 @@ mod tests {
                 "ct".to_owned(),
                 Value::Primitive(ComptimeBuiltin::ComptimeProof),
             );
+            env.insert(
+                "input".to_owned(),
+                Value::CheckedTerm(EvalRef::new(CheckedTerm::template_value(
+                    2,
+                    Type::Unit { meta: zero_meta() },
+                ))),
+            );
             eval(equiv_terms(&m)[0], &env, &ctx)
         };
 
@@ -20163,25 +20267,141 @@ mod tests {
         };
         assert_eq!(
             term.checked_error(),
-            Some((CheckedTermErrorKind::Macro, "boom"))
+            Some((CheckedTermErrorKind::Rejected, "boom"))
         );
 
-        let type_err = eval_body("__type_error__(ct, message_nope(ct))");
-        let Value::CheckedTerm(term) = &type_err else {
-            panic!("__type_error__ must raise a checked error value, got {type_err:?}");
+        let rejection = eval_body("__macro_error_at__(ct, input, message_nope(ct))");
+        let Value::CheckedTerm(term) = &rejection else {
+            panic!("expected a checked rejection, got {rejection:?}");
+        };
+        let target = DiagnosticTarget {
+            input: DiagnosticInput::Template(2),
+            steps: vec![],
         };
         assert_eq!(
-            term.checked_error(),
-            Some((CheckedTermErrorKind::Type, "nope"))
+            term.checked_error_with_target(),
+            Some((CheckedTermErrorKind::Rejected, "nope", Some(&target)))
         );
         for body in [
             "__macro_error__(ct, \"boom\")",
-            "__type_error__(ct, \"nope\"[__Diagnostic_text__])",
+            "__macro_error_at__(ct, input, \"nope\"[__Diagnostic_text__])",
         ] {
             assert!(
                 matches!(eval_body(body), Value::Stuck(_, _)),
                 "unchecked raw strings do not acquire diagnostic identity"
             );
+        }
+    }
+
+    #[test]
+    fn rejection_targets_follow_only_the_selected_quoted_component() {
+        let ctx = EvalCtx::new();
+        let unit = Type::Unit { meta: zero_meta() };
+        let pair = |left, right| Type::Product {
+            left: Box::new(left),
+            right: Box::new(right),
+            meta: zero_meta(),
+        };
+        let input = Value::CheckedTerm(EvalRef::new(CheckedTerm::template_value(
+            4,
+            pair(unit.clone(), pair(unit.clone(), unit.clone())),
+        )));
+        let local = Value::CheckedTerm(EvalRef::new(CheckedTerm::local(
+            "input".into(),
+            unit.clone(),
+        )));
+        let captured = checked_term_value(path_expr("input"), unit);
+        let constructed = reflection_intrinsic_pair_value(&local, &input).unwrap();
+        let project = |name, term: &Value| {
+            let typ = reflection_term_type_value(term, &ctx).unwrap();
+            reflection_intrinsic_projection_value(name, &typ, term, &ctx).unwrap()
+        };
+        let selected = project("__intrinsic_snd__", &constructed);
+        let tail = project("__intrinsic_snd__", &selected);
+        let component = project("__intrinsic_fst__", &tail);
+        let reject = |subject| {
+            apply(
+                Value::Primitive(ComptimeBuiltin::MacroErrorAt),
+                vec![subject, Value::DiagnosticText("check input".into())],
+                &ctx,
+            )
+        };
+        let rejected = reject(component);
+        let target = DiagnosticTarget {
+            input: DiagnosticInput::Template(4),
+            steps: vec![true, false],
+        };
+        let expected = Some((CheckedTermErrorKind::Rejected, "check input", Some(&target)));
+        let nested = reflection_intrinsic_pair_value(&rejected, &reject(input)).unwrap();
+        let term = as_checked_term_ref(&nested).unwrap();
+        assert_eq!(term.checked_error_with_target(), expected);
+        assert_eq!(
+            term.canonicalize_generated_names()
+                .checked_error_with_target(),
+            expected
+        );
+        for subject in [
+            project("__intrinsic_fst__", &constructed),
+            constructed,
+            local,
+            captured,
+        ] {
+            let rejected = reject(subject);
+            assert_eq!(
+                as_checked_term_ref(&rejected)
+                    .unwrap()
+                    .checked_error_with_target(),
+                Some((CheckedTermErrorKind::Rejected, "check input", None)),
+            );
+        }
+    }
+
+    #[test]
+    fn rejection_authenticates_projected_terms_without_requiring_their_types() {
+        use crate::pass::typecheck_core::apply::fills::open_either_reflection_for_test;
+        let (proof, ty, _, input, open_local, _) = open_either_reflection_for_test();
+        let (_, _, _, foreign, _, _) = open_either_reflection_for_test();
+        let proof = Value::Data(EvalRef::new(DataValue::new_marked_comptime_proof(proof)));
+        let ctx = diagnostic_literal_ctx();
+        let (_module, [body]) = parse_module_with_bodies(
+            "mod x; import __comptime__;",
+            ["__macro_error_at__(ct, input, message_boom(ct))"],
+        );
+        let target = DiagnosticTarget {
+            input: DiagnosticInput::Template(0),
+            steps: vec![],
+        };
+        for (subject, expected) in [
+            (input, Some(Some(&target))),
+            (open_local, Some(None)),
+            (foreign, None),
+            (ty, None),
+        ] {
+            let mut env = Env::new();
+            env.insert("ct".to_owned(), proof.clone());
+            env.insert("input".to_owned(), projected_value(subject.clone()));
+            let direct = eval(&body, &env, &ctx);
+            let generic = apply(
+                Value::Primitive(ComptimeBuiltin::MacroErrorAt),
+                vec![
+                    proof.clone(),
+                    projected_value(subject),
+                    Value::DiagnosticText("boom".into()),
+                ],
+                &ctx,
+            );
+            for result in [direct, generic] {
+                if let Some(location) = expected {
+                    assert_eq!(
+                        as_checked_term_ref(&result)
+                            .unwrap()
+                            .checked_error_with_target(),
+                        Some((CheckedTermErrorKind::Rejected, "boom", location)),
+                    );
+                } else {
+                    assert_builtin_stuck(&result, ComptimeBuiltin::MacroErrorAt);
+                }
+            }
         }
     }
 
@@ -20212,7 +20432,7 @@ mod tests {
         };
         assert_eq!(
             term.checked_error(),
-            Some((CheckedTermErrorKind::Macro, "boom"))
+            Some((CheckedTermErrorKind::Rejected, "boom"))
         );
         let raw = eval_body("let m = \"boom\"[__Diagnostic_text__]; m");
         assert!(matches!(raw, Value::StrAtom(text) if text == "boom"));

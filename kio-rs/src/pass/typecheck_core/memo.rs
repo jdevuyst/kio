@@ -633,7 +633,26 @@ impl UserMacroArtifactMemo {
 }
 
 #[cfg(feature = "surface")]
-pub type UserMacroTemplateResult = Result<UserMacroTemplate, String>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MacroRejection {
+    pub(crate) message: String,
+    // Resolved only at replay. Identical input types can occur at different
+    // locations, under different aliases, or with a computed product.
+    pub(crate) target: Option<Box<crate::normalization::DiagnosticTarget>>,
+}
+
+#[cfg(all(test, feature = "surface"))]
+impl From<&str> for MacroRejection {
+    fn from(message: &str) -> Self {
+        Self {
+            message: message.to_owned(),
+            target: None,
+        }
+    }
+}
+
+#[cfg(feature = "surface")]
+pub type UserMacroTemplateResult = Result<UserMacroTemplate, MacroRejection>;
 
 #[cfg(feature = "surface")]
 #[derive(Clone, Default)]
@@ -1155,13 +1174,9 @@ mod tests {
                 ReflectedSnapshotKey::new(value, &mut budget).expect("small key"),
             );
             let result = memo
-                .user_macro_template_or_compute(
-                    key,
-                    || Ok::<_, ()>(Err(expected.to_owned())),
-                    |_| {},
-                )
+                .user_macro_template_or_compute(key, || Ok::<_, ()>(Err(expected.into())), |_| {})
                 .unwrap();
-            assert_eq!(result.unwrap_err(), expected);
+            assert_eq!(result.unwrap_err(), expected.into());
         }
         assert_eq!(
             memo.snapshot().user_macro,
@@ -1385,7 +1400,7 @@ mod tests {
                         || {
                             assert_eq!(compute_calls.fetch_add(1, Ordering::SeqCst), 0);
                             memo.user_macro.wait_for_waiters(CALLERS - 1);
-                            Ok::<UserMacroTemplateResult, ()>(Err("cached".to_owned()))
+                            Ok::<UserMacroTemplateResult, ()>(Err("cached".into()))
                         },
                         |_| {},
                     )
@@ -1396,7 +1411,7 @@ mod tests {
 
         for handle in handles {
             match handle.join().expect("worker should not panic") {
-                Err(message) => assert_eq!(message, "cached"),
+                Err(report) => assert_eq!(report.message, "cached"),
                 Ok(_) => panic!("test value should be a cached user-macro diagnostic"),
             }
         }

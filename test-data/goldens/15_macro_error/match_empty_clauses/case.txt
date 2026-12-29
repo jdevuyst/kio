@@ -1,2 +1,2 @@
-A `match!` call with no clauses gives the imported elaborator no
-function clause to dispatch to, so elaboration fails.
+An empty block gives `match` Unit. The macro should explain how to
+write a catch-all clause.

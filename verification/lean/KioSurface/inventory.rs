@@ -28,7 +28,7 @@ fn work(builtin: ComptimeBuiltin) -> Work {
         | TypeProduct | TypeSum | TypeArrow | TypeVarFn | TypeNameType | TypeApply
         | TypeInstantiate | TypeArityFn | TypeVarArity | TypeArityZero | TypeAritySucc
         | TypeArityEqual | TypeDisplay | TypeShortName | TypeNameDisplay | TypeVarDisplay
-        | TypeArityDisplay | DiagnosticConcat | MacroError | TypeError | TermType | TermCall
+        | TypeArityDisplay | DiagnosticConcat | MacroError | MacroErrorAt | TermType | TermCall
         | TermTypeApp | TermUnit | TermHostConvert | IntrinsicPair | IntrinsicFst
         | IntrinsicSnd | IntrinsicLeft | IntrinsicRight | IntrinsicAbsurd | Fill
         | TermSpecialize | FillResult => Work::FiniteInput,

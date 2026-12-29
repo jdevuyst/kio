@@ -14596,6 +14596,8 @@ impl<'m> OrdinaryValueCursor<'m> {
                     let (ready, mut checked, returned_context) =
                         crate::pass::typecheck_full::prevalidate_ready_projected_user_macro_action(
                             evaluation,
+                            &tcx.env.module_path,
+                            |target| projection.rejection_span(target),
                         )?;
                     projection.resolve_deferred_rec_tails(
                         &checked,
@@ -14649,6 +14651,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     )?;
                     adoption.terminal_wait = None;
                     let advance = adoption.advance(
+                        || &ready,
                         &mut projection,
                         &mut checked,
                         &output,
@@ -15197,7 +15200,18 @@ impl<'m> OrdinaryValueCursor<'m> {
             let (obligation, exact_ty) =
                 crate::pass::typecheck_full::evaluate_ready_user_macro_action(ready, tcx)?;
             let exact = store.scoped_type(owner, exact_ty, source.span())?;
-            store.constrain(delta, output.clone(), exact, source.span(), tcx)?;
+            let actual = exact.ty().clone();
+            store
+                .constrain(delta, output.clone(), exact, source.span(), tcx)
+                .map_err(|error| {
+                    if matches!(error, Error::Type(_)) {
+                        obligation
+                            .invalid_natural_result(&actual, tcx)
+                            .unwrap_or(error)
+                    } else {
+                        error
+                    }
+                })?;
             let closed = store.require_goal_free_after_delta(delta, output, tcx)?;
             (obligation, closed)
         } else {

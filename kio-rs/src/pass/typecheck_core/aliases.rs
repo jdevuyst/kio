@@ -4987,6 +4987,25 @@ where
     } else {
         ([found.clone(), expected.clone()], Default::default())
     };
+    type_mismatch_from_spellings(
+        found,
+        Some(expected.span()),
+        span,
+        requirement_source,
+        ([found_display, expected_display], owners),
+    )
+}
+
+pub(crate) fn type_mismatch_from_spellings<P: crate::ast::Phase>(
+    found: &crate::ast::Type<P>,
+    local_expectation: Option<Span>,
+    span: Span,
+    requirement_source: Option<&super::intern::RequirementSource>,
+    ([found_display, expected_display], owners): (
+        [crate::ast::Type<P>; 2],
+        std::collections::BTreeSet<String>,
+    ),
+) -> Error {
     let expected_text = display_type(&expected_display);
     let found_text = display_type(&found_display);
     let mut err = Error::type_(
@@ -5002,8 +5021,12 @@ where
     // that span is real and distinct from the mismatch site, so the user
     // sees both ends of the conflict at once (`specs/diagnostics.md`
     // § What each field is *for*).
-    let exp_span = requirement_source.map_or_else(|| expected.span(), |source| source.span);
-    if exp_span.start != exp_span.end && (requirement_source.is_some() || exp_span != span) {
+    if let Some(exp_span) = requirement_source
+        .map(|source| source.span)
+        .or(local_expectation)
+        && exp_span.start != exp_span.end
+        && (requirement_source.is_some() || exp_span != span)
+    {
         if requirement_source.is_some_and(|source| source.is_block_prefix(span))
             && matches!(found, crate::ast::Type::Product { .. })
         {

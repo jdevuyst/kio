@@ -125,9 +125,13 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
                     bins.full,
                     &case,
                     BUILD,
-                    14,
+                    15,
                     "",
-                    &["type mismatch", "found `.`"],
+                    &[
+                        "error[macro-error]",
+                        "Macro `api.choose` produced `.`",
+                        "Its declaration requires",
+                    ],
                 )?;
                 continue;
             }
