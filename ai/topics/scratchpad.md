@@ -85,8 +85,9 @@ trial. When enabling traces, record where they went and why any are kept.
 After analysis follow [scratchpad cleanup](../skills/free-disk-space/SKILL.md#private-output).
 Keep CI files out of Git metadata.
 
-Native CI stores one disposable JSON file per completed run under
-`scheduling/`. Each contains hashed job identifiers and service times
+Native CI can save a completed run under `scheduling/`. Skipping or
+failing to save this history leaves the verdict unchanged.
+Each disposable JSON file contains hashed job identifiers and service times
 in microseconds. A short summary records elapsed time, the range of
 estimated finish times and aggregate load readings when available.
 Keep the latest ten broad and twenty focused runs

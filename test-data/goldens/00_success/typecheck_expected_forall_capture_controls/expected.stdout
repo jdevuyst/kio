@@ -1,1 +1,3 @@
+  pass equiv `inferred_callback_agrees` in main
 
+result: 1/1 equiv block passed

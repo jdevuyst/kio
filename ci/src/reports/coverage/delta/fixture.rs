@@ -5,12 +5,13 @@ use kio_ci_scheduler::Work;
 use std::{fs, path::Path};
 
 const GOLDENS: &str = "\
-PASS goldens/00_success/a/full [js]: built
-PASS goldens/00_success/a/source: checked
-PASS goldens/00_success/other/source: checked
-PASS goldens/11_error/b/full: kio check
-PASS goldens/11_error/b/source: checked
-5 checks finished, 0 failed in 61.00s
+PASS goldens/00_success/a [suite] [js]: built
+PASS goldens/00_success/a [lint]: checked
+PASS goldens/00_success/other [lint]: checked
+PASS goldens/11_error/b [suite]: kio check
+PASS goldens/11_error/b [suite] [verify js]: compared
+PASS goldens/11_error/b [lint]: checked
+6 checks finished, 0 failed in 61.00s
 ";
 const GENERATED: &str =
     "PASS generative-tests/00_success/prog_000000: built\n1 check finished, 0 failed in 1s\n";
@@ -101,21 +102,53 @@ pub(crate) fn self_test(root: &Path) -> Result<String, String> {
             "accepted missing verdicts",
         )?;
     }
-    let progress = "60s elapsed  4/5 done  1 active  0 queued  3s since progress  longest goldens/00_success/a/full [js] (20s)";
+    let progress = "60s elapsed  5/6 done  1 active  0 queued  3s since progress  longest goldens/00_success/a [suite] [js] (20s)";
     require(
         evidence::selection(&format!("{progress}\n{GOLDENS}"), Cohort::Authored)?
             == evidence::selection(GOLDENS, Cohort::Authored)?,
         "progress changed the measured checks",
     )?;
-    let repeated = format!("PASS goldens/11_error/b/full: kio check\n{GOLDENS}");
+    let literals = GOLDENS
+        .replace("/a [", "/source [")
+        .replace("/b [", "/full [");
+    evidence::selection(&literals, Cohort::Authored)?;
+    let sources_only = GOLDENS.replace("00_success/a ", "11_error/a ");
+    require(
+        evidence::selection(&sources_only, Cohort::Authored).is_err(),
+        "counted a source check as a successful program",
+    )?;
+    let repeated = format!("PASS goldens/11_error/b [suite]: kio check\n{GOLDENS}");
     require(
         evidence::selection(&repeated, Cohort::Authored).is_err(),
         "accepted duplicate check",
     )?;
     require(
-        evidence::selection(&GOLDENS.replace("a/source", "c/source"), Cohort::Authored).is_err(),
+        evidence::selection(&GOLDENS.replace("a [lint]", "c [lint]"), Cohort::Authored).is_err(),
         "accepted a missing golden source check",
     )?;
+    for replacement in ["", " [js]", " [suite] [lint]", " [suite] [verify js]"] {
+        let log = GOLDENS.replace(" [suite] [js]", replacement);
+        require(
+            evidence::selection(&log, Cohort::Authored).is_err(),
+            "accepted a missing suite body",
+        )?;
+    }
+    let orphan = GOLDENS.replace("b [suite] [verify js]", "other [suite] [verify js]");
+    require(
+        evidence::selection(&orphan, Cohort::Authored).is_err(),
+        "accepted a comparison without its program",
+    )?;
+    evidence::selection(
+        &GENERATED.replace(": built", " [js]: built"),
+        Cohort::Generated(1),
+    )?;
+    for tag in [" [lint]", " [suite]", " [verify js]"] {
+        let log = GENERATED.replace(": built", &format!("{tag}: built"));
+        require(
+            evidence::selection(&log, Cohort::Generated(1)).is_err(),
+            "accepted a source or verification result as a generated program",
+        )?;
+    }
     let rejected = GENERATED.replace("00_success", "11_parse_error");
     require(
         evidence::selection(&rejected, Cohort::Generated(1)).is_err(),

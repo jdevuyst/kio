@@ -1,0 +1,3 @@
+  pass equiv `inferred_results_agree` in expected_result_flow
+
+result: 1/1 equiv block passed

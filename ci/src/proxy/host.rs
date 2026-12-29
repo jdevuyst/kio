@@ -9,7 +9,8 @@ use std::{
 };
 
 pub(super) const NAMES: &[&str] = &[
-    "cargo", "rustc", "go", "javac", "javadoc", "swiftc", "ghc", "haddock",
+    "cargo", "rustc", "go", "javac", "javadoc", "mvn", "swiftc", "swift", "ghc", "haddock",
+    "cabal", "tsc", "mypy", "pyright",
 ];
 
 /// Resolve everything before the proxies are put on PATH. Preserve
@@ -70,7 +71,8 @@ pub(super) fn invoke(
 fn admit(name: &str, args: &[OsString]) -> bool {
     match name {
         "rustc" => args != ["--version", "--verbose"],
-        "swiftc" => args != ["--version"],
+        "swiftc" | "swift" | "mvn" | "tsc" | "mypy" | "pyright" => args != ["--version"],
+        "cabal" => args != ["--version"] && !args.first().is_some_and(|arg| arg == "list-bin"),
         "ghc" => args != ["--numeric-version"] && args != ["--info"],
         "go" => go(args),
         _ => true,

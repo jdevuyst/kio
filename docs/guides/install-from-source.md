@@ -9,8 +9,8 @@ or Git Bash on Windows. The first builds the launcher. Press Enter to
 skip the optional setup menu. The second installs just the tools used here.
 
 ```sh
-sh ci/bootstrap.sh
-ci/target/debug/kio-ci toolchain install rust,js --helpers=tree-sitter
+sh ci/bootstrap.sh &&
+  ci/target/debug/kio-ci toolchain install rust,js --helpers=tree-sitter
 ```
 
 On Windows you can also [bootstrap with PowerShell](../../INSTALL.md#build-the-ci-launcher-on-windows).
@@ -43,9 +43,9 @@ replace `npm` with `npm.cmd` in both commands that use it. The
 `package` script builds the extension and creates `kio.vsix`.
 
 ```sh
-ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio ci
-ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio run package
-code --install-extension tools/vscode-kio/kio.vsix
+ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio ci &&
+  ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio run package &&
+  code --install-extension tools/vscode-kio/kio.vsix
 ```
 
 The extension always provides syntax highlighting, and adds diagnostics plus the rest of the language-server features once it finds a `kio` binary to spawn. For how the highlighting layers and the language-server client fit together, see [`tools/vscode-kio/README.md`](../../tools/vscode-kio/README.md).

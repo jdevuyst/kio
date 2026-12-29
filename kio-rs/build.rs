@@ -6,7 +6,15 @@ use std::path::{Path, PathBuf};
 mod manual_build;
 
 const IMPLEMENTATION_TAG: &str = "kio-rs";
-const FEATURES: &[&str] = &["cli", "lsp", "parallel", "prime", "repl", "surface"];
+const FEATURES: &[&str] = &[
+    "cli",
+    "lsp",
+    "parallel",
+    "prime",
+    "repl",
+    "repl-core",
+    "surface",
+];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -15,10 +23,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src");
 
     for feature in FEATURES {
-        println!(
-            "cargo:rerun-if-env-changed=CARGO_FEATURE_{}",
-            feature.to_ascii_uppercase()
-        );
+        println!("cargo:rerun-if-env-changed={}", feature_env(feature));
     }
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
@@ -96,11 +101,18 @@ fn git(args: &[&str]) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+fn feature_env(feature: &str) -> String {
+    format!(
+        "CARGO_FEATURE_{}",
+        feature.replace('-', "_").to_ascii_uppercase()
+    )
+}
+
 fn feature_set() -> String {
     FEATURES
         .iter()
         .map(|feature| {
-            let env_name = format!("CARGO_FEATURE_{}", feature.to_ascii_uppercase());
+            let env_name = feature_env(feature);
             format!("{feature}={}", env::var_os(env_name).is_some())
         })
         .collect::<Vec<_>>()

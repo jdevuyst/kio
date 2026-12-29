@@ -31,8 +31,9 @@ On macOS `--all-cases` also expands the castle sample.
 For [regular goldens](../../ci/README.md#run-regular-goldens), preview
 `kio-ci test preview goldens --sample-cases=2 --case-seed=review --impls=js`
 before a sampled run. The cap applies per exit-code bucket. Even a small
-sample still checks the sources of the entire suite. Use a named case
-with `/full` to repeat the suite checks on one fixture.
+sample still lints the entire suite. Use `--lint-only` on a named case
+to repeat just those checks. Use `--also-lint` to include them in a named
+golden run. Use `--compare-kio-prime` to compare both routes to host code.
 
 For [generated host code](../../ci/README.md#check-generated-host-code),
 use `kio-ci test run emissions/BACKEND/NAME --impls=BACKEND`.
@@ -91,12 +92,11 @@ Selected and sampled-out castles each produce a strict warning report at the
 authored root. Auxiliary roots and cases with explicit warning expectations
 use the uncached fallback.
 
-When the golden orchestrator runs both regular and dynamic Prime goldens,
-ordinary `run.args` cases can record their authored warning proof during the
-regular run. Each sampled-out dynamic case revalidates that proof and
-produces its own warning report. Selected dynamic cases start with the
-ordinary cold cache. Custom scripts, explicit warning expectations and
-additional per-case checks keep the ordinary warning-check path.
+A golden selected for both the regular and dynamic Kio′ suites has a
+separate warning report in each suite. Lint still checks the authored
+source when sampling skips the dynamic run. If the suite has no report
+for an authored root, the harness runs `kio check` there. Compiler
+invocations can share cached typed modules within a run.
 
 ## CI scheduling requirements
 
@@ -479,7 +479,9 @@ For a container on this machine or over SSH, use
   several backends require tests on each affected target. Use a suitable
   [container](../skills/run-container-ci/SKILL.md) for tools missing here.
 - For each new or behaviorally changed golden, use its exact path with
-  `/full --pinned-impls --all-impls`. Check the direct and dynamic Kio′
+  `--also-lint`. For host builds add `--pinned-impls --all-impls` and, when
+  the package can generate host code, `--compare-kio-prime`. Do not select a
+  host for a frontend verdict alone. Check the direct and dynamic Kio′
   results where applicable. Never pass a group sampling flag to a
   named case. Run changed emissions on their actual host.
 - Use `golden-compile` for compilation to JavaScript without executing
@@ -573,8 +575,9 @@ Coverage has two parts:
    sampled-by-default corpora/leaves, adding exact controls for each affected
    behavior or phase boundary. Broad dynamic-Prime coverage follows the
    risk-based rule above, not the count of mechanically touched sources.
-2. Run exact paths with `--pinned-impls --all-impls` for every new or behavioral
-   golden and a bounded representative set for distinct migration risks:
+2. Follow [local gate coverage](#local-gate-coverage) for every new or
+   behaviorally changed golden. Run exact paths on the full applicable
+   matrix for a bounded set of representatives covering distinct migration risks:
    transformation, source/artifact kind, retained error path, positional
    boundary, runner route and backend applicability. Cover interactions that
    can affect behavior; do not multiply independent dimensions into a
@@ -602,7 +605,7 @@ Use this table when the change is narrow enough that the affected check surface 
 
 | Change shape | Narrow coverage that usually gates it | Escalate when |
 | --- | --- | --- |
-| `test-data/` case source only | Run exact case paths. New or behavioral goldens use `--pinned-impls --all-impls` without conflicting case policies unless inherently single-implementation. Reviewed mechanical migrations use bounded full-matrix representatives plus normal harness coverage; see the classification and sampling rules above. Every emission uses its exact `<backend>/<case>` filter. For other corpora, choose impl coverage from the behavior under test. Resolve symlinked root modules when mapping affected cases. | Changed runner/expected-output contracts, backend applicability, shared harness assumptions or compiler behavior affect the slice; unresolved migration evidence or divergence requires diagnosis and proportionate broadening. |
+| `test-data/` case source only | Run exact case paths. For new or behaviorally changed goldens, follow [local gate coverage](#local-gate-coverage) for lint, host selection and Kio′ checks. Reviewed mechanical migrations use bounded full-matrix representatives plus normal harness coverage; see the classification and sampling rules above. Every emission uses its exact `<backend>/<case>` filter. For other corpora, choose impl coverage from the behavior under test. Resolve symlinked root modules when mapping affected cases. | Changed runner/expected-output contracts, backend applicability, shared harness assumptions or compiler behavior affect the slice; unresolved migration evidence or divergence requires diagnosis and proportionate broadening. |
 | Prose-only `docs/`, `specs/`, or `ai/` guidance | Run the relevant markdown, skill, topic, or drift check for that area. | The prose changes a test contract, CLI contract, language behavior, or backend behavior; then run the checks for that contract too. |
 | Repo configuration only | Run the specific `kio-ci test run repo-lint/NAME` check that owns the configuration. | The config changes how other checks execute, select files, or publish artifacts. |
 | Website rendering, browser REPL, or worker/WASM integration | Website unit/static checks and `npm run browser:smoke` against the existing candidate dist. `npm run check:history-site` is the focused static fixture check; `npm run browser:history` pairs its one fixture build with rendered version navigation. For visible changes, capture changed pages through `npm run browser:capture` and actually inspect desktop/narrow content and surrounding layout. | `kio-ci test run website-e2e` builds the production site once, checks artifacts, then runs the same real-browser smoke. Its history check uses one separate tiny fixture build for both static and browser assertions, without Rust/WASM compilation. Screenshots and an agent visual review are change-scoped, not CI prerequisites. |
@@ -746,13 +749,13 @@ Check the [command reference](../../ci/README.md) for focused workflows.
 ```sh
 ci/target/debug/kio-ci test run repo-lint/version-check
 ci/target/debug/kio-ci exec cargo test --locked --manifest-path kio-rs/Cargo.toml --lib
-ci/target/debug/kio-ci test run goldens/00_success/exec_hello_world/full --pinned-impls --all-impls
+ci/target/debug/kio-ci test run goldens/00_success/exec_hello_world --also-lint --compare-kio-prime --pinned-impls --all-impls
 ci/target/debug/kio-ci test run emissions/python/return_path_binder_hygiene --impls=python
 ci/target/debug/kio-ci test run generative-tests --gen-count=10 --gen-seed=42 --impls=js
 ```
 
-A literal path selects that case. A suite path selects a group. Suffix
-`/source` repeats source checks alone. Check each [verifier](../../ci/README.md#run-regular-goldens)
+A literal path selects that case. A suite path selects a group.
+Use `--lint-only` for lint failures. Check each [verifier](../../ci/README.md#run-regular-goldens)
 when restricting the host pool. For a custom compiler set `KIO_BIN` to its absolute
 path and place `kio-prime` beside it or [select a companion](../../ci/README.md#run-a-host-example)
 with `KIO_PRIME_BIN`. `KIO_RUNNER`
@@ -772,7 +775,9 @@ comparison or `--keep-failed` to examine a failed script's private inputs.
   `--profile=linux-ci` also samples ordinary cases. `--profile=exhaustive`
   requests all cases and both pinned endpoints where applicable.
   [Contributed cases](../../ci/README.md#check-contributed-examples)
-  use the upper endpoint. The Kio′ comparison has a fixed JavaScript host.
+  use the upper endpoint. The `kio-prime` suite uses JavaScript to run
+  programs. In `goldens`, `--compare-kio-prime` compares the generated
+  files for each selected host.
 - Keep `--case-seed`, `--impl-seed`, `--gen-seed` and `--gen-count` with
   the checks that consumed them. Run a failed [generated case](../../ci/README.md#run-generated-programs)
   using its printed command. The [formatter check](../../ci/README.md#check-formatter-comments)

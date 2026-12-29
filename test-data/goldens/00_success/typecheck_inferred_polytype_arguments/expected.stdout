@@ -1,0 +1,4 @@
+  pass equiv `nested_polymorphic_inference_agrees` in main
+  pass equiv `expected_polymorphic_inference_agrees` in main
+
+result: 2/2 equiv blocks passed

@@ -1,0 +1,4 @@
+  pass equiv `chosen_function` in main
+  pass equiv `host_operations` in main
+
+result: 2/2 equiv blocks passed

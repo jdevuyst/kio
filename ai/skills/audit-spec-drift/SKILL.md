@@ -49,7 +49,7 @@ Compare the `kio` binary's argument handling — `kio-rs/src/main.rs`, dispatchi
 
 - Every subcommand and flag listed in `cli.md` must exist in the binary with matching semantics.
 - Check that `cli.md` covers every public flag, including the `check --timings` reports. Under AGENTS.md § Debugging, profiling and timing, internal probes such as `kio debug tokens` stay out of public specs. Check the spelling of each internal option and its documentation in agent guidance or code comments.
-- The `kio-prime` binary is internal — it must not be documented in `cli.md`.
+- Keep the internal `kio-prime` interface out of `cli.md`. Check that the shared signature history rules for `sig`, `check` and `build` agree with `versioning.md` and both compilers.
 - Include binary-entry dispatch for `kio manual`, both normal and distribution
   builds, all advertised operations, help/streams/path errors/exit codes and archive
   formats. Verify the top-level offline pointer, whole-file manual targets,

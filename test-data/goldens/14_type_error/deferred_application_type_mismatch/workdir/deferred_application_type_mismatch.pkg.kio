@@ -2,11 +2,6 @@ pkg deferred_application_type_mismatch;
 
 build {
   cache "out/.kio-cache/";
-
-  target js {
-    out "out/js/";
-    baseline es2020;
-  };
 }
 
 bridge {

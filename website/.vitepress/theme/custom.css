@@ -1194,7 +1194,8 @@ body {
   display: grid;
   width: min(1180px, calc(100% - 40px));
   margin: 0 auto;
-  padding: 6px 0 30px;
+  /* Leave room for the 40px scroll button, its 20px inset and the cards’ 28px entrance. */
+  padding: 6px 0 88px;
   grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   gap: 14px;
 }
@@ -1296,7 +1297,6 @@ body {
 @media (max-width: 960px) {
   .home-band {
     width: min(100% - 28px, 1180px);
-    padding-bottom: 30px;
   }
 
   .home-feature,

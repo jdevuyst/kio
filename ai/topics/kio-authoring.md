@@ -24,10 +24,11 @@ compiler-repository obligations.
 - A golden is a cross-implementation language, diagnostic, or runtime case.
   Follow [`TESTING.md`](../../TESTING.md) and
   [`test-data/README.md`](../../test-data/README.md) for its execution contract.
-  For cases with execution files, create exactly one regular `run.*` file.
-  Choose `run.args` for a program, `run.test-only` for a library that needs
-  tests and a target build, or empty `run.check-only` for just `kio check`
-  in `workdir/`. That check needs a package file and looks for the package's
+  Choose `run.args` for a program or `run.test-only` for laws. To require
+  identical files from direct compilation and compilation through Kio′,
+  use `COMPARE_KIO_PRIME` alone or alongside `run.args` in a golden.
+  Use `run.check-only` to assert the result of `kio check` in `workdir/`.
+  That check needs a package file and looks for the package's
   modules under `src/`. Use `run.sh` to pass loose files by name.
   Use empty `run.doc-check` for just `kio doc check` at a
   documentation case root. Reserve `run.observe` for generated programs.

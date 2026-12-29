@@ -68,6 +68,9 @@ pub(super) struct Options<'a> {
     pub exclusions: BTreeSet<&'a str>,
     pub cache_base: Option<&'a str>,
     pub logs: Option<Destination<'a>>,
+    pub lint_only: bool,
+    pub also_lint: bool,
+    pub compare_prime: bool,
     pub no_live: bool,
     pub detailed: bool,
     pub output: Output,
@@ -103,6 +106,18 @@ impl<'a> Options<'a> {
         let mut options = Self::default();
         let mut names = Vec::new();
         for arg in args {
+            let flag = match arg.as_str() {
+                "--lint-only" => Some(&mut options.lint_only),
+                "--also-lint" => Some(&mut options.also_lint),
+                "--compare-kio-prime" => Some(&mut options.compare_prime),
+                _ => None,
+            };
+            if let Some(flag) = flag {
+                if std::mem::replace(flag, true) {
+                    return Err(format!("repeated {arg}"));
+                }
+                continue;
+            }
             if let Some(value) = arg.strip_prefix("--memory=") {
                 if options.memory.is_some() {
                     return Err("repeated --memory".into());
@@ -299,6 +314,24 @@ impl<'a> Options<'a> {
     }
 
     pub fn validate(&self, requests: &BTreeMap<Suite, Cases>) -> Result<(), String> {
+        if self.lint_only && (self.compare_prime || self.also_lint) {
+            return Err(
+                "--lint-only cannot be combined with --also-lint or --compare-kio-prime".into(),
+            );
+        }
+        if (self.lint_only || self.also_lint || self.compare_prime)
+            && (requests.is_empty()
+                || requests.iter().any(|(suite, cases)| {
+                    !matches!(cases, Cases::Named(_))
+                        || !suite.source_checks()
+                        || (self.also_lint && !suite.golden())
+                        || (self.compare_prime && !matches!(suite, Suite::Goldens | Suite::Prime))
+                }))
+        {
+            return Err(
+                "choose named cases that support the requested lint or Kio′ comparison".into(),
+            );
+        }
         if self.cache_base.is_some()
             && requests
                 .keys()

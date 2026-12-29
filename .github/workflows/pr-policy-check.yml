@@ -130,6 +130,11 @@ jobs:
               }
             }
 
+            async function readBlob(entry) {
+              const blob = await github.rest.git.getBlob({ owner, repo, file_sha: entry.sha });
+              return Buffer.from(blob.data.content, blob.data.encoding).toString('utf8');
+            }
+
             async function getFileText(path) {
               try {
                 const res = await github.rest.repos.getContent({
@@ -422,6 +427,15 @@ jobs:
                     `Exactly one stderr-policy file is required ` +
                     `(\`expected.stderr\`, \`expected.stderr.ignore\`, or ` +
                     `\`expected.stderr.grep\`); found ${stderrPolicies.length}.`);
+                } else if (has('expected.stderr.grep')) {
+                  const text = await readBlob(entries.find(e => e.name === 'expected.stderr.grep'));
+                  const hasPattern = text.split('\n').some(line => {
+                    const pattern = line.replace(/^\p{White_Space}+/u, '');
+                    return pattern !== '' && !pattern.startsWith('#');
+                  });
+                  if (!hasPattern) {
+                    failures.push('Add at least one pattern to `expected.stderr.grep`. Blank lines and comments do not count.');
+                  }
                 }
                 if (has('expected.exit')) {
                   const exitText = await getFileText(`${caseDirPath}/expected.exit`);
@@ -429,14 +443,12 @@ jobs:
                     failures.push(`\`expected.exit\` must contain exactly \`0\` — the desired successful outcome (a \`KNOWN_FAILING\` case records the exit it should reach once fixed).`);
                   }
                 }
-                // A run.test-only library has no runner, so its stdout is
-                // never diffed; require it empty so a mis-set golden can't
-                // slip through unchecked. See ci/src/corpus/contrib.rs.
-                if (has('run.test-only') && has('expected.stdout')) {
-                  const stdoutText = await getFileText(`${caseDirPath}/expected.stdout`);
-                  if (stdoutText !== null && stdoutText !== '') {
-                    failures.push(`A \`run.test-only\` case is a library with no runner, so its \`expected.stdout\` is never diffed — it must be empty.`);
-                  }
+                const library = has('run.test-only');
+                if (library && has('IS_KIO_PRIME')) {
+                  failures.push('A contributed library needs equiv laws, unavailable with IS_KIO_PRIME.');
+                }
+                if (library && has('input.stdin')) {
+                  failures.push('A library does not run a program and cannot use input.stdin.');
                 }
                 if (!hasDir('workdir')) {
                   failures.push(`Missing \`workdir/\` (the Kio package).`);
@@ -475,21 +487,31 @@ jobs:
                     const nested = blobs
                       .filter(b => b.path.includes('/') && b.path.endsWith('.pkg.kio'))
                       .map(b => b.path.slice(0, b.path.lastIndexOf('/') + 1));
+                    // Same token pairs as mentions_reader in ci/src/corpus/castle.rs.
+                    function mentionsReader(text) {
+                      if (!text.includes('read_ascii_line')) return false;
+                      let reader = false;
+                      for (const [word] of text.matchAll(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|[a-zA-Z0-9_]+|\S/g)) {
+                        if (word.startsWith('//')) continue;
+                        if (reader && word === '(') return true;
+                        reader = word === 'read_ascii_line';
+                      }
+                      return false;
+                    }
                     let readsStdin = false;
                     let hasEquiv = false;
                     for (const b of blobs) {
                       if (b.mode === '120000' || !b.path.startsWith('src/') || !b.path.endsWith('.kio')) continue;
                       if (/\.(pkg|dep|lock|sig)\.kio$/.test(b.path)) continue;
                       if (nested.some(dir => b.path.startsWith(dir))) continue;
-                      const blob = await github.rest.git.getBlob({ owner, repo, file_sha: b.sha });
-                      const text = Buffer.from(blob.data.content, blob.data.encoding).toString('utf8');
-                      if (/read_ascii_line\s*\(/.test(text)) readsStdin = true;
+                      const text = await readBlob(b);
+                      if (mentionsReader(text)) readsStdin = true;
                       if (/^[ \t]*equiv[ \t]/m.test(text)) hasEquiv = true;
                     }
-                    if (has('run.test-only') && !hasEquiv) {
-                      failures.push(`A \`run.test-only\` case is a library and must declare at least one \`equiv\` law for \`kio test\` to discharge.`);
+                    if (library && !hasEquiv) {
+                      failures.push(`A contributed library must declare at least one \`equiv\` law for \`kio test\` to discharge.`);
                     }
-                    if (readsStdin && !has('input.stdin')) {
+                    if (!library && readsStdin && !has('input.stdin')) {
                       failures.push(`The program reads stdin (\`read_ascii_line()\`) but the case ships no \`input.stdin\` fixture.`);
                     }
                   }

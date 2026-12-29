@@ -110,8 +110,9 @@ and the runner when changing compiler selection or proof provisioning.
 For [generated programs](../../ci/README.md#run-generated-programs),
 verify the complete set of numbered programs before narrowing a rerun.
 Check the Kio′ marker on the generated source before adding an observation.
-Keep the runtime protocol, trace and integer comparison aligned with
-[the generator](../../ci/infra/kio-gen-rs/src/runtime_equiv.sh). Verify
+Check the protocol written by [the generator](../../ci/infra/kio-gen-rs/src/emit.rs)
+against the [runner’s observation check](../../ci/src/checks/generated/observation.rs).
+Keep the trace and integer comparison aligned. Verify
 each selected version against the original source. A new generator action
 needs a matching execution path and a failure witness.
 
@@ -625,7 +626,8 @@ Test a missing or stale entry and a conflict that could silently drop work.
 
 ### Adding or changing a case execution mode
 
-A case with execution files has exactly one regular `run.*` file.
+Use exactly one regular `run.*` file unless the golden is a standalone
+`COMPARE_KIO_PRIME` comparison. Only `run.args` may accompany this marker.
 Follow [case authoring](kio-authoring.md) and keep the purpose of a case in
 [`case.txt`](../../test-data/README.md#where-case-commentary-goes). Keep
 execution metadata in the script. Read the whole script through Brush on
@@ -673,7 +675,7 @@ resource and diagnostic proxies. With a custom `KIO_BIN`, use its sibling
 isolation and alongside a castle. Check both script lookup forms. A
 missing companion must leave ordinary scripts usable and block accidental
 selection from `PATH`. Direct Kio′ checks reuse their selected frontend to
-compile the emitted package on a `/full` rerun.
+compile the emitted package on a `--compare-kio-prime` rerun.
 
 A script with the `# ROUTING: case-binary` header can also supply
 the frontend verdict. Only use it when the whole script is independent
@@ -684,11 +686,12 @@ outside the compared streams. Report only the program name and status,
 since arguments and environment variables may contain private values.
 
 Check the [regular golden suite](../../ci/README.md#run-regular-goldens)
-with a case seed and a named pool. Count source checks independently
-of selected programs and host assignments. Check that host exclusions
-leave source checks in the plan and that the printed `/full` command
-retains the validation that failed. Keep a named case without this
-suffix available for the program alone. Check the
+with a case seed and a named pool. Count `[lint]` results independently
+of selected programs and hosts. Host exclusions must retain lint. Check
+the printed retries both for a lint failure alone (`--lint-only`) and
+for a program failure with lint enabled (`--also-lint`). A named run
+must preserve required comparisons. Check that the retry requests any
+additional comparison selected by the suite. Check the
 [Kio′ frontend selection](../../TESTING.md#checking-the-kio-frontend)
 against the tracked markers and exemptions, including cases at the top
 level. Verify a focused rerun with `KIO_BIN` set to a failing program.
@@ -741,12 +744,14 @@ and the CLI examples in sync.
 
 Check the printed host pool and versions against `kio-ci toolchain list`.
 The [host example](../../ci/README.md#run-a-host-example) uses JS and Python.
-A `run.test-only` library needs `KIO_BIN` and the usual target selection.
-Run `kio test` once for surface Kio. Build each applicable selected
-target separately for Kio and Kio′. Use the checked-in dependency
-sources. No host program runs, so the build provides no evidence of host
-execution, even with multiple tool versions selected. Check the build
-status without comparing program output.
+Run `kio test` once for `run.test-only`, independently of host selection.
+Compare the report with `expected.stdout` and require a passing law.
+For `COMPARE_KIO_PRIME`, require a successful build and identical output
+trees even for a named run. An additional `run.args` requires program
+execution too. Check that `--compare-kio-prime` neither duplicates a
+required comparison nor needs a runner when there is no program. Verify
+the suite’s additional [compiler inputs](../../test-data/meta/goldens.toml)
+against the named law tests and preserve their generation coverage.
 
 For a `run.args` rejection, check the command that owns the expected
 exit. Surface packages reach frontend errors and failed laws during
@@ -869,7 +874,7 @@ floor for the emitted generation even on newer interpreters. Require
 the generated runtime, stub entry point and re-exported shards. Pass
 all of the stubs to Pyright. Use each selected environment and compare
 the reported versions with the preview. For both Python and TypeScript,
-include `run.test-only` libraries even though they have no host program.
+check declarations from comparison cases even without a host program.
 Run `kio-ci test run python-stub-selftest` when changing the Python
 checker versions or stub layout. Preserve the positive and negative
 clients, the full first shard, the wide member checks and the runtime
@@ -898,7 +903,7 @@ or invalid output matcher must still fail the run.
 For proof-of-concept packages, [run `poc`](../../ci/README.md#check-proof-of-concept-packages)
 or select `poc/NAME`. The default includes every program. Use
 `--case-coverage=poc:sample` for up to ten, or give a count. Keep
-`poc/NAME/source` for every package in the group even when its script
+the `[lint]` result for every package in the group even when its script
 falls outside the sample. Check the root library through Kio′ independently
 of the script. For TypeScript and Python, verify every package’s declarations
 in its own output directory. Include a nested demo in regression tests.
@@ -934,7 +939,7 @@ programs or `--case-coverage=castles:all` for only that group.
 A case cap limits program runs. Each castle in the group also gets one
 source result, including castles outside the draw. Use the source path
 from a failure to check that case without a host. For example, run
-`kio-ci test run castles/edit_distance_audit/source` with `KIO_BIN` set.
+`kio-ci test run castles/edit_distance_audit --lint-only` with `KIO_BIN` set.
 
 Check the original package once across all selected backends. Refresh
 its dependencies before checking formatting, then regenerate declared
@@ -973,8 +978,13 @@ Exercise both an unexpected warning and a missing report.
 For custom scripts, test the compiler executable through a child process.
 Run `ci/target/debug/kio-ci exec cargo test --locked --manifest-path ci/Cargo.toml --test exec proxy::`.
 Keep both compiler paths absolute and resolve them before changing the
-script's search path. A script can handle a compiler failure and then exit
-successfully. The final inventory must still reject a failed warning check.
+script's search path. Check build drivers as well as the compilers they
+start. A driver can compile in process. For a compiler called through a
+library, check the [scripted invocation](../../test-data/README.md)
+with one compiler permit. The enclosing process and its children share it.
+
+A script can handle a compiler failure and then exit successfully. The
+final inventory must still reject a failed warning check.
 For a case with laws, require a `kio test` at the expected status in the
 original work directory or a copy containing an identical law. Review the
 test selectors separately to confirm they reach every relevant law.
@@ -1060,6 +1070,12 @@ Use `--no-history` to bypass history reads, writes and pruning.
 Explicit `--scheduler-stats` still measures the current run and can
 write named job measurements to the requested logs. Keep it on hosted jobs, controlled timings and their retries.
 Preview, listing and standalone tools leave these records alone.
+
+An exhaustive run can record a service time and resource measurements
+for every check. When changing the record format or expanding the
+matrix, check that a broad run fits the [history file limit](../../ci/src/checks/history.rs).
+A successful exit alone cannot confirm that the next run can read its
+measurements.
 
 Hosted runs also request [scheduler statistics](../../ci/README.md#scheduler-statistics).
 Keep this summary independent of persistent history. Verify the first
@@ -1310,8 +1326,11 @@ adapters must propagate failure through logging and retain the evidence.
 Compare `kio-ci toolchain key ts` from two checkouts with the same
 pins and store. Expect identical keys even from a nested directory.
 Change the tool selection, environment, store path, lock or provisioning
-code separately. Each must change the key. Keep the key on one line and
-exclude the checkout path itself. Verify restored tools independently.
+code separately. Each must change the key. For a selection with helpers,
+set `KIO_GENERAL_MISE_DATA_DIR` to its default and then to a different
+directory. Only the latter should change the key. Neither setting should
+affect a selection without helpers. Keep the key on one line and exclude
+the checkout path itself. Verify restored tools independently.
 
 Check `kio-ci toolchain verify` for the supported development set, then
 `kio-ci toolchain verify ts --environment=typescript5_0` for an installed
@@ -1403,7 +1422,8 @@ ci/target/debug/kio-ci exec cargo run --locked --manifest-path ci/Cargo.toml --e
 ```
 
 The second form rejects frontend-only cases. Use that form for emissions,
-castles, contributions and POCs. Compare the ordered paths, execution mode,
+castles and POCs. Use the first form for contributions, which can include
+libraries with no targets. Compare the ordered paths, execution mode,
 expected status, package shape, targets, known failures and baseline
 eligibility with the harness before comparing sampled assignments.
 `Vary` allows a private copy with a concrete baseline. `Preserve` keeps

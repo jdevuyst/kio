@@ -86,8 +86,8 @@ For example, run `kio-ci test --help` after bootstrap. With the Rust tools
 installed, build the checkout compiler from the repository root.
 
 ```sh
-kio-ci exec --toolchain=rust -- cargo build --locked --manifest-path kio-rs/Cargo.toml --bin kio
-kio --version
+kio-ci exec --toolchain=rust -- cargo build --locked --manifest-path kio-rs/Cargo.toml --bin kio &&
+  kio --version
 ```
 
 Use an explicit path for a release build or a custom Cargo target directory.
@@ -413,14 +413,15 @@ when you first run their tests. To repeat setup inside the container, run
 
 ## Build and check
 
-With the core tools installed, activate them in a POSIX shell. Check
-the export command succeeded before applying its output.
+With the core tools installed, build Kio and run a JavaScript example
+in a POSIX shell.
 
 ```sh
 ci=./ci/target/debug/kio-ci
-settings=$("$ci" toolchain env --core --format=sh) && eval "$settings"
-"$ci" exec cargo build --locked --manifest-path kio-rs/Cargo.toml
-"$ci" test run goldens/00_success/exec_hello_world --impls=js
+settings=$("$ci" toolchain env --core --format=sh) &&
+  eval "$settings" &&
+  "$ci" exec --toolchain=rust -- cargo build --locked --manifest-path kio-rs/Cargo.toml &&
+  "$ci" test run goldens/00_success/exec_hello_world --impls=js
 ```
 
 For broader coverage, run `"$ci" test preview` and `"$ci" test run`.
@@ -429,17 +430,20 @@ pool, pass `--impls=js,rust`. Other checks can require additional tools.
 See [tool versions](TESTING.md#tool-versions) and the
 [runner guide](ci/README.md#select-repository-checks).
 
-To reproduce the Linux job on a supported Linux machine, prepare all
-development tools and the test versions. The job samples cases,
-backends and versions. Run the preview first to see its coverage.
+On Linux, install the development tools and test versions to run the
+Linux CI job locally. The preview and the run each draw a sample of
+cases, backends and versions. To repeat a particular selection with the
+same tools and revision, pass the reported `--case-seed`, `--impl-seed`
+and `--gen-seed` values to both commands.
 
 ```sh
 ci=./ci/target/debug/kio-ci
-"$ci" toolchain install --core --supported-set
-"$ci" toolchain install --supported-set --for-tests
-settings=$("$ci" toolchain env --core --supported-set --format=sh) && eval "$settings"
-"$ci" test preview --profile=linux-ci
-"$ci" test run --profile=linux-ci
+"$ci" toolchain install --core --supported-set &&
+  "$ci" toolchain install --supported-set --for-tests &&
+  settings=$("$ci" toolchain env --core --supported-set --format=sh) &&
+  eval "$settings" &&
+  "$ci" test preview --profile=linux-ci &&
+  "$ci" test run --profile=linux-ci
 ```
 
 For repeated Rust-heavy builds you can optionally wire in the

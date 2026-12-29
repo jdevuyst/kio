@@ -1,0 +1,3 @@
+  pass equiv `generic_argument_transport` in main
+
+result: 1/1 equiv block passed

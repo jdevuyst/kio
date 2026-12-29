@@ -39,6 +39,12 @@ pub(super) fn cache_key(repo: &Path, store: &Path, recipe: &Recipe) -> Result<St
     key.host()?;
     key.add("platform", recipe.platform.as_bytes());
     key.add("store", store.as_os_str().as_encoded_bytes());
+    if !recipe.helpers.is_empty() {
+        let helpers = super::managed::helper_store(store)?;
+        for part in helpers.components() {
+            key.add("helper-store", part.as_os_str().as_encoded_bytes());
+        }
+    }
     key.add("environment", recipe.environment.as_bytes());
     for (name, version) in &recipe.versions {
         key.add(name, version.as_bytes());

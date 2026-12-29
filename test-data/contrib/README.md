@@ -13,8 +13,8 @@ A case is one of three shapes:
 
 - **a program** — runnable Kio with a `main` that builds, runs, and
   prints what you expect;
-- **a library** — Kio with an exported API and no `main`, proven by
-  `equiv` laws (like a POC, but contributed);
+- **a library** — Kio with an exported API, at least one `equiv` law
+  and no `main`;
 - **a bug reproducer** — a program or library that *should* work but
   doesn't, marking a bug you've found. It's expected to fail until a
   maintainer fixes the bug, so it doesn't redden CI in the meantime.
@@ -34,21 +34,21 @@ A case directory contains, at the top level (flat — no nested case
 directories):
 
 - `README.md` — a short description of what the case demonstrates.
-- `workdir/` — the Kio package: a `<pkg>.pkg.kio` with a
-  `build { … }` block, plus the module(s) providing `main` (a program)
-  or the exported API (a library). Self-contained: no dependencies
-  (`*.dep.kio`) — everything the case needs lives in this directory.
+- `workdir/` — put one `<pkg>.pkg.kio` file here and the modules under
+  `workdir/src/`. Keep the package self-contained. Dependency declarations
+  (`*.dep.kio`) aren't allowed.
 - **exactly one execution file** — the shape the case takes:
   - `run.args` — the standard build-then-run path (normally empty). For
     a **program**.
-  - `run.test-only` — `kio test` + `kio build`, no runner. For a
-    **library**: it must declare at least one `equiv` law, which
-    `kio test` discharges. (An empty marker file.)
+  - `run.test-only` — for a [library](example-1/), leave this file empty.
+    No build target is needed.
   - `run.sh` — a custom script that drives its own tool invocations. No
     other `*.sh` file is allowed, and a `run.sh` case is run on a PR
-    only after a maintainer reviews it (see below); prefer `run.args`
-    or `run.test-only` when they cover your case.
-- `expected.stdout` — the case's exact stdout (empty for a library).
+    only after a maintainer reviews it. Prefer a standard execution file
+    when one covers your case.
+- `expected.stdout` — the program's output or the library's `kio test`
+  report. For a library, run `kio test` in `workdir/` and check that
+  the report lists every law you expect.
 - exactly one stderr-policy file — usually an empty
   `expected.stderr.ignore`; see
   [`test-data/README.md`](../README.md) for the three policies.
@@ -65,11 +65,8 @@ directories):
   tells CI the case is *expected* to fail. The gate stays green and the
   run prints a warning; if the case ever passes (the bug got fixed but
   the marker wasn't removed) CI fails, so stale markers can't linger.
-  Because the marker is per-case (not per-target), a `KNOWN_FAILING`
-  case must reproduce on *every* target it declares — so declare **only**
-  the target(s) where the bug actually occurs (a front-end bug is all of
-  them; a codegen bug may be one). On a target where it unexpectedly
-  passes, CI reads that as a stale marker and fails.
+  If your case builds for multiple targets, the bug must reproduce on
+  every one of them. Declare only the affected targets.
 
 Those files plus `workdir/` are the *only* entries allowed in a case
 directory: no stray files, no extra directories, no other `*.sh`, and
@@ -78,11 +75,10 @@ rejects anything else, so a contrib PR can carry no content beyond Kio
 source, the fixed fixtures above, and (for a `run.sh` case) the one
 reviewed script.
 
-Declare at least one `target` in the `build { … }` block; for a normal
-case, declaring more makes it cover more of Kio's backends. (A
-`KNOWN_FAILING` reproducer is the exception — it declares only the
-target(s) where the bug occurs; see above.) The shipping target ids
-are `js`, `ts`, `python`, `java`, `rust`, `go`, `swift`, and `haskell`.
+For `run.args` and scripts that run per target, declare at
+least one `target` in the package's `build { … }` block. The shipping
+target ids are `js`, `ts`, `python`, `java`, `rust`, `go`, `swift` and
+`haskell`.
 
 Run `kio fmt` over your sources before submitting — CI asserts every
 tracked `.kio` file is at the formatter's fixed point. (A
@@ -101,7 +97,7 @@ because it executes your code. A maintainer applies the `test-contrib`
 label to run your case at its current commit; any push you make clears
 that approval, so they re-apply it after reviewing your change. A
 `run.sh` case runs arbitrary shell, so expect it to be picked up more
-slowly than a `run.args` or `run.test-only` case.
+slowly than a case that uses a standard execution file.
 
 ## Quality bar
 

@@ -16,7 +16,7 @@ and
 both driven through the `coexist` runner protocol
 ([`ci/infra/kio-test-runner-rs/README.md`](../../../ci/infra/kio-test-runner-rs/README.md)
 § The coexist protocol; the corpus contract is
-[`TESTING.md`](../../../TESTING.md) § Decision tree — Multi-package
+[`TESTING.md`](../../../TESTING.md) § Decision tree — Package
 coexistence). This skill verifies neither half of the guarantee can silently
 decay.
 

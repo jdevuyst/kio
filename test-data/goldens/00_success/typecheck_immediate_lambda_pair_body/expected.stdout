@@ -1,1 +1,3 @@
+  pass equiv `accept_polymorphic_factory` in pair_body
 
+result: 1/1 equiv block passed

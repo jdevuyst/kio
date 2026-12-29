@@ -67,6 +67,7 @@ pub(super) fn complete_labels(
     probe: &ToolingProbe<'_>,
     module: Option<&Module<Surface>>,
     sources: &CompletionSources<'_>,
+    line_index: &LineIndex,
 ) -> CompletionList {
     let mut result = CompletionList {
         is_incomplete: false,
@@ -89,7 +90,7 @@ pub(super) fn complete_labels(
         return result;
     };
     if let Some((kind, Some(label))) = header.blocks.get(index) {
-        let range = LineIndex::new(probe.source).to_range(cursor.atom.replacement);
+        let range = line_index.to_range(cursor.atom.replacement);
         result.items.push(CompletionItem {
             label: label.clone(),
             kind: Some(CompletionItemKind::KEYWORD),

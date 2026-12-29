@@ -9,6 +9,7 @@ pub(super) struct Goldens {
     pub loader_smoke: Vec<String>,
     pub cache_isolation: String,
     pub rust_output: Vec<String>,
+    pub compare_kio_prime: Vec<String>,
 }
 
 impl Goldens {
@@ -31,8 +32,9 @@ impl Goldens {
                 std::slice::from_ref(&table.cache_isolation),
             ),
             ("rust-output", table.rust_output.as_slice()),
+            ("compare-kio-prime", table.compare_kio_prime.as_slice()),
         ] {
-            if cases.is_empty() {
+            if cases.is_empty() && role != "compare-kio-prime" {
                 return Err(format!("{role} needs at least one success case"));
             }
             let mut seen = BTreeSet::new();
@@ -63,6 +65,7 @@ mod tests {
 loader-smoke = ["a"]
 cache-isolation = "b"
 rust-output = ["c", "d"]
+compare-kio-prime = ["e"]
 "#;
         assert_eq!(Goldens::parse(valid).unwrap().rust_output, ["c", "d"]);
         for bad in [
@@ -72,6 +75,7 @@ rust-output = ["c", "d"]
             valid.replace("\"a\"", "\"\""),
             valid.replace("\"a\"", "\"a\", \"a\""),
             valid.replace("\"c\", \"d\"", ""),
+            valid.replace("compare-kio-prime = [\"e\"]", ""),
             format!("{valid}\nextra = []"),
         ] {
             assert!(Goldens::parse(&bad).is_err(), "{bad}");
@@ -88,6 +92,7 @@ rust-output = ["c", "d"]
             .iter()
             .chain([&table.cache_isolation])
             .chain(&table.rust_output)
+            .chain(&table.compare_kio_prime)
         {
             let case = success.join(name);
             assert_eq!(
@@ -98,6 +103,13 @@ rust-output = ["c", "d"]
                 "{name}"
             );
             assert!(case.join("workdir").is_dir(), "{name}");
+        }
+        assert!(!table.compare_kio_prime.is_empty());
+        for name in table.compare_kio_prime {
+            assert!(
+                success.join(&name).join("run.test-only").is_file(),
+                "{name}"
+            );
         }
         for name in table.loader_smoke {
             assert!(

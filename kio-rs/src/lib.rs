@@ -219,13 +219,8 @@ pub mod tokens;
 #[cfg(feature = "cli")]
 mod unused_code;
 
-// Driver / IO layer (`cli` feature). These modules carry the fs /
-// process / time the pure eval core does not: `cache` reads and writes
-// files and hashes with blake3; `cmd/*` calls `process::exit` /
-// `env::current_dir`. A `--no-default-features --features surface`
-// build (and every `wasm32-unknown-unknown` build) drops them
-// entirely, leaving only the parse → typecheck → elaborate → eval
-// pipeline. Gated together with `crate::run` below.
+// The browser REPL also enables `cli` through `repl-core`. Keep
+// terminal-specific operations behind their own target guards.
 #[cfg(feature = "cli")]
 #[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod cache;
@@ -349,7 +344,8 @@ fn documentation_routes_share_targets_and_keep_fragments_web_only() {
 }
 
 #[cfg(feature = "cli")]
-mod help;
+#[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
+pub mod help;
 
 /// The worker-thread stack size, in bytes, that [`run_on_worker`]
 /// allocates for the compiler's recursive passes. The default is large

@@ -164,7 +164,7 @@ Run `ci/infra/kio-gen-rs/` briefly if the working tree builds it, and spot-check
 
 ## 5. kio-prime gate
 
-Inspect `kio-ci test list kio-prime` against `IS_KIO_PRIME` and `SKIP_KIO_PRIME_RUN`. Check every exclusion and compare marker coverage with the independent [source check](../../../ci/src/checks/source/prime.rs).
+Inspect `kio-ci test list kio-prime` against `IS_KIO_PRIME` and `SKIP_KIO_PRIME_RUN`. Check every exclusion and compare marker coverage with the independent [grammar check](../../../ci/src/checks/source/prime.rs).
 
 - Each `IS_KIO_PRIME`-marked golden parses successfully under `kio-prime`.
 - No `IS_KIO_PRIME` case contains a surface-only form (that would be a contradiction).
@@ -174,7 +174,7 @@ Inspect `kio-ci test list kio-prime` against `IS_KIO_PRIME` and `SKIP_KIO_PRIME_
 
 `TESTING.md`'s premise is that each test layer catches what the others miss — hand-written goldens pin cross-implementation language/diagnostic/runtime behavior, backend-first emissions independently pin public generated-host interfaces or durable artifact facts, generative tests fuzz the surface, the `fmt_*` golden corpus locks formatter idempotence and canonical form, the highlight-corpus pins lexer-level tokenization, per-case checks add ad-hoc assertions, and the POC corpus (`test-data/poc/`) exercises whole-library ergonomics + `equiv` law batteries that no other layer covers. The audit verifies that promise: every load-bearing behavior is exercised by at least one layer, and behaviors warranting more than one cover are not silently single-covered. Emissions are supplemental evidence and are never counted as a runtime backend-completeness cell.
 
-Check the `fmt_*` goldens for each canonicalization rule identified in `specs/style.md`. The [source check](../../../ci/src/checks/source.rs) checks formatting on eligible case inputs. Separately, [`fmt-canonical-tree`](../../../ci/src/checks/integration.rs) requires every tracked `.kio` file outside `test-data/` to parse and be at the formatter’s fixed point. An unexpected parse error must fail the check. In a parse-error case, check that a broken file cannot hide an unformatted sibling. Flag any rule without a dedicated exerciser.
+Check the `fmt_*` goldens for each canonicalization rule identified in `specs/style.md`. The [lint step](../../../ci/src/checks/source.rs) checks formatting on eligible case inputs. Separately, [`fmt-canonical-tree`](../../../ci/src/checks/integration.rs) requires every tracked `.kio` file outside `test-data/` to parse and be at the formatter’s fixed point. An unexpected parse error must fail the check. In a parse-error case, check that a broken file cannot hide an unformatted sibling. Flag any rule without a dedicated exerciser.
 
 Apply the [canonical-formatting guidance](../../topics/language-surface-tooling.md#canonical-formatting-not-spelling-preservation)
 when assessing that evidence. Idempotence proves a fixed point, not the right
@@ -292,10 +292,10 @@ evidence gap, not permission to launch every suite. Before any execution, read
 [`ai/topics/local-ci.md`](../../topics/local-ci.md), honor the user's execution
 scope, and identify the smallest check that can answer the concrete question.
 
-- Use anchored exact case selectors for focused golden runs. New or
-  behaviorally edited goldens require `--all-impls --all-cases` for those
-  exact cases unless inherently single-implementation; selecting all
-  implementations does not authorize selecting all cases.
+- For each new or behaviorally changed golden, use its exact path and
+  follow [local gate coverage](../../topics/local-ci.md#local-gate-coverage)
+  for lint, host selection and applicable Kio′ checks. Case sampling
+  options apply only to whole suites.
 - Scope emissions and generator probes to the specific evidence gap using the
   harness's documented controls. A bounded run supports only its measured
   scope; it does not prove corpus-wide absence or completeness.

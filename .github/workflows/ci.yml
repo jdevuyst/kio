@@ -268,7 +268,7 @@ jobs:
       # (case-binary) checks, so each corpus's source invariants stay gated on
       # every in-cohort case of every pass. Emissions samples one real case per
       # backend bucket in the installed sampling pool.
-      # A `case_coverage=full` dispatch runs the corpus exhaustively.
+      # `case_coverage=full` removes case caps. Backend and version sampling are separate.
       - name: Run CI suite with selected coverage
         shell: bash
         env:

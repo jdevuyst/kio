@@ -108,7 +108,12 @@ impl Script {
                 Shape::Exact(name) => Some(name.clone()),
                 _ => None,
             },
-            host: host::Build::script(entry, plan, ordinal, matches!(checks, Checks::Case(_)))?,
+            host: host::Build::script(
+                entry,
+                plan,
+                ordinal,
+                entry.case.compare_prime && matches!(checks, Checks::Case(_) | Checks::Script(_)),
+            )?,
             checks,
             loader_laws,
             laws: equiv::required(entry).map_err(|e| format!("checking equiv sources: {e}"))?,
@@ -126,6 +131,10 @@ impl Script {
                 .then_some(ordinal),
             hints: entry.case.hints,
             shared: None,
+            retry_with_pool: false,
+            selector: None,
+            focused_warnings: None,
+            retry_checks: Default::default(),
             dir: entry.dir.join("workdir"),
             task: Task::HostScript(Box::new(script)),
         })
@@ -241,8 +250,19 @@ impl Script {
         } else if self.host.target == "go" {
             cmd.env("GOCACHE", run.scratch.work().join("go-cache"));
         }
+        cmd.env_remove("KIO_CASE_TSC");
         let path = if let Some(tool) = tool {
             tool.environment.apply(&mut cmd);
+            // A Node client can load the TypeScript library relative to its
+            // compiler, but the executable it sees on PATH is a CI proxy.
+            if matches!(self.host.target, "js" | "ts")
+                && let Some(tsc) = tool.environment.find("tsc")
+            {
+                cmd.env(
+                    "KIO_CASE_TSC",
+                    std::path::absolute(tsc).map_err(|e| e.to_string())?,
+                );
+            }
             if let Some(cache) = &tool.cache {
                 cache.apply(&mut cmd);
             }

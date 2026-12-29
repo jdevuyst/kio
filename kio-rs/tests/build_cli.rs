@@ -36,6 +36,27 @@ fn build_help_names_the_invoked_compiler_and_the_offline_reader() {
     }
 }
 
+#[test]
+fn shared_command_examples_name_the_invoked_compiler() {
+    let dir = TempDir::new().unwrap();
+    for (name, binary) in binaries() {
+        for (page, example) in [
+            ("clean", "cache clear"),
+            ("clean build", "build"),
+            ("clean dep", "dep fetch"),
+            ("dep", "clean dep --dry-run"),
+        ] {
+            let mut args: Vec<_> = page.split_whitespace().collect();
+            args.push("--help");
+            let result = run(&binary, dir.path(), &args);
+            assert_success(name, &result);
+            let help = String::from_utf8(result.stdout).unwrap();
+            assert!(help.contains(&format!("`{name} {example}`")), "{help}");
+            assert!(help.contains("kio manual cat specs/cli.md"), "{help}");
+        }
+    }
+}
+
 fn write(path: &Path, contents: &str) {
     fs::create_dir_all(path.parent().expect("fixture file has a parent"))
         .expect("create fixture directory");

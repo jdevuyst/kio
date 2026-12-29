@@ -3,19 +3,32 @@
 
 use crate::diagnostic::{ColorMode, style_inline_code};
 
-pub(crate) fn print(template: &str, prime_only: bool) {
+/// Print a help page using the output terminal’s color settings.
+pub fn print(template: &str, prime_only: bool) {
     println!("{}", render(template, prime_only, ColorMode::for_stdout()));
 }
 
-pub(crate) fn render(template: &str, prime_only: bool, color: ColorMode) -> String {
+/// Render a help template for the selected compiler and color mode.
+pub fn render(template: &str, prime_only: bool, color: ColorMode) -> String {
     let mut text = crate::documentation_help(template);
-    // Keep cross-references to the full compiler's offline manual intact.
-    if prime_only
-        && let Some(command) = template
-            .strip_prefix("Usage: kio ")
-            .and_then(|rest| rest.split_whitespace().next())
-    {
-        text = text.replace(&format!("kio {command}"), &format!("kio-prime {command}"));
+    // Examples may refer to another shared command. Only the full
+    // compiler provides the offline manual.
+    if prime_only {
+        let commands = crate::cmd::grammar::names(true);
+        let mut parts = text.split("kio ");
+        let mut rendered = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            let command = part.split([' ', '\n', '`']).next().unwrap_or_default();
+            if (rendered.is_empty() || rendered.ends_with([' ', '\n', '`']))
+                && commands.contains(&command)
+            {
+                rendered.push_str("kio-prime ");
+            } else {
+                rendered.push_str("kio ");
+            }
+            rendered.push_str(part);
+        }
+        text = rendered;
     }
     if color == ColorMode::Never {
         return text;
@@ -69,6 +82,15 @@ mod tests {
                 .replace("\x1b[1;36m", "")
                 .replace("\x1b[0m", ""),
             plain
+        );
+    }
+
+    #[test]
+    fn prime_help_only_rewrites_whole_command_names() {
+        let page = "Usage: kio check\n\nkio checking, tokio build, `kio clean dep`";
+        assert_eq!(
+            render(page, true, ColorMode::Never),
+            "Usage: kio-prime check\n\nkio checking, tokio build, `kio-prime clean dep`"
         );
     }
 }

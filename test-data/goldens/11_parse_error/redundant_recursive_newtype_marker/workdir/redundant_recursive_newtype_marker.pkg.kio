@@ -1,12 +1,5 @@
 pkg redundant_recursive_newtype_marker;
 
-build {
-  target js {
-    out "out/js/";
-    baseline es2020;
-  };
-}
-
 bridge {
   main;
 }

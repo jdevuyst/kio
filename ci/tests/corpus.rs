@@ -39,7 +39,7 @@ impl Drop for Fixture {
 
 #[test]
 fn only_ordinary_successes_with_a_single_manifest_can_vary() {
-    for mode in ["run.args", "run.test-only"] {
+    for mode in ["run.args", "COMPARE_KIO_PRIME"] {
         let f = Fixture::new(mode);
         f.put("workdir/app.pkg.kio", HOST);
         for dir in ["out", "target", ".hidden", "deep/generated"] {
@@ -52,7 +52,11 @@ fn only_ordinary_successes_with_a_single_manifest_can_vary() {
         assert_eq!(c.targets, Targets::Named(vec!["js".into(), "ts".into()]));
         assert!(c.targets.includes("ts") && !c.targets.includes("java"));
         f.put("expected.exit", "11\n");
-        assert_eq!(f.inspect().unwrap().baselines, Baselines::Preserve);
+        if mode == "run.args" {
+            assert_eq!(f.inspect().unwrap().baselines, Baselines::Preserve);
+        } else {
+            f.error("COMPARE_KIO_PRIME");
+        }
         f.put("expected.exit", "0\r\n");
         for flag in ["FIXED_BASELINE", "KNOWN_FAILING"] {
             f.put(flag, "");
@@ -62,6 +66,39 @@ fn only_ordinary_successes_with_a_single_manifest_can_vary() {
             fs::remove_file(f.0.join(flag)).unwrap();
         }
     }
+}
+
+#[test]
+fn comparison_requires_a_successful_host_target_and_can_accompany_a_program() {
+    let marker = "COMPARE_KIO_PRIME";
+    let f = Fixture::new(marker);
+    let manifest = "workdir/app.pkg.kio";
+    f.put(manifest, HOST);
+    let comparison = f.inspect().unwrap();
+    assert_eq!(comparison.mode, Mode::ComparePrime);
+    assert!(comparison.compare_prime);
+    f.put("run.args", "--protocol hello");
+    let program = f.inspect().unwrap();
+    assert_eq!(program.mode, Mode::Arguments);
+    assert!(program.compare_prime);
+    f.put(marker, "typo");
+    f.error("empty");
+    f.put(marker, "");
+    f.put("expected.exit", "40");
+    f.error(marker);
+    f.put("expected.exit", "0");
+    f.put(manifest, "build {\n target kio-prime {\n }\n}\n");
+    f.error(marker);
+    f.put(manifest, HOST);
+    fs::remove_file(f.0.join("run.args")).unwrap();
+    for other in ["run.test-only", "run.check-only", "run.sh"] {
+        f.put(other, "");
+        f.error(marker);
+        fs::remove_file(f.0.join(other)).unwrap();
+    }
+    f.put("NO_BUILD_BLOCK", "");
+    f.error(marker);
+    Fixture::new("run.build").error("unknown execution file");
 }
 
 #[test]
@@ -263,7 +300,7 @@ fn ordering_uses_the_portable_name_including_separators() {
 #[test]
 fn a_linked_source_is_never_a_rewrite_candidate() {
     use std::os::unix::fs::symlink;
-    let f = Fixture::new("run.test-only");
+    let f = Fixture::new("run.observe");
     f.put("src/lib.pkg.kio", HOST);
     let work = f.0.join("workdir");
     symlink("src", &work).unwrap();
@@ -442,7 +479,7 @@ fn compile_only_distinguishes_checks_builds_and_exclusions() {
             ("b/ø", Skip(NeedsHostScript)),
             ("b/β", Skip(TargetAbsent)),
             ("flat", Run(Check)),
-            ("other", Run(TestAndBuild))
+            ("other", Run(Test))
         ]
     );
     assert_eq!(route(&entries[2], "swift"), Run(CompilerScript));

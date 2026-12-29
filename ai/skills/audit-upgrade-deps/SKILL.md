@@ -83,6 +83,9 @@ A handler with no surviving manifest is a **dangling finding** — the ecosystem
 - Historical compatibility endpoints remain distinct from ordinary development
   and release pins: verify that security/EOL maintenance neither silently
   replaces the tested old version nor ignores its execution exposure.
+- Follow commands from a fresh shell after native mise maintenance. Check
+  that Cargo and npm run under the selected toolchains and that workflow
+  generation also selects the pinned `dist` helper.
 - The tools it invokes are spelled correctly: `mise`, `npm` (with `npm audit`), `cargo` (with `cargo update`), and `cargo-audit audit` — the last invoked directly so a different plugin under `CARGO_HOME/bin` cannot take precedence. It is pinned as `cargo:cargo-audit` in `.mise/config.optional.toml` and installed on demand through `kio-ci toolchain install rust --helpers=cargo:cargo-audit`, not assumed as a standing core binary.
 - The out-of-scope carve-out still holds: `upgrade-deps` must not touch the shared mirror inventory — that is `audit-versioning`'s domain.
 

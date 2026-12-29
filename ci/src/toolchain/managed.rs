@@ -38,13 +38,7 @@ pub(super) fn managed(
     isolated(root, config, manager, recipe.environment, &enabled)
 }
 
-pub(super) fn isolated(
-    root: &Path,
-    config: &Path,
-    manager: PathBuf,
-    environment: &str,
-    enabled: &str,
-) -> Result<Environment, String> {
+pub(super) fn helper_store(root: &Path) -> Result<PathBuf, String> {
     let helpers = env::var_os("KIO_GENERAL_MISE_DATA_DIR")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
@@ -52,6 +46,17 @@ pub(super) fn isolated(
     if !helpers.is_absolute() {
         return Err("KIO_GENERAL_MISE_DATA_DIR must be an absolute directory".into());
     }
+    Ok(helpers)
+}
+
+pub(super) fn isolated(
+    root: &Path,
+    config: &Path,
+    manager: PathBuf,
+    environment: &str,
+    enabled: &str,
+) -> Result<Environment, String> {
+    let helpers = helper_store(root)?;
     let mut vars = BTreeMap::<String, Option<OsString>>::new();
     vars.insert(
         "KIO_GENERAL_MISE_DATA_DIR".into(),

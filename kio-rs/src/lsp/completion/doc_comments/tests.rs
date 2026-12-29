@@ -221,6 +221,7 @@ fn embedded_plain_edits_reframe_multiline_and_reject_unsafe_shapes() {
     let synthetic = format!("fn wrapper() {{\n{}\n}}", &doc.text[body.clone()]);
     let start = "fn wrapper() {\n".len();
     let index = LineIndex::new(&synthetic);
+    let original = LineIndex::new(source);
     let item = CompletionItem {
         label: "value".into(),
         text_edit: Some(CompletionTextEdit::Edit(text_edit(
@@ -231,7 +232,7 @@ fn embedded_plain_edits_reframe_multiline_and_reject_unsafe_shapes() {
         ..Default::default()
     };
     let mapped =
-        map_embedded_item(item.clone(), &synthetic, source, doc, start, body.clone()).unwrap();
+        map_embedded_item(item.clone(), &index, &original, doc, start, body.clone()).unwrap();
     let Some(CompletionTextEdit::Edit(edit)) = mapped.text_edit else {
         panic!("mapped edit")
     };
@@ -252,7 +253,7 @@ fn embedded_plain_edits_reframe_multiline_and_reject_unsafe_shapes() {
             "bad".into(),
         )));
         assert!(
-            map_embedded_item(unsafe_item, &synthetic, source, doc, start, body.clone()).is_none()
+            map_embedded_item(unsafe_item, &index, &original, doc, start, body.clone()).is_none()
         );
     }
     let mut additional = item.clone();
@@ -261,11 +262,11 @@ fn embedded_plain_edits_reframe_multiline_and_reject_unsafe_shapes() {
         crate::span::Span::new(0, 0),
         "escape".into(),
     )]);
-    assert!(map_embedded_item(additional, &synthetic, source, doc, start, body.clone()).is_none());
+    assert!(map_embedded_item(additional, &index, &original, doc, start, body.clone()).is_none());
     let mut snippet = item;
     snippet.insert_text_format = Some(lsp_types::InsertTextFormat::SNIPPET);
     snippet.insert_text = Some("${1:arbitrary\ntext}$0".into());
-    let mapped = map_embedded_item(snippet, &synthetic, source, doc, start, body).unwrap();
+    let mapped = map_embedded_item(snippet, &index, &original, doc, start, body).unwrap();
     assert_eq!(mapped.insert_text_format, None);
     let Some(CompletionTextEdit::Edit(edit)) = mapped.text_edit else {
         panic!("plain fallback")

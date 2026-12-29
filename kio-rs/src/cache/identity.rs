@@ -15,11 +15,30 @@ mod tests {
 
     #[test]
     fn feature_set_names_every_declared_crate_feature() {
-        for feature in ["cli", "lsp", "parallel", "prime", "repl", "surface"] {
-            assert!(
-                FEATURE_SET.contains(&format!("{feature}=")),
-                "feature set should name `{feature}`: {FEATURE_SET}"
-            );
-        }
+        let manifest = include_str!("../../Cargo.toml")
+            .parse::<toml::Table>()
+            .unwrap();
+        let mut declared: Vec<_> = manifest["features"]
+            .as_table()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .filter(|name| *name != "default")
+            .collect();
+        declared.sort_unstable();
+        let recorded: Vec<_> = FEATURE_SET
+            .split(';')
+            .map(|entry| entry.split_once('=').unwrap().0)
+            .collect();
+        assert_eq!(recorded, declared);
+    }
+
+    #[test]
+    fn hyphenated_feature_records_its_build_state() {
+        let expected = format!("repl-core={}", cfg!(feature = "repl-core"));
+        assert!(
+            FEATURE_SET.split(';').any(|entry| entry == expected),
+            "{FEATURE_SET}"
+        );
     }
 }

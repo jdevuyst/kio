@@ -1,0 +1,5 @@
+  pass equiv `same_spelled_caller` in main
+  pass equiv `renamed_caller_control` in main
+  pass equiv `two_caller_dependencies` in main
+
+result: 3/3 equiv blocks passed

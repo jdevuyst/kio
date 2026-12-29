@@ -278,14 +278,17 @@ prepares its selected compatibility environments with `--for-tests`, not only
 whichever tools happen to be on PATH. Ordinary language/set setup stays confined
 to the development environment. A smaller native job does not imply the complete
 POSIX integration suite is supported. Test coverage must not contract silently
-because provisioning failed.
+because provisioning failed. Check that a failed setup step in a pasted
+shell example stops any steps that depend on it. Compare preview and run using
+the same seeds for all sampled inputs.
 
 Trace ordinary CI restore/verify/save ordering: the cache key includes platform,
 exact config/locks, provisioning recipes, selected environments/tools and store-root
 compatibility. Compare [native keys](../../topics/ci-development.md#inspect-the-tool-store)
 in two checkouts with matching and divergent inputs. Check for one line
 on stdout and no writes, including when the store does not yet exist.
-Include child stores, verify cache hits, and save after all requested
+Include child stores and check that a helper directory override changes
+the key only for selections with helpers. Verify cache hits and save after all requested
 setup succeeds. Release preparation uses the same routes with fresh install/download
 roots and tiny native witnesses; cached success is not cold-install evidence.
 Inspect the release owner's outage handling without weakening existing gates.

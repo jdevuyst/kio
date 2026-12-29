@@ -73,9 +73,18 @@ enum Isolated {
     CompilerScript,
 }
 
+enum Tests {
+    Skip,
+    RequireSuccess,
+    Compare(Box<Expected>),
+}
+
 enum Task {
     Source(Arc<Sources>),
-    Check(Expected),
+    Frontend(Step, Expected),
+    Verify {
+        host: Box<host::Build>,
+    },
     HostScript(Box<script::Script>),
     Isolated {
         expected: Expected,
@@ -84,7 +93,7 @@ enum Task {
     },
     Build {
         preparation: Preparation,
-        test: bool,
+        test: Tests,
         host: Option<Box<host::Build>>,
     },
 }
@@ -122,6 +131,12 @@ impl Compiler {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct RetryChecks {
+    also_lint: bool,
+    compare_prime: bool,
+}
+
 pub(super) struct Job {
     known_failing: bool,
     pub(super) compiler: Compiler,
@@ -131,7 +146,11 @@ pub(super) struct Job {
     generated: Option<Arc<Programs>>,
     recheck: Option<usize>,
     pub(super) hints: crate::corpus::Hints,
-    shared: Option<(String, Arc<Setup>)>,
+    shared: Option<Arc<Setup>>,
+    retry_with_pool: bool,
+    selector: Option<String>,
+    retry_checks: RetryChecks,
+    focused_warnings: Option<Arc<Unit>>,
     dir: PathBuf,
     task: Task,
 }
@@ -209,6 +228,17 @@ pub(super) fn cohort<'a>(
                 return Err(format!("ineligible dynamic case {}", entry.name));
             }
         }
+        if entry.case.compare_prime
+            && !matches!(
+                Suite::named(group),
+                Some(Suite::Goldens | Suite::Compile | Suite::Prime | Suite::Dynamic)
+            )
+        {
+            return Err(format!(
+                "{group}/{}: COMPARE_KIO_PRIME requires a golden",
+                entry.name
+            ));
+        }
         if entry.case.mode == Mode::DocCheck && group != Suite::Kiodoc.name() {
             return Err(format!(
                 "{}: run.doc-check requires a documentation case",
@@ -232,7 +262,10 @@ pub(super) fn cohort<'a>(
 
 pub(super) fn list(root: &Path, group: &str) -> Result<(), String> {
     let index = index(root, group)?;
-    let entries = cohort(&index, group, Coverage::All)?;
+    let mut entries = cohort(&index, group, Coverage::All)?;
+    if group == Suite::Compile.name() {
+        apply_compiler_inputs(&mut entries, Suite::Compile, comparison_inputs(root)?)?;
+    }
     let rows = entries.into_iter().filter_map(|entry| {
         let support = if group == Suite::Kiodoc.name() {
             documentation(&entry).map(|_| ())
@@ -243,7 +276,7 @@ pub(super) fn list(root: &Path, group: &str) -> Result<(), String> {
             return None;
         } else if matches!(entry.case.mode, Mode::CompilerScript | Mode::HostScript) {
             crate::shell::validate(&entry.dir.join("run.sh"))
-        } else if entry.case.mode == Mode::CheckOnly
+        } else if matches!(entry.case.mode, Mode::CheckOnly | Mode::TestOnly)
             || (entry.case.mode.standard_build()
                 && (entry.case.status == 0 || entry.case.mode == Mode::Arguments)
                 && crate::toolchain::CATALOG
@@ -269,37 +302,12 @@ fn select<'a>(
     index: &'a Index,
     suite: Suite,
     coverage: Coverage<'_>,
+    lint_only: bool,
+    indexed: BTreeSet<String>,
 ) -> Result<Vec<Entry<'a>>, String> {
     let group = suite.name();
-    let source_only;
-    let names;
-    let coverage = if suite.source_checks()
-        && let Coverage::Named(requests) = coverage
-    {
-        let mut sources = BTreeSet::new();
-        let mut selected = BTreeSet::new();
-        for request in requests {
-            // A fixture can itself be named "source" or "full".
-            let name = match request.rsplit_once('/') {
-                Some((name, "source")) if !index.has_case(request) => {
-                    sources.insert(name);
-                    name
-                }
-                Some((name, "full")) if suite.golden() && !index.has_case(request) => name,
-                _ => request,
-            };
-            if !selected.insert(name.to_owned()) {
-                return Err(format!("{group}/{name} already includes its source checks"));
-            }
-        }
-        source_only = sources;
-        names = selected;
-        Coverage::Named(&names)
-    } else {
-        source_only = BTreeSet::new();
-        coverage
-    };
-    let entries = cohort(index, group, coverage)?;
+    let mut entries = cohort(index, group, coverage)?;
+    apply_compiler_inputs(&mut entries, suite, indexed)?;
     if entries.is_empty() {
         return Ok(entries);
     }
@@ -318,10 +326,10 @@ fn select<'a>(
                 entry.name
             ));
         }
-        if source_only.contains(entry.name.as_str()) {
+        if lint_only {
             if entry.case.known_failing {
                 return Err(format!(
-                    "{group}/{}: no source checks for KNOWN_FAILING",
+                    "{group}/{}: no lint checks for KNOWN_FAILING",
                     entry.name
                 ));
             }
@@ -368,7 +376,7 @@ fn select<'a>(
     }
     if suite.source_checks() {
         eprintln!(
-            "{group}: {} source checks, {} without a program run",
+            "{group}: {} lint checks, {} without a program run",
             total
                 - selected
                     .iter()
@@ -381,6 +389,82 @@ fn select<'a>(
         return Err(format!("{group}: no applicable checks in selection"));
     }
     Ok(selected)
+}
+
+// These are additional compiler inputs in the suite. The law verdict alone
+// never needs a host, even if the package happens to declare build targets.
+fn require_compilation(entry: &mut Entry<'_>) -> Result<(), String> {
+    let case = &mut entry.case;
+    if case.mode != Mode::TestOnly || case.status != 0 || !case.has_host_target() {
+        return Err(format!(
+            "{}: expected a law test with declared targets",
+            entry.name
+        ));
+    }
+    case.compare_prime = true;
+    Ok(())
+}
+
+fn apply_compiler_inputs(
+    entries: &mut [Entry<'_>],
+    suite: Suite,
+    mut names: BTreeSet<String>,
+) -> Result<(), String> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    for entry in entries {
+        let input = match suite {
+            Suite::Compile => Some(entry.name.as_str()),
+            Suite::Goldens => entry.name.strip_prefix("00_success/"),
+            _ => None,
+        };
+        if input.is_some_and(|name| names.remove(name)) {
+            require_compilation(entry)?;
+        }
+    }
+    if let Some(missing) = names.first() {
+        return Err(format!("missing compare-kio-prime input {missing}"));
+    }
+    Ok(())
+}
+
+fn comparison_inputs(root: &Path) -> Result<BTreeSet<String>, String> {
+    Ok(super::fixtures::Goldens::read(root)?
+        .compare_kio_prime
+        .into_iter()
+        .collect())
+}
+
+// An independent comparison may need a host even though the case body
+// runs once per compiler. A host selection cannot exclude that body.
+fn comparison_profile(suite: Suite, entry: &Entry<'_>) -> Option<host::Profile> {
+    if !matches!(entry.case.mode, Mode::CheckOnly | Mode::CompilerScript)
+        || entry.body == Body::Omitted
+        || entry.case.without_artifact()
+        || !entry.case.compare_prime
+        || entry.root_package().is_err()
+        || !matches!(&entry.case.targets, crate::corpus::Targets::Named(names) if !names.is_empty())
+    {
+        return None;
+    }
+    match suite {
+        Suite::Goldens => Some(host::Profile::Ordinary),
+        Suite::Prime => Some(host::Profile::Prime),
+        _ => None,
+    }
+}
+
+fn add_job(jobs: &mut BTreeMap<String, Job>, id: String, job: Job) -> Result<(), String> {
+    match jobs.entry(id) {
+        std::collections::btree_map::Entry::Occupied(entry) => {
+            Err(format!("duplicate task {}", entry.key()))
+        }
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(job);
+            Ok(())
+        }
+    }
 }
 
 pub(super) fn prepare(
@@ -402,13 +486,47 @@ pub(super) fn prepare(
         .filter(|(s, _)| **s != Suite::Generated)
         .zip(&indexes)
     {
-        let selected = select(index, suite, options.coverage(suite, cases, root)?)?;
-        entries.extend(selected.into_iter().map(|e| (suite, e)));
+        let lint_only = options.lint_only;
+        let selected = select(
+            index,
+            suite,
+            options.coverage(suite, cases, root)?,
+            lint_only,
+            if suite == Suite::Compile || (suite == Suite::Goldens && matches!(cases, Cases::Group))
+            {
+                comparison_inputs(root)?
+            } else {
+                BTreeSet::new()
+            },
+        )?;
+        for mut entry in selected {
+            if options.compare_prime
+                && (entry.root_package().is_err() || entry.case.without_artifact())
+            {
+                return Err(format!("{}: no eligible Kio′ comparison", entry.name));
+            }
+            let case = &mut entry.case;
+            match suite {
+                Suite::Goldens | Suite::Prime => {
+                    case.compare_prime |= options.compare_prime
+                        || (matches!(cases, Cases::Group) && case.mode != Mode::TestOnly);
+                }
+                Suite::Compile => (),
+                Suite::Dynamic => case.compare_prime = false,
+                _ => {
+                    case.compare_prime =
+                        suite.source_checks() && !case.known_failing && case.mode != Mode::TestOnly
+                }
+            }
+            entries.push((suite, entry));
+        }
     }
 
     let mut profiles = entries
         .iter()
-        .filter_map(|(suite, entry)| host::Profile::for_case(*suite, entry))
+        .filter_map(|(suite, entry)| {
+            host::Profile::for_case(*suite, entry).or_else(|| comparison_profile(*suite, entry))
+        })
         .collect::<BTreeSet<_>>();
     if suites.contains_key(&Suite::Generated) {
         profiles.insert(host::Profile::Ordinary);
@@ -436,11 +554,6 @@ pub(super) fn prepare(
             inventories.insert(profile, profile.prepare(&mut probes, preview, options)?);
         }
     }
-    options.memory.unwrap_or_default().prepare(
-        inventories
-            .values_mut()
-            .flat_map(|(_, inventory)| &mut inventory.installed),
-    );
     let store = inventories
         .iter()
         .any(|(profile, (_, inventory))| {
@@ -490,6 +603,10 @@ pub(super) fn prepare(
             if let Some(profile) = host::Profile::for_case(*suite, entry)
                 && !pools[&profile].accepts(entry)
             {
+                if entry.case.mode == Mode::TestOnly {
+                    entry.case.compare_prime = false;
+                    continue;
+                }
                 eprintln!("SKIP {group}/{}: no selected host applies", entry.name);
                 entry.body = Body::Omitted;
                 excluded += 1;
@@ -501,7 +618,7 @@ pub(super) fn prepare(
             total - selected
         );
         eprintln!(
-            "{group}: {total} source checks, {} without a program run",
+            "{group}: {total} lint checks, {} without a program run",
             total - programs
         );
     }
@@ -530,7 +647,7 @@ pub(super) fn prepare(
         if programs == 0 {
             return Err("emissions: no applicable programs in selected buckets".into());
         }
-        eprintln!("emissions: {programs} programs, {sources} source checks");
+        eprintln!("emissions: {programs} programs, {sources} lint checks");
     }
     let programs = match suites.get(&Suite::Generated) {
         Some(cases) => Programs::prepare(root, cases, options, preview)?,
@@ -556,7 +673,7 @@ pub(super) fn prepare(
         let id = format!("{}/{}", suite.name(), entry.name);
         if suite == Suite::Kiodoc {
             let job = Job::documentation(&entry, ordinal).map_err(|e| format!("{id}: {e}"))?;
-            jobs.insert(id, job);
+            add_job(&mut jobs, id, job)?;
             continue;
         }
         let generated = if suite == Suite::Generated {
@@ -573,26 +690,41 @@ pub(super) fn prepare(
         } else {
             None
         };
-        let full = suite.golden()
-            && match &suites[&suite] {
-                Cases::Group => true,
-                Cases::Named(requests) => requests.contains(&format!("{}/full", entry.name)),
-            };
+        let grouped = suite.golden() && matches!(suites[&suite], Cases::Group);
+        let comparison = comparison_profile(suite, &entry);
+        let comparisons = match comparison {
+            Some(profile) if pools[&profile].accepts(&entry) => pools[&profile]
+                .draw(suite, &entry)
+                .map_err(|e| format!("{id}: {e}"))?,
+            _ => Vec::new(),
+        };
+        if options.compare_prime && hosts.is_none() && comparisons.is_empty() {
+            return Err(format!(
+                "{id}: no selected host applies to the Kio′ comparison"
+            ));
+        }
+        let expects_warnings = entry.dir.join("expected.warnings.json").is_file();
+        let participants = comparisons.len()
+            + hosts.as_ref().map_or(
+                usize::from(
+                    (suite == Suite::Dynamic
+                        || matches!(entry.case.mode, Mode::TestOnly | Mode::CompilerScript)
+                        || (entry.case.mode == Mode::CheckOnly
+                            && !grouped
+                            && !options.also_lint
+                            && expects_warnings))
+                        && entry.body != Body::Omitted,
+                ),
+                Vec::len,
+            );
         let source = if suite.source_checks()
             && !entry.case.known_failing
-            && (!suite.golden() || full || entry.body == Body::Omitted)
+            && (!suite.golden() || grouped || options.also_lint || entry.body == Body::Omitted)
         {
-            let source = Arc::new(Sources::plan(
-                &entry,
-                ordinal,
-                hosts.as_ref().map_or(
-                    usize::from(suite == Suite::Dynamic && entry.body != Body::Omitted),
-                    Vec::len,
-                ),
-                suite,
-            )?);
-            jobs.insert(
-                format!("{id}/source"),
+            let source = Arc::new(Sources::plan(&entry, ordinal, participants, suite)?);
+            add_job(
+                &mut jobs,
+                format!("{id} [lint]"),
                 Job {
                     known_failing: false,
                     compiler: Compiler::for_suite(suite),
@@ -601,10 +733,14 @@ pub(super) fn prepare(
                     recheck: None,
                     hints: entry.case.hints,
                     shared: None,
+                    retry_with_pool: false,
+                    selector: Some(id.clone()),
+                    retry_checks: RetryChecks::default(),
+                    focused_warnings: None,
                     dir: entry.dir.join("workdir"),
                     task: Task::Source(Arc::clone(&source)),
                 },
-            );
+            )?;
             if entry.body == Body::Omitted {
                 continue;
             }
@@ -612,8 +748,55 @@ pub(super) fn prepare(
         } else {
             None
         };
-        // The check ID doubles as its focused rerun selector.
-        let id = if full { format!("{id}/full") } else { id };
+        let selector = id;
+        let id = if grouped {
+            format!("{selector} [suite]")
+        } else {
+            selector.clone()
+        };
+        let retry_checks = RetryChecks {
+            also_lint: suite.golden() && source.is_some(),
+            compare_prime: !comparisons.is_empty(),
+        };
+        let focused_warnings = (suite.golden()
+            && source.is_none()
+            && participants > 0
+            && entry.case.mode != Mode::HostScript)
+            .then(|| {
+                // An expected warning can belong to a separate library,
+                // even when checking the consumer must fail.
+                Arc::new(match entry.case.mode {
+                    Mode::CompilerScript if expects_warnings => {
+                        Unit::for_scripts(entry.dir, ordinal, participants)
+                    }
+                    Mode::CheckOnly if expects_warnings => {
+                        Unit::new(entry.dir, ordinal, participants)
+                    }
+                    _ => Unit::focused(entry.dir, ordinal, participants),
+                })
+            });
+        for plan in comparisons {
+            let key = format!("{id} [verify {}]", plan.host);
+            let host = host::Build::script(&entry, &plan, ordinal, true)?;
+            let job = Job {
+                known_failing: false,
+                compiler: Compiler::for_suite(suite),
+                generated: None,
+                sources: source.clone(),
+                recheck: None,
+                hints: entry.case.hints,
+                shared: None,
+                retry_with_pool: false,
+                selector: Some(selector.clone()),
+                retry_checks,
+                focused_warnings: focused_warnings.clone(),
+                dir: entry.dir.join("workdir"),
+                task: Task::Verify {
+                    host: Box::new(host),
+                },
+            };
+            add_job(&mut jobs, key, job)?;
+        }
         if let Some(plans) = hosts {
             let shared = (plans.len() > 1).then(|| Arc::new(Setup::default()));
             let script_checks = (entry.case.mode == Mode::HostScript).then(|| match &source {
@@ -681,15 +864,17 @@ pub(super) fn prepare(
                 }
                 .map_err(|e| format!("{id} [{target}]: {e}"))?;
                 job.generated = generated.clone();
+                job.selector = Some(selector.clone());
+                job.retry_checks = retry_checks;
+                job.retry_checks.compare_prime |= suite.golden() && job.requires_prime();
+                job.focused_warnings.clone_from(&focused_warnings);
                 let key = if let Some(setup) = &shared {
-                    job.shared = Some((id.clone(), Arc::clone(setup)));
+                    job.shared = Some(Arc::clone(setup));
                     format!("{id} [{target}]")
                 } else {
                     id.clone()
                 };
-                if jobs.insert(key.clone(), job).is_some() {
-                    return Err(format!("duplicate task {key}"));
-                }
+                add_job(&mut jobs, key, job)?;
             }
             continue;
         }
@@ -704,8 +889,25 @@ pub(super) fn prepare(
         let mut job = Job::prepare(&entry, action, ordinal, goal, suite, source)
             .map_err(|e| format!("{id}: {e}"))?;
         job.generated = generated;
-        jobs.insert(id, job);
+        job.selector = Some(selector);
+        job.retry_checks = retry_checks;
+        if entry.case.mode != Mode::CheckOnly || expects_warnings {
+            job.focused_warnings = focused_warnings;
+        }
+        job.retry_with_pool =
+            comparison == Some(host::Profile::Ordinary) && job.retry_checks.compare_prime;
+        add_job(&mut jobs, id, job)?;
     }
+    options.memory.unwrap_or_default().prepare_java(
+        jobs.values_mut()
+            .filter(|job| job.runner_target() == Some("java"))
+            .filter_map(|job| match &mut job.task {
+                Task::HostScript(script) => Some(&mut script.host),
+                Task::Build { host, .. } => host.as_deref_mut(),
+                _ => None,
+            })
+            .flat_map(|host| &mut host.tools),
+    );
     Ok(jobs)
 }
 
@@ -910,6 +1112,10 @@ impl Job {
             recheck: None,
             hints: entry.case.hints,
             shared: None,
+            retry_with_pool: false,
+            selector: None,
+            focused_warnings: None,
+            retry_checks: Default::default(),
             dir: dir.to_owned(),
             task: Task::Isolated {
                 expected,
@@ -933,15 +1139,21 @@ impl Job {
             && case.join("WARM_REBUILD_STABLE").is_file())
         .then_some(ordinal);
         let mode = entry.case.mode;
-        if entry.case.status != 0 && (matches!(goal, Goal::Compile) || mode == Mode::TestOnly) {
+        if entry.case.status != 0 && (matches!(goal, Goal::Compile) || mode == Mode::ComparePrime) {
             return Err("expected an ordinary success case".into());
         }
         if matches!(goal, Goal::Named(_)) && !mode.standard_build() && !mode.frontend() {
-            return Err("choose a run.args, run.test-only or frontend case".into());
+            return Err("choose a run.args, COMPARE_KIO_PRIME or frontend case".into());
+        }
+        if matches!(mode, Mode::TestOnly | Mode::ComparePrime)
+            && !matches!(entry.case.shape, crate::corpus::Shape::Exact(_))
+        {
+            return Err("a library case requires one top-level package".into());
         }
         let dir = case.join("workdir");
         let stderr = Stderr::load(case)?;
         let task = match action {
+            Action::Test => Task::Frontend(Step::Test, Expected::library(entry, stderr, true)?),
             Action::Check | Action::CompilerScript => {
                 if let Some(law) = equiv::required(entry)
                     .map_err(|e| format!("checking equiv sources: {e}"))?
@@ -961,10 +1173,25 @@ impl Job {
                         operation: Isolated::CompilerScript,
                     }
                 } else {
-                    Task::Check(expected)
+                    Task::Frontend(Step::Check, expected)
                 }
             }
             Action::Build | Action::TestAndBuild => {
+                let (test, stderr) = match (action, mode) {
+                    (Action::Build, Mode::ComparePrime) => {
+                        (Tests::Skip, Expected::prime_library(entry, stderr)?)
+                    }
+                    (Action::Build, _) => (Tests::Skip, stderr),
+                    (_, Mode::ComparePrime | Mode::TestOnly) => (
+                        Tests::Compare(Box::new(Expected::library(
+                            entry,
+                            stderr,
+                            mode == Mode::TestOnly,
+                        )?)),
+                        Stderr::Ignore,
+                    ),
+                    _ => (Tests::RequireSuccess, stderr),
+                };
                 // Executable cases can request dependency refresh. Libraries
                 // test and build the checked-in sources directly.
                 let args = if mode == Mode::Observation {
@@ -1000,13 +1227,13 @@ impl Job {
                         stderr,
                         plan,
                         ordinal,
-                        source.is_some(),
+                        entry.case.compare_prime,
                     )?)),
                 };
                 Task::Build {
                     host,
                     preparation,
-                    test: action == Action::TestAndBuild,
+                    test,
                 }
             }
         };
@@ -1019,13 +1246,18 @@ impl Job {
             task,
             recheck,
             shared: None,
+            retry_with_pool: false,
+            selector: None,
+            focused_warnings: None,
+            retry_checks: Default::default(),
             hints: entry.case.hints,
         })
     }
 
     fn host(&self) -> Option<&host::Build> {
         match &self.task {
-            Task::Source(_) | Task::Check(_) | Task::Isolated { .. } => None,
+            Task::Source(_) | Task::Frontend(..) | Task::Isolated { .. } => None,
+            Task::Verify { host, .. } => Some(host),
             Task::HostScript(script) => Some(&script.host),
             Task::Build { host, .. } => host.as_deref(),
         }
@@ -1049,8 +1281,12 @@ impl Job {
 
     pub(super) fn expected_mut(&mut self) -> Option<&mut Expected> {
         match &mut self.task {
-            Task::Source(_) | Task::Build { host: None, .. } => None,
-            Task::Check(expected) | Task::Isolated { expected, .. } => Some(expected),
+            Task::Build {
+                test: Tests::Compare(report),
+                ..
+            } => Some(report),
+            Task::Source(_) | Task::Verify { .. } | Task::Build { host: None, .. } => None,
+            Task::Frontend(_, expected) | Task::Isolated { expected, .. } => Some(expected),
             Task::HostScript(script) => Some(&mut script.expected),
             Task::Build {
                 host: Some(build), ..
@@ -1062,8 +1298,28 @@ impl Job {
         self.host().map(|host| &host.outcome)
     }
 
-    pub fn retry_options(&self) -> Vec<String> {
+    pub fn retry_options(&self, replay: &[String]) -> Vec<String> {
         let mut flags = self.host().map_or_else(Vec::new, |h| h.retry.clone());
+        if matches!(self.task, Task::Source(_)) {
+            flags.push("--lint-only".into());
+        }
+        if self.retry_checks.also_lint {
+            flags.push("--also-lint".into());
+        }
+        if self.retry_checks.compare_prime {
+            flags.push("--compare-kio-prime".into());
+        }
+        if self.retry_with_pool {
+            flags.extend(
+                replay
+                    .iter()
+                    .filter(|arg| {
+                        super::options::HostOption::of(arg).is_some()
+                            || arg.starts_with("--impl-seed=")
+                    })
+                    .cloned(),
+            );
+        }
         if let Some(programs) = &self.generated {
             flags.extend(programs.batch.retry_options());
         }
@@ -1084,7 +1340,9 @@ impl Job {
                 Isolated::CompilerScript | Isolated::DocScript => true,
                 Isolated::DocCheck => false,
             },
-            Task::Check(_) | Task::Source(_) | Task::Build { .. } => false,
+            Task::Frontend(..) | Task::Source(_) | Task::Verify { .. } | Task::Build { .. } => {
+                false
+            }
         }
     }
 
@@ -1107,7 +1365,7 @@ impl Job {
             .map(|host| host.runner())
     }
     pub fn case_name<'a>(&'a self, id: &'a str) -> &'a str {
-        self.shared.as_ref().map_or(id, |(name, _)| name.as_str())
+        self.selector.as_deref().unwrap_or(id)
     }
 
     pub fn description(&self) -> String {
@@ -1119,11 +1377,14 @@ impl Job {
         }
     }
 
-    fn describe(&self, compared: Option<&str>) -> String {
+    fn describe(&self, compared: Option<super::roundtrip::ResultKind>) -> String {
+        use super::roundtrip::ResultKind;
         if let Task::Source(source) = &self.task {
             return source.describe(self.compiler);
         }
         let mut steps = match &self.task {
+            Task::Verify { .. } if matches!(compared, Some(ResultKind::Skipped(_))) => Vec::new(),
+            Task::Verify { host, .. } => host.describe(),
             Task::HostScript(script) => {
                 let mut phases = Vec::new();
                 if matches!(
@@ -1156,7 +1417,12 @@ impl Job {
                     "compare direct and Kio′ output if buildable"
                 }
             };
-            steps.push(compared.unwrap_or(planned).into());
+            let detail = match compared {
+                None => planned,
+                Some(ResultKind::Compared) => "compare direct and Kio′ output",
+                Some(ResultKind::Skipped(reason)) => reason,
+            };
+            steps.push(detail.into());
         }
         if self.recheck.is_some() {
             steps.push("compare cold and warm kio check".into());
@@ -1169,15 +1435,17 @@ impl Job {
 
     fn steps(&self) -> impl Iterator<Item = Step> {
         let (fetch, test, last) = match &self.task {
-            Task::Source(_) => unreachable!("source checks have their own plan"),
-            Task::Check(_) => (false, false, Step::Check),
+            Task::Verify { .. } | Task::Source(_) => {
+                unreachable!("independent checks have their own plan")
+            }
+            Task::Frontend(step, _) => (false, false, *step),
             Task::HostScript(script) => (false, false, Step::Build(script.host.target)),
             Task::Isolated { .. } => unreachable!("isolated cases own the whole invocation"),
             Task::Build {
                 preparation, test, ..
             } => (
                 matches!(preparation, Preparation::Fetch),
-                *test,
+                !matches!(test, Tests::Skip),
                 Step::Build(self.host().map_or("js", |h| h.target)),
             ),
         };
@@ -1212,7 +1480,7 @@ impl Job {
             && self.recheck.is_none()
             && matches!(
                 &self.task,
-                Task::Check(_)
+                Task::Frontend(..)
                     | Task::Isolated {
                         operation: Isolated::DocCheck,
                         ..
@@ -1228,7 +1496,18 @@ impl Job {
     fn warnings(&self) -> Option<&Unit> {
         match &self.task {
             Task::HostScript(script) => script.warnings(),
-            Task::Build { .. } => self.sources.as_ref().map(|s| &s.warnings),
+            Task::Frontend(Step::Check, _) => self.focused_warnings.as_deref(),
+            Task::Isolated {
+                operation: Isolated::CompilerScript,
+                ..
+            }
+            | Task::Verify { .. }
+            | Task::Frontend(Step::Test, _)
+            | Task::Build { .. } => self
+                .sources
+                .as_ref()
+                .map(|s| &s.warnings)
+                .or(self.focused_warnings.as_deref()),
             _ => None,
         }
     }
@@ -1238,6 +1517,7 @@ impl Job {
             source.check(work, run, &self.dir).ready.clone()?;
         }
         match &self.task {
+            Task::Verify { .. } => return self.finish(run, work, Ok(self.describe(None))),
             Task::HostScript(script) => return script.execute(self, run, work),
             Task::Isolated {
                 expected,
@@ -1252,7 +1532,7 @@ impl Job {
                 };
                 let mut private = invocation::Invocation::create(run, case, *ordinal)?;
                 let result = private
-                    .execute(work, run, expected, *operation)
+                    .execute(work, run, expected, *operation, self.warnings())
                     .map(|()| self.describe(None));
                 let verdict = self.finish(run, work, result);
                 return private.finish(verdict, run.keep_failed);
@@ -1276,8 +1556,15 @@ impl Job {
                 let unit = self
                     .warnings()
                     .expect("round-trip cases have a warning inventory");
-                let checked =
-                    super::roundtrip::check(work, run, &self.dir, host, comparison, unit)?;
+                let checked = super::roundtrip::check(
+                    work,
+                    run,
+                    &self.dir,
+                    host,
+                    comparison,
+                    unit,
+                    matches!(self.task, Task::Verify { .. }),
+                )?;
                 return Ok(self.describe(Some(checked)));
             }
             Ok(description)
@@ -1285,7 +1572,7 @@ impl Job {
         if let Some(ordinal) = self.recheck {
             let check = || super::warm::check(work, run, &self.dir, ordinal);
             let compared = match &self.shared {
-                Some((_, setup)) => setup.recheck.get_or_init(check).clone(),
+                Some(setup) => setup.recheck.get_or_init(check).clone(),
                 None => check(),
             };
             if let Err(error) = compared {
@@ -1356,9 +1643,10 @@ impl Job {
                     work.output(cmd)
                 } else if let Some(unit) = self.warnings() {
                     let invocation = match step {
+                        Step::Check => Invocation::Check,
                         Step::Test => Invocation::Test,
                         Step::Build(target) => Invocation::Build(target),
-                        _ => unreachable!("validated host runs only test and build"),
+                        Step::Fetch => unreachable!("fetch does not compile the package"),
                     };
                     unit.compile(work, run, cmd, invocation)
                 } else {
@@ -1367,13 +1655,28 @@ impl Job {
                 .map_err(|e| format!("{} {}: {e}", kio.display(), args.join(" ")))
             };
             let mut result = match (&self.shared, step) {
-                (Some((_, shared)), Step::Fetch) => shared.fetch.get_or_init(execute).clone(),
-                (Some((_, shared)), Step::Test) => shared.test.get_or_init(execute).clone(),
+                (Some(shared), Step::Fetch) => shared.fetch.get_or_init(execute).clone(),
+                (Some(shared), Step::Test) => shared.test.get_or_init(execute).clone(),
                 _ => execute(),
             }?;
-            if let Task::Check(expected) = &self.task {
-                expected.check(work, &run.scratch.work(), &result)?;
-                return Ok(self.describe(None));
+            match (&self.task, step) {
+                (Task::Frontend(_, expected), _) => {
+                    expected.check(work, &run.scratch.work(), &result)?;
+                    if self.known_failing && result.status.success() {
+                        return Err(super::expected::STALE.into());
+                    }
+                    return Ok(self.describe(None));
+                }
+                (
+                    Task::Build {
+                        test: Tests::Compare(report),
+                        ..
+                    },
+                    Step::Test,
+                ) => {
+                    report.check(work, &run.scratch.work(), &result)?;
+                }
+                _ => {}
             }
             match (step, self.outcome()) {
                 (Step::Test, Some(Outcome::RejectTest(expected))) => {

@@ -854,7 +854,7 @@ esac
     p.put(
         "test-data/meta/goldens.toml",
         &format!(
-            "loader-smoke = ['alpha']\ncache-isolation = 'beta'\nrust-output = {fixtures:?}\n"
+            "loader-smoke = ['alpha']\ncache-isolation = 'beta'\nrust-output = {fixtures:?}\ncompare-kio-prime = []\n"
         ),
     );
     for case in fixtures {
@@ -1027,11 +1027,12 @@ fn corpus_builds_just_the_required_tools_and_shares_the_compiler_pair() {
     put("expected.exit", "0\n");
     put("expected.stdout", "");
     put("expected.stderr", "");
-    put("run.test-only", "");
+    put("COMPARE_KIO_PRIME", "");
     put("workdir/one.pkg.kio", "build {\n target js {\n }\n}\n");
     p.put("docs/guides/builtin-modules.md", "guide\n");
-    p.put("kio-rs/fake",r#"#!/bin/sh
-set -eu
+    let compiler = super::golden_compiler(
+        "one",
+        r#"
 case "$*" in
     'debug builtin-docs') echo guide ;;
     test) echo "$0" > "$TRACE_TOOL" ;;
@@ -1040,7 +1041,9 @@ case "$*" in
     'build js') mkdir -p out/js; echo item > out/js/value ;;
     *) echo "unexpected command: $*" >&2; exit 8 ;;
 esac
-"#);
+"#,
+    );
+    p.put("kio-rs/fake", &format!("#!/bin/sh\nset -eu\n{compiler}"));
     p.put(
         "bin/cargo",
         r#"#!/bin/sh

@@ -5,6 +5,7 @@ use crate::corpus::{Body, Entry, Mode};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Check,
+    Test,
     CompilerScript,
     TestAndBuild,
     Build,
@@ -30,9 +31,10 @@ pub fn route(entry: &Entry<'_>, target: &str) -> Route {
     }
     match entry.case.mode {
         Mode::CheckOnly => Run(Action::Check),
+        Mode::TestOnly if !entry.case.builds() => Run(Action::Test),
         Mode::CompilerScript => Run(Action::CompilerScript),
         Mode::HostScript | Mode::DocCheck => Skip(Exclusion::NeedsHostScript),
-        Mode::Arguments | Mode::TestOnly | Mode::Observation => {
+        Mode::TestOnly | Mode::Arguments | Mode::ComparePrime | Mode::Observation => {
             if !entry.case.targets.includes(target) {
                 return Skip(Exclusion::TargetAbsent);
             }

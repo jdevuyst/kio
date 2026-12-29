@@ -90,6 +90,13 @@ Require authority to lose any edits or backups in disposable output.
 Check other projects and pending offline use before collecting Git
 dependencies or the license catalog. Check older checkouts for unique work.
 
+Java and Swift package tests can populate stores outside the checkout.
+Check the configured Maven local repository (usually `~/.m2/repository`)
+and the SwiftPM cache (on macOS, typically `~/Library/Caches/org.swift.swiftpm`).
+These belong to the user and may serve unrelated projects or offline builds.
+Exclude them from checkout cleanup. Only remove entries with separate
+authorization and after checking other consumers.
+
 ### Shared test-runner artifact cache
 
 Use the [runner commands](../../../ci/README.md#reclaim-runner-artifacts)
@@ -152,6 +159,17 @@ For [website browser checks](../../topics/local-tools.md#website-browser-tasks),
 keep requested captures and preserve failure reports and screenshots until
 diagnosis is complete. Verify the run owns any leftover profile and private
 home and the browser has exited before reclaiming them.
+For interrupted website tests, confirm ownership of each temporary
+directory and wait for the test process to exit. Check for a history
+site inside the fixture or in a separate `website-history-site.*`
+directory. Its `node_modules` link points into the checkout. Remove only
+the temporary tree, without following links or junctions.
+
+The [generator tests](../../../ci/infra/kio-gen-rs/tests/determinism.rs)
+remove their temporary `kio-gen-determinism-*` directories on exit.
+After an interruption, confirm which run created the directory and
+that the test and its children have exited. Preserve any failure evidence
+and leave user-selected generator output alone.
 
 ## Containers and VMs
 

@@ -728,6 +728,58 @@ pub(crate) enum CursorSlot {
     BlockLabel,
 }
 
+/// A group of alternatives occupies a single slot, even if the next
+/// entry uses a different spelling (for example, foldl versus foldr).
+enum NamedEntry {
+    Once(&'static str, bool, &'static str),
+    Repeated(&'static str),
+    Alternatives(&'static [&'static str], bool, &'static str),
+}
+
+impl NamedEntry {
+    fn names(&self) -> &[&'static str] {
+        match self {
+            Self::Once(name, ..) | Self::Repeated(name) => std::slice::from_ref(name),
+            Self::Alternatives(names, ..) => names,
+        }
+    }
+
+    fn conflict(&self) -> Option<&'static str> {
+        match self {
+            Self::Once(_, false, error) | Self::Alternatives(_, false, error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Inspect only entry heads in the cursor's own list. The skeleton keeps
+/// nested groups opaque. A braced item may have no trailing semicolon.
+/// Skip the token being replaced, but count the next key at an insertion.
+fn sibling_keys(
+    nodes: &[SkeletonNode],
+    replacement: Span,
+    nominal: bool,
+) -> impl Iterator<Item = &str> {
+    use crate::pass::tree_skeleton::GroupKind;
+    nodes.split_inclusive(|node| matches!(node,
+        SkeletonNode::Leaf(Token { kind: TokenKind::Semicolon, .. })
+        | SkeletonNode::Group {kind: GroupKind::Brace, ..}
+    )).filter_map(move |entry| {
+        let mut entry = entry.iter();
+        let mut head = entry.next()?;
+        if nominal && matches!(head, SkeletonNode::Leaf(Token {kind: TokenKind::Ident(name), ..}) if name == "pub") {
+            head = entry.next()?;
+            if matches!(head, SkeletonNode::Group { kind: GroupKind::Paren, .. }) {
+                head = entry.next()?;
+            }
+        }
+        match head {
+            SkeletonNode::Leaf(Token {kind: TokenKind::Ident(name), span, ..}) if *span != replacement => Some(name.as_str()),
+            _ => None,
+        }
+    })
+}
+
 #[derive(Clone, Copy)]
 enum DeclarationContext {
     Module,
@@ -873,6 +925,15 @@ pub(crate) struct ImportCursor {
     pub(crate) provider: ModulePath,
     pub(crate) kind: ImportSelectionKind,
     pub(crate) selected: Vec<ImportItem>,
+    pub(crate) rejected_rename: Option<crate::ast::OperatorGrammar>,
+}
+
+#[derive(Default)]
+struct ImportSubject {
+    end: Option<u32>,
+    // An invalid rename never enters the module, but a replacement of
+    // its source pattern still has to fit the alias left in the text.
+    rejected_rename: Option<crate::ast::OperatorGrammar>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2166,6 +2227,17 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // An optional leading separator can follow an empty insertion. Preserve
+    // the gap before it for field completion, just as for whitespace.
+    fn field_list_separator(&mut self, repeated: bool) -> Result<Vec<Trivia>, Error> {
+        let start = self.tooling.as_ref().map(|tooling| tooling.last_end);
+        let trivia = self.leading_block_separator(repeated)?;
+        if let (Some(tooling), Some(start)) = (self.tooling.as_mut(), start) {
+            tooling.last_end = start;
+        }
+        Ok(trivia)
+    }
+
     fn leading_block_separator(&mut self, repeated: bool) -> Result<Vec<Trivia>, Error> {
         if repeated {
             return Ok(self.skip_semicolon_separators());
@@ -2208,7 +2280,7 @@ impl<'a> Parser<'a> {
         }
         let mut trivia = self.optional_outer_semicolon();
         if repeated {
-            append_relocated_trivia(&mut trivia, self.skip_semicolon_separators());
+            append_relocated_trivia(&mut trivia, self.field_list_separator(true)?);
         }
         Ok(trivia)
     }
@@ -3283,23 +3355,23 @@ impl<'a> Parser<'a> {
             .is_some_and(|tooling| tooling.cursor.is_some());
         loop {
             let mut field_trivia = std::mem::take(&mut pending_separator_trivia);
-            append_relocated_trivia(&mut field_trivia, self.skip_semicolon_separators());
+            append_relocated_trivia(&mut field_trivia, self.field_list_separator(true)?);
             let before = self.cursor.consumed();
             let parsed: Result<Option<u32>, Error> = (|| {
                 let entry = self.next_named_entry(
                     CursorSlot::BuildField,
                     &[
-                        (
+                        NamedEntry::Once(
                             "cache",
                             cache.is_none(),
                             "duplicate `cache` field in `build` block",
                         ),
-                        (
+                        NamedEntry::Once(
                             "docs",
                             docs.is_none(),
                             "duplicate `docs` block in `build` block",
                         ),
-                        ("target", true, ""),
+                        NamedEntry::Repeated("target"),
                     ],
                     "expected `cache`, `docs`, or `target` in `build` block",
                 );
@@ -3364,7 +3436,7 @@ impl<'a> Parser<'a> {
             }
             append_relocated_trivia(
                 &mut pending_separator_trivia,
-                self.skip_semicolon_separators(),
+                self.field_list_separator(true)?,
             );
         }
         if let Some(context) = self
@@ -3420,7 +3492,7 @@ impl<'a> Parser<'a> {
         let mut pending_separator_trivia: Vec<Trivia> = Vec::new();
         while !matches!(self.peek(), Some(TokenKind::RBrace)) {
             let mut key_trivia = std::mem::take(&mut pending_separator_trivia);
-            append_relocated_trivia(&mut key_trivia, self.skip_semicolon_separators());
+            append_relocated_trivia(&mut key_trivia, self.field_list_separator(true)?);
             self.docs_field_keywords(md.is_some(), md_out.is_some(), html.is_some());
             if matches!(self.peek(), Some(TokenKind::RBrace)) {
                 pending_separator_trivia = key_trivia;
@@ -3507,12 +3579,8 @@ impl<'a> Parser<'a> {
     fn docs_field_keywords(&mut self, md: bool, md_out: bool, html: bool) {
         self.config_field_keywords(
             crate::config_fields::ConfigFieldOwner::Docs,
-            &[
-                ("md_src", !md),
-                ("support", true),
-                ("md_out", !md_out),
-                ("html_out", !html),
-            ],
+            &["support"],
+            &[("md_src", !md), ("md_out", !md_out), ("html_out", !html)],
         );
     }
 
@@ -3608,12 +3676,12 @@ impl<'a> Parser<'a> {
             .map_or(&[][..], |target| target.fields());
         let mut entries = Vec::new();
         let mut naming = None;
-        let mut naming_start = None;
         let mut pending_separator_trivia: Vec<Trivia> = Vec::new();
         self.target_field_cursor(&backend, &entries, naming.is_some(), false);
         while !matches!(self.peek(), Some(TokenKind::RBrace)) {
             let mut entry_trivia = std::mem::take(&mut pending_separator_trivia);
-            append_relocated_trivia(&mut entry_trivia, self.skip_semicolon_separators());
+            append_relocated_trivia(&mut entry_trivia, self.field_list_separator(true)?);
+            self.target_field_cursor(&backend, &entries, naming.is_some(), false);
             if matches!(self.peek(), Some(TokenKind::RBrace)) {
                 pending_separator_trivia = entry_trivia;
                 break;
@@ -3622,7 +3690,6 @@ impl<'a> Parser<'a> {
                 if naming.is_some() {
                     return Err(self.err_here("duplicate `naming` block in target"));
                 }
-                naming_start = Some(self.peek_span().start);
                 naming = Some(self.target_naming_block(&backend, entry_trivia)?);
             } else {
                 entries.push(self.target_entry(entry_trivia, &backend, fields)?);
@@ -3632,11 +3699,6 @@ impl<'a> Parser<'a> {
         }
         append_relocated_trivia(&mut pending_separator_trivia, self.peek_leading_trivia());
         let end = self.expect_kind(TokenKind::RBrace, "`}`")?.end;
-        self.finish_target_field_cursor(
-            Span::new(start, end),
-            false,
-            naming_start.into_iter().map(|start| ("naming", start)),
-        );
         Ok(TargetBlock {
             trailing_trivia: pending_separator_trivia,
             backend,
@@ -3654,7 +3716,7 @@ impl<'a> Parser<'a> {
         mut leading_trivia: Vec<Trivia>,
     ) -> Result<TargetNamingBlock, Error> {
         append_relocated_trivia(&mut leading_trivia, self.peek_leading_trivia());
-        let start = self.expect_ident_named("naming")?.start;
+        self.expect_ident_named("naming")?;
         self.cursor_choices(CursorSlot::Grammar, &[]);
         append_relocated_trivia(&mut leading_trivia, self.peek_leading_trivia());
         self.expect_kind(TokenKind::LBrace, "`{` after `naming`")?;
@@ -3662,7 +3724,7 @@ impl<'a> Parser<'a> {
             .map_or(&[][..], |target| target.naming_fields());
         let mut entries = Vec::new();
         self.target_field_cursor(backend, &entries, false, true);
-        let mut trailing_trivia = self.skip_semicolon_separators();
+        let mut trailing_trivia = self.field_list_separator(true)?;
         self.target_field_cursor(backend, &entries, false, true);
         while !matches!(self.peek(), Some(TokenKind::RBrace)) {
             entries.push(self.target_entry(
@@ -3674,16 +3736,7 @@ impl<'a> Parser<'a> {
             self.target_field_cursor(backend, &entries, false, true);
         }
         append_relocated_trivia(&mut trailing_trivia, self.peek_leading_trivia());
-        let end = self
-            .expect_kind(TokenKind::RBrace, "`}` after `naming` fields")?
-            .end;
-        self.finish_target_field_cursor(
-            Span::new(start, end),
-            true,
-            entries
-                .iter()
-                .map(|entry| (entry.key.as_str(), entry.span.start)),
-        );
+        self.expect_kind(TokenKind::RBrace, "`}` after `naming` fields")?;
         Ok(TargetNamingBlock {
             entries,
             leading_trivia,
@@ -3756,50 +3809,18 @@ impl<'a> Parser<'a> {
         has_naming: bool,
         in_naming: bool,
     ) {
-        self.cursor_choices(CursorSlot::TargetField, &[]);
-        if let Some(context) = self
-            .tooling
-            .as_mut()
-            .and_then(|tooling| tooling.facts.cursor.as_mut())
-            && context.slot == CursorSlot::TargetField
-            && context.target.is_none()
-        {
+        let rest = self.cursor.remaining_current_frame();
+        if let Some(context) = self.entry_cursor(CursorSlot::TargetField) {
             context.target = Some(TargetCursor {
                 id: id.to_owned(),
                 fields: entries
                     .iter()
                     .map(|entry| entry.key.clone())
                     .chain(has_naming.then(|| "naming".to_owned()))
+                    .chain(sibling_keys(rest, context.atom.replacement, false).map(str::to_owned))
                     .collect(),
                 in_naming,
             });
-        }
-    }
-
-    fn finish_target_field_cursor<'entry>(
-        &mut self,
-        owner: Span,
-        in_naming: bool,
-        entries: impl Iterator<Item = (&'entry str, u32)>,
-    ) {
-        let Some(context) = self
-            .tooling
-            .as_mut()
-            .and_then(|tooling| tooling.facts.cursor.as_mut())
-        else {
-            return;
-        };
-        let start = context.atom.replacement.start;
-        if let Some(target) = context.target.as_mut()
-            && target.in_naming == in_naming
-            && owner.start <= start
-            && start < owner.end
-        {
-            for (key, key_start) in entries {
-                if key_start != start && !target.fields.iter().any(|written| written == key) {
-                    target.fields.push(key.to_owned());
-                }
-            }
         }
     }
 
@@ -3895,12 +3916,12 @@ impl<'a> Parser<'a> {
             let Some(field) = self.next_named_entry(
                 CursorSlot::Grammar,
                 &[
-                    (
+                    NamedEntry::Once(
                         "build",
                         build.is_none(),
                         "a package file may declare only one `build` block",
                     ),
-                    (
+                    NamedEntry::Once(
                         "bridge",
                         bridge.is_none(),
                         "a package file may declare only one `bridge` block",
@@ -4125,9 +4146,9 @@ impl<'a> Parser<'a> {
         while let Some(field) = self.next_named_entry(
             CursorSlot::Grammar,
             &[
-                ("source", source.is_none(), "a dependency file may declare only one `source` block"),
-                ("rehost", true, ""),
-                ("retype", true, ""),
+                NamedEntry::Once("source", source.is_none(), "a dependency file may declare only one `source` block"),
+                NamedEntry::Repeated("rehost"),
+                NamedEntry::Repeated("retype"),
             ],
             "expected a `source` block, a `rehost` or `retype` statement, or end of dependency file",
         )? {
@@ -4334,7 +4355,7 @@ impl<'a> Parser<'a> {
         let mut field_leading_trivia = std::collections::BTreeMap::new();
         let mut pending = Vec::new();
         while !matches!(self.peek(), Some(TokenKind::RBrace)) {
-            append_relocated_trivia(&mut pending, self.skip_semicolon_separators());
+            append_relocated_trivia(&mut pending, self.field_list_separator(true)?);
             self.resolved_field_keywords(
                 url.is_some(),
                 git_ref.is_some(),
@@ -4462,6 +4483,7 @@ impl<'a> Parser<'a> {
     ) {
         self.config_field_keywords(
             crate::config_fields::ConfigFieldOwner::Resolved,
+            &[],
             &[
                 ("git", !git),
                 ("ref", !git_ref),
@@ -4492,7 +4514,7 @@ impl<'a> Parser<'a> {
         let mut pending_separator_trivia: Vec<Trivia> = Vec::new();
         while !matches!(self.peek(), Some(TokenKind::RBrace)) {
             let mut key_trivia = std::mem::take(&mut pending_separator_trivia);
-            append_relocated_trivia(&mut key_trivia, self.skip_semicolon_separators());
+            append_relocated_trivia(&mut key_trivia, self.field_list_separator(true)?);
             self.source_field_keywords(path.is_some(), git.is_some(), git_ref.is_some());
             if matches!(self.peek(), Some(TokenKind::RBrace)) {
                 pending_separator_trivia = key_trivia;
@@ -4647,6 +4669,7 @@ impl<'a> Parser<'a> {
     fn source_field_keywords(&mut self, path: bool, git: bool, git_ref: bool) {
         self.config_field_keywords(
             crate::config_fields::ConfigFieldOwner::Source,
+            &[],
             &[("path", !path), ("git", !git), ("ref", !git_ref)],
         );
     }
@@ -4704,21 +4727,21 @@ impl<'a> Parser<'a> {
         let mut nonbreaking = None;
         let mut with_leading_trivia = Vec::new();
         let mut with_trailing_trivia = Vec::new();
-        let mut pending = self.leading_block_separator(false)?;
+        let mut pending = self.field_list_separator(false)?;
         while let Some(field) = self.next_named_entry(
             CursorSlot::Grammar,
             &[
-                (
+                NamedEntry::Once(
                     "with",
                     with.is_none(),
                     "duplicate `with` block in a version block",
                 ),
-                (
+                NamedEntry::Once(
                     "breaking",
                     breaking.is_none(),
                     "duplicate `breaking` section in a version block",
                 ),
-                (
+                NamedEntry::Once(
                     "nonbreaking",
                     nonbreaking.is_none(),
                     "duplicate `nonbreaking` section in a version block",
@@ -4784,21 +4807,21 @@ impl<'a> Parser<'a> {
         let mut add_leading_trivia = Vec::new();
         let mut modify_leading_trivia = Vec::new();
         let mut remove_leading_trivia = Vec::new();
-        let mut pending = self.leading_block_separator(false)?;
+        let mut pending = self.field_list_separator(false)?;
         while let Some(field) = self.next_named_entry(
             CursorSlot::Grammar,
             &[
-                (
+                NamedEntry::Once(
                     "add",
                     add.is_none(),
                     "duplicate `add` block in a change section",
                 ),
-                (
+                NamedEntry::Once(
                     "modify",
                     modify.is_none(),
                     "duplicate `modify` block in a change section",
                 ),
-                (
+                NamedEntry::Once(
                     "remove",
                     remove.is_none(),
                     "duplicate `remove` block in a change section",
@@ -5826,15 +5849,16 @@ impl<'a> Parser<'a> {
                         ImportSelectionKind::Any | ImportSelectionKind::Name
                     ))
                     .then(|| self.peek_span().end);
-                    let mut source_end = None;
-                    let parsed = self.parse_import_item(true, &mut source_end);
+                    let mut subject = ImportSubject::default();
+                    let parsed = self.parse_import_item(true, &mut subject);
+                    let complete_subject = parsed.is_ok() || subject.rejected_rename.is_some();
                     self.import_cursor(
                         &from,
                         &items,
                         selection_kind,
                         selection_start,
                         tag_end,
-                        source_end,
+                        subject,
                     );
                     if let Some(tooling) = self.tooling.as_mut()
                         && let Some(cursor) = tooling.cursor
@@ -5842,7 +5866,7 @@ impl<'a> Parser<'a> {
                         && let Some(context) = tooling.facts.cursor.as_mut()
                         && context.slot == CursorSlot::ImportSelection
                     {
-                        let end = if parsed.is_ok() {
+                        let end = if complete_subject {
                             self.syntax_end
                         } else {
                             tag_end.expect("a cursor within a tag has a tag end")
@@ -5909,7 +5933,7 @@ impl<'a> Parser<'a> {
                         ImportSelectionKind::Any,
                         self.peek_span().start,
                         None,
-                        None,
+                        ImportSubject::default(),
                     );
                 }
                 if items.is_empty() && self.recover_import_errors.is_none() {
@@ -5954,7 +5978,7 @@ impl<'a> Parser<'a> {
     fn parse_import_item(
         &mut self,
         allow_alias: bool,
-        source_end: &mut Option<u32>,
+        subject: &mut ImportSubject,
     ) -> Result<ImportItem, Error> {
         let mut selection = self.import_selection_kind();
         if !allow_alias
@@ -6012,7 +6036,7 @@ impl<'a> Parser<'a> {
                 self.cursor_choices(CursorSlot::Grammar, &["as"]);
             }
             let alias = if allow_alias && self.peek_ident_named("as") {
-                *source_end = Some(span.end);
+                subject.end = Some(span.end);
                 self.expect_ident_named("as")?;
                 let alias_start = self.peek_span().start;
                 self.suppress_current_cursor(CursorSuppressionKind::Binder);
@@ -6037,9 +6061,10 @@ impl<'a> Parser<'a> {
                         kind: CursorSuppressionKind::Binder,
                     });
                 }
-                grammar
-                    .validate_rename(&local)
-                    .map_err(|message| self.err(alias_span, message))?;
+                if let Err(message) = grammar.validate_rename(&local) {
+                    subject.rejected_rename = Some(local);
+                    return Err(self.err(alias_span, message));
+                }
                 Some(crate::ast::ImportAlias {
                     local,
                     span: alias_span,
@@ -6064,7 +6089,7 @@ impl<'a> Parser<'a> {
             self.cursor_choices(CursorSlot::Grammar, &["as"]);
         }
         let alias = if allow_alias && self.peek_ident_named("as") {
-            *source_end = Some(span.end);
+            subject.end = Some(span.end);
             self.expect_ident_named("as")?;
             let (local, alias_span) = self.expect_binder()?;
             if crate::naming::is_type_name(&name) {
@@ -6119,7 +6144,7 @@ impl<'a> Parser<'a> {
         kind: ImportSelectionKind,
         start: u32,
         tag_end: Option<u32>,
-        source_end: Option<u32>,
+        subject: ImportSubject,
     ) {
         let Some(tooling) = &self.tooling else {
             return;
@@ -6149,7 +6174,9 @@ impl<'a> Parser<'a> {
         let end = if kind == ImportSelectionKind::Any {
             self.tooling_cursor_end(tooling.cursor_limit)
         } else {
-            source_end.unwrap_or(tooling.last_end.max(failed_token_end).max(start))
+            subject
+                .end
+                .unwrap_or(tooling.last_end.max(failed_token_end).max(start))
         };
         if cursor > end || tooling.facts.suppression.is_some() {
             return;
@@ -6160,7 +6187,9 @@ impl<'a> Parser<'a> {
             } else {
                 Span::new(start, end)
             };
-            if matches!(kind, ImportSelectionKind::Macro) && start == cursor && source_end.is_none()
+            if matches!(kind, ImportSelectionKind::Macro)
+                && start == cursor
+                && subject.end.is_none()
             {
                 self.tooling
                     .as_mut()
@@ -6182,14 +6211,17 @@ impl<'a> Parser<'a> {
                     .into_iter()
                     .collect();
             }
+            // Editing the tag replaces the whole selector, including its alias.
+            let whole = cursor < start || tag_end.is_some_and(|end| cursor <= end);
             context.import = Some(ImportCursor {
                 provider: provider.clone(),
-                kind: if cursor < start || tag_end.is_some_and(|end| cursor <= end) {
+                kind: if whole {
                     ImportSelectionKind::Any
                 } else {
                     kind
                 },
                 selected: selected.to_vec(),
+                rejected_rename: if whole { None } else { subject.rejected_rename },
             });
         }
     }
@@ -6479,24 +6511,24 @@ impl<'a> Parser<'a> {
         Error,
     > {
         self.expect_kind(TokenKind::LBrace, "`{` after macro call type")?;
-        self.leading_block_separator(false)?;
+        self.field_list_separator(false)?;
         let mut captures = None;
         let mut implementation = None;
         let mut trailing_blocks = Vec::new();
         while let Some(field) = self.next_named_entry(
             CursorSlot::Grammar,
             &[
-                (
+                NamedEntry::Once(
                     "captures",
                     captures.is_none(),
                     "duplicate `captures` field in `macro` body",
                 ),
-                (
+                NamedEntry::Once(
                     "impl",
                     implementation.is_none(),
                     "duplicate `impl` field in `macro` body",
                 ),
-                ("block", true, "trailing block descriptor"),
+                NamedEntry::Repeated("block"),
             ],
             "expected `captures`, `impl`, or `block` field in `macro` body",
         )? {
@@ -7700,27 +7732,29 @@ impl<'a> Parser<'a> {
 
     fn parse_normal_op_body(&mut self) -> Result<crate::ast::LexicalCallablePath, Error> {
         self.expect_kind(TokenKind::LBrace, "`{` after `op` pattern")?;
-        self.leading_block_separator(false)?;
-        let mut function: Option<crate::ast::LexicalCallablePath> = None;
-        self.cursor_choices(CursorSlot::Grammar, &["impl"]);
-        while !matches!(self.peek(), Some(TokenKind::RBrace)) {
-            if self.peek_ident_named("impl") {
-                if function.is_some() {
-                    return Err(self.err_here("duplicate `impl` field in `op` body"));
-                }
-                self.expect_ident_named("impl")?;
-                function = Some(
-                    self.parse_lexical_callable_path(
-                        "operator implementations must name a lexical callable",
-                        "move any reordering or wrapping logic into a named fn",
-                    )?
-                    .0,
-                );
-            } else {
-                return Err(self.err_here("expected `impl` field in `op` body"));
-            }
+        self.field_list_separator(false)?;
+        let mut function = None;
+        while self
+            .next_named_entry(
+                CursorSlot::Grammar,
+                &[NamedEntry::Once(
+                    "impl",
+                    function.is_none(),
+                    "duplicate `impl` field in `op` body",
+                )],
+                "expected `impl` field in `op` body",
+            )?
+            .is_some()
+        {
+            self.expect_ident_named("impl")?;
+            function = Some(
+                self.parse_lexical_callable_path(
+                    "operator implementations must name a lexical callable",
+                    "move any reordering or wrapping logic into a named fn",
+                )?
+                .0,
+            );
             self.block_separator(false, false, &["impl"])?;
-            self.cursor_choices(CursorSlot::Grammar, &[]);
         }
         self.expect_kind(TokenKind::RBrace, "`}` closing `op` body")?;
         let Some(function) = function else {
@@ -7742,7 +7776,7 @@ impl<'a> Parser<'a> {
         Error,
     > {
         self.expect_kind(TokenKind::LBrace, "`{` after the variadic pattern")?;
-        self.leading_block_separator(false)?;
+        self.field_list_separator(false)?;
         let mut primary = None;
         let mut finalize = None;
         let mut finalize_seen = false;
@@ -7750,11 +7784,12 @@ impl<'a> Parser<'a> {
         while let Some(field) = self.next_named_entry(
             CursorSlot::Grammar,
             &[
-                ("foldl", primary.is_none(), duplicate_primary),
-                ("foldr", primary.is_none(), duplicate_primary),
-                ("foldl1", primary.is_none(), duplicate_primary),
-                ("foldr1", primary.is_none(), duplicate_primary),
-                (
+                NamedEntry::Alternatives(
+                    &["foldl", "foldr", "foldl1", "foldr1"],
+                    primary.is_none(),
+                    duplicate_primary,
+                ),
+                NamedEntry::Once(
                     "finalize",
                     !finalize_seen,
                     "duplicate `finalize` clause in variadic operator body",
@@ -8545,7 +8580,7 @@ impl<'a> Parser<'a> {
         self.expect_kind(TokenKind::LBrace, "`{` opening the nominal member body")?;
         let mut constructor = None;
         let mut projector = None;
-        let mut pending = self.leading_block_separator(true)?;
+        let mut pending = self.field_list_separator(true)?;
         self.nominal_member_choices(false, false, true);
         while !matches!(self.peek(), Some(TokenKind::RBrace)) {
             let mut leading = std::mem::take(&mut pending);
@@ -8591,16 +8626,30 @@ impl<'a> Parser<'a> {
     }
 
     fn nominal_member_choices(&mut self, constructor: bool, projector: bool, visibility: bool) {
-        let choices = match (constructor, projector, visibility) {
-            (false, false, true) => &["pub", "mk", "get"][..],
-            (false, false, false) => &["mk", "get"],
-            (false, true, true) => &["pub", "mk"],
-            (false, true, false) => &["mk"],
-            (true, false, true) => &["pub", "get"],
-            (true, false, false) => &["get"],
-            (true, true, _) => &[],
+        let rest = self.cursor.remaining_current_frame();
+        let Some(context) = self.entry_cursor(CursorSlot::NewtypeMember) else {
+            return;
         };
-        self.cursor_choices(CursorSlot::NewtypeMember, choices);
+        let mut has_mk = constructor;
+        let mut has_get = projector;
+        for key in sibling_keys(rest, context.atom.replacement, true) {
+            has_mk |= key == "mk";
+            has_get |= key == "get";
+        }
+        // A visibility modifier can also precede an existing member.
+        let can_modify = matches!(rest.first(), Some(SkeletonNode::Leaf(Token {
+            kind: TokenKind::Ident(name), span, ..
+        })) if matches!(name.as_str(), "mk" | "get")
+            || (name == "pub" && *span == context.atom.replacement));
+        if visibility && (can_modify || !has_mk || !has_get) {
+            context.keywords.push("pub");
+        }
+        if !has_mk {
+            context.keywords.push("mk");
+        }
+        if !has_get {
+            context.keywords.push("get");
+        }
     }
 
     fn label_entry_header(&mut self) -> Result<LabelEntryHeader, Error> {
@@ -10024,34 +10073,57 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // Only the parser position that claims this cursor looks past it.
+    fn entry_cursor(&mut self, slot: CursorSlot) -> Option<&mut CursorContext> {
+        if self.tooling.as_ref()?.facts.cursor.is_some() {
+            return None;
+        }
+        self.cursor_choices(slot, &[]);
+        self.tooling.as_mut()?.facts.cursor.as_mut()
+    }
+
     fn next_named_entry(
         &mut self,
         slot: CursorSlot,
-        entries: &[(&'static str, bool, &'static str)],
+        entries: &[NamedEntry],
         expected: &str,
     ) -> Result<Option<&'static str>, Error> {
-        self.cursor_choices_from(
-            slot,
-            entries
-                .iter()
-                .filter_map(|(name, available, _)| available.then_some(*name)),
-        );
+        let rest = self.cursor.remaining_current_frame();
+        if let Some(context) = self.entry_cursor(slot) {
+            for entry in entries {
+                if entry.conflict().is_none()
+                    && (matches!(entry, NamedEntry::Repeated(_))
+                        || !sibling_keys(rest, context.atom.replacement, false)
+                            .any(|key| entry.names().contains(&key)))
+                {
+                    context.keywords.extend_from_slice(entry.names());
+                }
+            }
+        }
         if self.at_end() || matches!(self.peek(), Some(TokenKind::RBrace)) {
             return Ok(None);
         }
-        let Some(&(name, available, duplicate)) = entries
-            .iter()
-            .find(|(name, _, _)| self.peek_ident_named(name))
-        else {
-            return Err(self.err_here(expected));
-        };
-        if !available {
-            return Err(self.err_here(duplicate));
+        for entry in entries {
+            if let Some(&name) = entry
+                .names()
+                .iter()
+                .find(|name| self.peek_ident_named(name))
+            {
+                if let Some(duplicate) = entry.conflict() {
+                    return Err(self.err_here(duplicate));
+                }
+                return Ok(Some(name));
+            }
         }
-        Ok(Some(name))
+        Err(self.err_here(expected))
     }
 
-    fn field_keywords(&mut self, fields: &[(&'static str, bool)]) {
+    fn config_field_keywords(
+        &mut self,
+        owner: crate::config_fields::ConfigFieldOwner,
+        repeatable: &[&'static str],
+        fields: &[(&'static str, bool)],
+    ) {
         if !self
             .tooling
             .as_ref()
@@ -10059,40 +10131,29 @@ impl<'a> Parser<'a> {
         {
             return;
         }
-        self.cursor_choices_from(
-            CursorSlot::Grammar,
-            fields
-                .iter()
-                .filter_map(|(name, remaining)| remaining.then_some(*name)),
-        );
+        let rest = self.cursor.remaining_current_frame();
+        if let Some(context) = self.entry_cursor(CursorSlot::Grammar) {
+            context.config_owner = Some(owner);
+            for field in owner.fields() {
+                let name = field.name;
+                if repeatable.contains(&name)
+                    || (fields.contains(&(name, true))
+                        && !sibling_keys(rest, context.atom.replacement, false)
+                            .any(|key| key == name))
+                {
+                    context.keywords.push(name);
+                }
+            }
+        }
         if let Some(Token {
             kind: TokenKind::Ident(name),
             span,
             ..
         }) = self.cursor.peek_token()
-            && fields.iter().any(|(field, _)| field == name)
+            && (repeatable.contains(&name.as_str())
+                || fields.iter().any(|(field, _)| field == name))
         {
             self.record_keyword(*span, KeywordRole::Declaration);
-        }
-    }
-
-    fn config_field_keywords(
-        &mut self,
-        owner: crate::config_fields::ConfigFieldOwner,
-        fields: &[(&'static str, bool)],
-    ) {
-        let had_cursor = self
-            .tooling
-            .as_ref()
-            .is_some_and(|tooling| tooling.facts.cursor.is_some());
-        self.field_keywords(fields);
-        if !had_cursor
-            && let Some(context) = self
-                .tooling
-                .as_mut()
-                .and_then(|tooling| tooling.facts.cursor.as_mut())
-        {
-            context.config_owner = Some(owner);
         }
     }
 
@@ -12390,7 +12451,7 @@ impl<'a> Parser<'a> {
     ///
     /// The grouped existential pattern `let .(<U_1> … <U_n> x) = E;` is sugar
     ///   over a curried CPS projector call. The parser rewrites it
-    ///   as `E(_, .[U_1](…)[U_n](X) { rest })`. The RHS `E`
+    ///   as `E[_](.[U_1]…[U_n](x) { rest })`. The RHS `E`
     ///   must evaluate to a polymorphic function of CPS shape — in
     ///   practice the call to an existential-bearing newtype's
     ///   projector, which returns exactly that shape.
@@ -12535,7 +12596,7 @@ impl<'a> Parser<'a> {
 
     /// Parse the existential-opening `let .(<U_1> … <U_n> x) = E;`
     /// followed by the rest of the surrounding block. Desugars at
-    /// parse time to `E(_, .[U_1](…)[U_n](X) { rest })`. The
+    /// parse time to `E[_](.[U_1]…[U_n](x) { rest })`. The
     /// caller has already consumed `let .(` and is positioned
     /// at the first `<`. `start` is the source offset of the `let`
     /// keyword.
@@ -12622,7 +12683,7 @@ impl<'a> Parser<'a> {
         let span = Span::new(start, end);
         let value_span = value.span();
 
-        // Build the continuation `.[U_1](…)[U_n](X) { rest }`.
+        // Bind all hidden types before the continuation's value parameter.
         let mut fn_params: Vec<SignatureParam> =
             binders.into_iter().map(SignatureParam::Type).collect();
         fn_params.push(SignatureParam::Value(Param {
@@ -12640,11 +12701,7 @@ impl<'a> Parser<'a> {
             caps: (),
         };
 
-        // Apply `E` to `(_, .[U_1](…)[U_n](X) { rest })`. `E` is
-        // expected to evaluate to the curried CPS function returned by
-        // an existential-bearing newtype's projector. The leading `_`
-        // lets the typer infer the result type `r` from the
-        // continuation's body.
+        // In E[_](continuation), infer the result type from the body.
         Ok(Expr::Call {
             source_trivia: Default::default(),
             occurrence: Default::default(),
@@ -13155,7 +13212,7 @@ pub(crate) fn parse_operator_grammar(source: &str) -> Result<crate::ast::Operato
     let tokens = crate::pass::lexer::lex(source)?;
     let skeleton = crate::pass::tree_skeleton::build(tokens);
     let mut parser = Parser::new(&skeleton, source.len());
-    let item = parser.parse_import_item(false, &mut None)?;
+    let item = parser.parse_import_item(false, &mut ImportSubject::default())?;
     parser.expect_eof()?;
     match item {
         ImportItem::OperatorPattern { grammar, .. } => Ok(grammar),
@@ -13204,7 +13261,7 @@ pub(crate) fn parse_declaration_query(
     if wrapped {
         parser.expect_kind(TokenKind::LParen, "`(` before the operator selector")?;
     }
-    let selector = parser.parse_import_item(false, &mut None)?;
+    let selector = parser.parse_import_item(false, &mut ImportSubject::default())?;
     if provider.is_some() {
         match (wrapped, &selector) {
             (false, ImportItem::OperatorPattern { .. }) => {

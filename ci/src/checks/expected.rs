@@ -18,8 +18,14 @@ enum Action {
     Refresh(super::refresh::Capture),
 }
 
+enum LibraryReport {
+    OptionalLaws,
+    RequireLaws,
+}
+
 pub(super) struct Expected {
     known_failing: bool,
+    library_report: Option<LibraryReport>,
     status: u8,
     stdout: Vec<u8>,
     stderr: Stderr,
@@ -39,11 +45,30 @@ impl Expected {
             fs::read(case.join("expected.stdout")).map_err(|e| format!("expected.stdout: {e}"))?;
         Ok(Self {
             known_failing: entry.case.known_failing,
+            library_report: None,
             status,
             stdout,
             stderr,
             action: Action::Check,
         })
+    }
+
+    pub fn prime_library(entry: &Entry<'_>, stderr: Stderr) -> Result<Stderr, String> {
+        let expected = Self::load(entry, stderr)?;
+        if !expected.stdout.is_empty() || expected.stderr != Stderr::Ignore {
+            return Err("a Kio′ COMPARE_KIO_PRIME case has no test report. Use an empty expected.stdout and expected.stderr.ignore".into());
+        }
+        Ok(expected.stderr)
+    }
+
+    pub fn library(entry: &Entry<'_>, stderr: Stderr, require_laws: bool) -> Result<Self, String> {
+        let mut expected = Self::load(entry, stderr)?;
+        expected.library_report = Some(if require_laws {
+            LibraryReport::RequireLaws
+        } else {
+            LibraryReport::OptionalLaws
+        });
+        Ok(expected)
     }
 
     pub fn show_as(&mut self, id: &str) {
@@ -105,6 +130,14 @@ impl Expected {
         if !refresh && let Err(reason) = compare("stdout", &self.stdout, stdout) {
             failures.push(reason);
         }
+        if matches!(self.library_report, Some(LibraryReport::RequireLaws))
+            && status == Some(0)
+            && !stdout
+                .split(|&byte| byte == b'\n')
+                .any(|line| line.trim_ascii_start().starts_with(b"pass equiv "))
+        {
+            failures.push("kio test did not report a passing equiv law".into());
+        }
         let mut valid = true;
         match &self.stderr {
             Stderr::Ignore => (),
@@ -122,7 +155,13 @@ impl Expected {
         }
         // A missing command, interrupted process or broken matcher cannot
         // confirm that a contributor's test still exposes its bug.
-        if self.known_failing && valid && matches!(status, Some(0..=125)) {
+        // A stale report after a successful library test cannot reproduce
+        // a compiler failure.
+        if self.known_failing
+            && valid
+            && matches!(status, Some(0..=125))
+            && !(self.library_report.is_some() && status == Some(0))
+        {
             if failures.is_empty() {
                 return Err(STALE.into());
             }

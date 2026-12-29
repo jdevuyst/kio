@@ -75,13 +75,22 @@ pub(in crate::checks) fn check(root: &Path, compiler: &Snapshot) -> Verdict {
     let fixture = super::super::fixtures::Goldens::read(root)?.cache_isolation;
     let case = format!("00_success/{fixture}");
     let names = [case.clone()].into();
-    let entries = select(&index, suite, Coverage::Named(&names))?;
-    let [entry] = entries.as_slice() else {
+    let mut entries = select(
+        &index,
+        suite,
+        Coverage::Named(&names),
+        false,
+        Default::default(),
+    )?;
+    let [entry] = entries.as_mut_slice() else {
         return Err(format!("missing golden {case}"));
     };
     if entry.case.mode != Mode::Arguments || entry.case.status != 0 {
         return Err(format!("{case} must run a successful host program"));
     }
+    // This probe reuses the host program to test the runner cache.
+    // Cold compiler comparisons run outside that cache.
+    entry.case.compare_prime = false;
     let mut selection = Selection::parse(&CATALOG, &["--discover-impls", "--all-impls"])?;
     selection.requests.retain(|r| r.host.runner_cache.is_some());
     if selection

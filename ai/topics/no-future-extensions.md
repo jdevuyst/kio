@@ -10,6 +10,8 @@ The rule governs **public artifacts**: everything under `specs/` and `docs/`, RE
 
 Duplicating direction in specs or guides creates unowned promises: they are not revisited when a proposal changes, they read as commitments to outside readers, and they age into folklore ("that was always planned") or lies ("not yet supported" long after it shipped — or for something no one still intends to build).
 
+In a [blog post](../skills/review-blog-post/SKILL.md), an author can describe a plan or a hope. Check statements about what Kio does against the [publication history](../skills/audit-blog-history/SKILL.md). A stated intention creates no language or release commitment.
+
 ## Inadmissible in public artifacts
 
 - **Deferred-feature notes** — "X is a future extension", "not yet supported", "planned", "eventually", "for now", "until X lands / is specified". State the boundary as present-tense contract instead: what is accepted, what is rejected (with its error category), what does not exist.

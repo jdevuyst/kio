@@ -131,6 +131,9 @@ impl Unit {
     ) -> Result<(), String> {
         let expected = diagnostics::load(&self.case)?;
         let mut evidence = Evidence::collect(&self.case, dir, &expected)?;
+        if !self.check_all_roots {
+            return evidence.require(&expected, false);
+        }
         let mut errors = std::collections::BTreeMap::new();
         for (name, entry) in &expected {
             if let Some(text) = &entry.prime_parse_error {

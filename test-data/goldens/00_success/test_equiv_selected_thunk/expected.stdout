@@ -1,0 +1,13 @@
+  pass equiv `opaque` in main
+  pass equiv `selected_host` in main
+  pass equiv `operands` in main
+  pass equiv `returned` in main
+  pass equiv `comptime` in main
+  pass equiv `nested` in main
+  pass equiv `alias` in main
+  pass equiv `first_group` in main
+  pass equiv `leading_unit` in main
+  pass equiv `trailing_unit` in main
+  pass equiv `two_units` in main
+
+result: 11/11 equiv blocks passed

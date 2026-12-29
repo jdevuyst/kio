@@ -391,14 +391,19 @@ Goldens include both fixed verifiers unless you name a host list with --impls.
   --impl-verification=dyn-load-prime        Add dynamic Kio′ to a named pool.
 Use --case-coverage=dyn-load-prime:smoke for the dynamic smoke set.
 Use goldens for all regular cases. Sampling caps each exit-code bucket
-at 100 by default and retains all source checks. Append /source to a case
-for its source checks or /full to include them with the suite verdict.
+at 100 by default and still lints every case. A named golden runs the
+checks its author specified.
+  --compare-kio-prime   Also compare direct output with output compiled through Kio′.
+  --also-lint           Run the named golden and lint it.
+  --lint-only           Lint named cases without running their tests.
+Lint checks formatting, dependency copies, Kio′ markers and compiler
+warnings where applicable. It can invoke kio check to collect warnings.
 Use kiodoc for the documentation cases or kiodoc/NAME for one.
 Use castle-contract-selftest to verify the castle input rule without host tools.
 Use castles or contrib for up to ten cases each, or SUITE/NAME for one case.
 Use poc for all proof-of-concept packages or poc/NAME for one.
-All three keep source checks outside the draw and compare direct and Kio′
-output. Use SUITE/NAME/source for source checks. Contributions use upper pins.
+All three lint cases outside the sample too. Use --lint-only to repeat
+just that work. Contributions use upper pins.
 Use emissions for independent host clients and artifact checks, or
 emissions/HOST/NAME for one. Sampling selects one per backend and keeps
 format and warning checks for the other cases of each selected backend.
@@ -942,13 +947,7 @@ mod tests {
         std::fs::write(data.join("poc/README.md"), "").unwrap();
         std::fs::create_dir_all(data.join("poc/engine/workdir/src")).unwrap();
         std::fs::write(data.join("goldens/b/renamed/DYN_LOAD_HOST"), "").unwrap();
-        let args = [
-            "--impls=js",
-            "goldens/b/renamed/full",
-            "goldens/b/other/full",
-            "poc",
-        ]
-        .map(String::from);
+        let args = ["--impls=js", "goldens/b/renamed", "goldens/b/other", "poc"].map(String::from);
         let (mut options, names) = options::Options::parse(&args).unwrap();
         let result = select(&root, &mut options, names, true);
         std::fs::remove_dir_all(root).unwrap();
@@ -961,7 +960,7 @@ mod tests {
         assert_eq!(
             reserved,
             [
-                ("goldens/b/renamed/full", memory::loader_bytes("js")),
+                ("goldens/b/renamed", memory::loader_bytes("js")),
                 ("poc/engine", memory::loader_bytes("js")),
             ]
         );

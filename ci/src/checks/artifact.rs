@@ -63,6 +63,16 @@ pub(super) fn plan(
     baseline: &str,
     nested: bool,
 ) -> Result<Vec<(PathBuf, Declarations)>, String> {
+    let rows = output_plan(work, compiler, root, target)?;
+    outputs(root, target, baseline, nested, &rows)
+}
+
+fn output_plan(
+    work: &Work,
+    compiler: &Path,
+    root: &Path,
+    target: &str,
+) -> Result<Vec<serde_json::Value>, String> {
     let mut cmd = Command::new(compiler);
     cmd.current_dir(root)
         .args(["debug", "build-output-plan", target])
@@ -75,9 +85,7 @@ pub(super) fn plan(
             String::from_utf8_lossy(&out.stderr)
         ));
     }
-    let rows: Vec<serde_json::Value> =
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid output plan: {e}"))?;
-    outputs(root, target, baseline, nested, &rows)
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid output plan: {e}"))
 }
 
 fn outputs(
@@ -125,8 +133,43 @@ fn declaration(
     baseline: &str,
     row: &serde_json::Value,
 ) -> Result<Option<Declarations>, String> {
-    let expected = root.join("out").join(target);
-    if row["target"] != target
+    declaration_at(root.join("out").join(target), target, target, baseline, row)
+}
+
+// The comparison builds a named target in its own directory. Read the
+// namespace from that build's manifest, just as for an ordinary build.
+pub(super) fn comparison_declarations(
+    work: &Work,
+    compiler: &Path,
+    root: &Path,
+    name: &str,
+    target: &str,
+    baseline: &str,
+) -> Result<Option<Declarations>, String> {
+    if !matches!(target, "ts" | "python") {
+        return Ok(None);
+    }
+    let rows = output_plan(work, compiler, root, name)?;
+    let mut selected = rows
+        .iter()
+        .filter(|row| row["package_root"].as_str().map(Path::new) == Some(root));
+    let row = selected
+        .next()
+        .ok_or_else(|| format!("missing {name} output at {}", root.display()))?;
+    if selected.next().is_some() {
+        return Err(format!("duplicate {name} output at {}", root.display()));
+    }
+    declaration_at(root.join(name), name, target, baseline, row)
+}
+
+fn declaration_at(
+    expected: PathBuf,
+    name: &str,
+    target: &str,
+    baseline: &str,
+    row: &serde_json::Value,
+) -> Result<Option<Declarations>, String> {
+    if row["target"] != name
         || row["backend"] != target
         || row["baseline"] != baseline
         || row["output_dir"].as_str().map(Path::new) != Some(&expected)

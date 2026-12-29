@@ -1,0 +1,3 @@
+  pass equiv `caller_result` in main
+
+result: 1/1 equiv block passed

@@ -2,11 +2,6 @@ pkg role_host_type_parameters;
 
 build {
   cache "out/.kio-cache/";
-
-  target js {
-    out "out/js/";
-    baseline es2020;
-  };
 }
 
 bridge {

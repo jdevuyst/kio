@@ -16,6 +16,7 @@ pub(super) struct Unit {
     ordinal: usize,
     hosts: Option<AtomicUsize>,
     cache_workdir: bool,
+    check_all_roots: bool,
 }
 
 impl Unit {
@@ -23,8 +24,18 @@ impl Unit {
         Self {
             case: case.to_owned(),
             cache_workdir: true,
+            check_all_roots: true,
             ordinal,
             hosts: (hosts != 0).then(|| AtomicUsize::new(hosts)),
+        }
+    }
+
+    // A focused build already checks diagnostics on its staged package.
+    // Checking every original input separately belongs to the source job.
+    pub fn focused(case: &Path, ordinal: usize, hosts: usize) -> Self {
+        Self {
+            check_all_roots: false,
+            ..Self::new(case, ordinal, hosts)
         }
     }
 
@@ -62,6 +73,7 @@ impl Unit {
         invocation: Invocation<'_>,
     ) -> Result<Output, String> {
         let (command, key, emitted) = match invocation {
+            Invocation::Check => ("check", "shared".to_owned(), false),
             Invocation::Test => ("test", "shared".to_owned(), false),
             Invocation::Build(target) => ("build", target.to_owned(), false),
             Invocation::Direct(target) => ("build", format!("direct-{target}"), false),
@@ -78,6 +90,16 @@ impl Unit {
         cmd.env("KIO_DEBUG_CORPUS_WARNING_REPORT", &path)
             .env("KIO_DEBUG_CORPUS_WARNING_SCOPE", scope);
         let mut output = work.compiler_output(cmd)?;
+        if matches!(invocation, Invocation::Check)
+            && matches!(output.status.code(), Some(10..=16 | 20 | 30))
+        {
+            let root = diagnostics::resolve(self.case.join("workdir"));
+            fs::write(
+                self.directory(run)?.join("invalid.check"),
+                root.as_os_str().as_encoded_bytes(),
+            )
+            .map_err(|e| e.to_string())?;
+        }
         let denied = output.status.code() == Some(90);
         if denied
             || output.status.success() && emitted
@@ -119,6 +141,7 @@ impl Unit {
 }
 
 pub(super) enum Invocation<'a> {
+    Check,
     Test,
     Build(&'a str),
     Direct(&'a str),

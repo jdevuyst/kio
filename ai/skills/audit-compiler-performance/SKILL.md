@@ -23,7 +23,10 @@ Read these files before starting:
 - `kio-rs/src/cmd/check.rs`
 - `kio-rs/src/cmd/build.rs`
 - `kio-rs/src/cmd/test.rs`
+- `kio-rs/build.rs`
+- `kio-rs/src/cache/identity.rs`
 - `kio-rs/src/cache/mod.rs`
+- `kio-rs/src/kiodoc/cache.rs`
 - `kio-rs/src/cache/equiv.rs`
 - `kio-rs/src/cache/package_check.rs`
 - `kio-rs/src/cache/typed.rs`
@@ -212,8 +215,9 @@ grep -nE 'PackageCheckCache|TypedCacheState|TypedModuleCache|package_check|typed
 grep -nE 'EquivCache|EquivCacheKeyPrelude|write_stable_ast_framed|StableAstSerializer|maybe_par_iter' \
   kio-rs/src/cmd/test.rs kio-rs/src/cache/equiv.rs
 grep -R -nE 'resolve_from_cache_field|recover_and_optimize_package_cached|lower_.*_cached|ArtifactCache|EmitCache|EnrichedCache|restore|store' kio-rs/src/cmd/build.rs kio-rs/src/backends
-grep -nE 'CACHE_SCHEMA_VERSION|FORMAT_VERSION|SCHEMA_TAG|COMPILER_CACHE_ID|postcard|rename|\\.gitignore|log_probe' \
-  kio-rs/src/cache/package_check.rs \
+grep -nE 'CACHE_NAMESPACE|IMPLEMENTATION_TAG|COMPILER_CACHE_ID|FEATURE_SET|postcard|rename|\.gitignore|log_probe' \
+  kio-rs/build.rs kio-rs/src/cache/identity.rs kio-rs/src/cache/mod.rs \
+  kio-rs/src/kiodoc/cache.rs kio-rs/src/cache/package_check.rs \
   kio-rs/src/cache/equiv.rs \
   kio-rs/src/cache/typed.rs \
   kio-rs/src/cache/enriched.rs \
@@ -223,7 +227,7 @@ grep -nE 'CACHE_SCHEMA_VERSION|FORMAT_VERSION|SCHEMA_TAG|COMPILER_CACHE_ID|postc
 
 Check the command semantics:
 
-- `kio check` passes `skip_ok = true` and can skip warm package checks via `PackageCheckCache`.
+- `kio check` may skip a warm package check via `PackageCheckCache` only when caching is enabled, no selectors were given and the package has no signature file.
 - `kio build` passes `skip_ok = false` so it always has typed packages for codegen, but still benefits from typed-module, enriched-IR, emit, and artifact caches.
 - Cached `kio test` constructs one `EquivCacheKeyPrelude` before the parallel per-`equiv` fan-out. The body-free evaluator package structure (package file, module paths and imports, non-function declarations, and function headers), primitive environment, and newtype inputs stream directly into a fixed-size digest. Each per-`equiv` key adds its substituted terms and the owner-aware transitive closure of reachable function bodies. Caller-provided maps are rejected, and admitted map-shaped registry state is projected into deterministically sorted sequences.
 - `--no-cache` / `cache ();` disable reads and writes for Kio-semantic caches without changing behavior; disabled families also bypass cache-only source hashing, key construction, rendering, and serialization while preserving semantic validation and the ordinary uncached output path.
@@ -303,7 +307,7 @@ grep -nE 'DEBOUNCE|Scheduler|spawn_with_debounce|schedule_immediate|run_debounce
   kio-rs/src/lsp/worker.rs kio-rs/src/lsp/cancel.rs
 grep -nE 'OpenDocument|line_index|parsed_module|lazy_module|StoredAnalysis|FocusedAnalysisState|focused_by_uri|mark_focused_scheduled|focused_worker_result_is_obsolete|store_(focused_)?analysis|best_analysis|snapshot|covers|overlay_snapshot|pub fn close' \
   kio-rs/src/lsp/state.rs kio-rs/src/lsp/snapshot.rs kio-rs/src/lsp/mod.rs
-grep -nE 'analyze_workspace_at_with_overlay_lsp_cancellable|analyze_module_at_with_overlay_lsp_cancellable|position_index|file_to_module|root_elaborations' \
+grep -nE 'analyze_workspace_at_with_overlay_lsp_cancellable|analyze_module_at_with_overlay_lsp_cancellable|merged_index|root_package_lowered' \
   kio-rs/src/cmd/check.rs
 git grep -nE 'analyze_workspace_at_with_overlay_lsp|analyze_module_at_with_overlay_lsp|schedule_immediate|best_analysis_for_file|with_overlay_lazy_module|with_overlay_parsed_module' -- kio-rs/src/lsp
 ```
@@ -339,7 +343,7 @@ grep -nE 'frontend-timing|lsp-timing|typed_hits|typed_misses|forced_modules|summ
   kio-rs/src/cmd/check.rs kio-rs/src/lsp/worker.rs kio-rs/src/cache/*.rs
 git grep -nE 'KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER|CompilerObserver' -- \
   ci/infra/kio-test-runner-rs/src
-grep -nE 'kio-ci-compiler-admission-v6|KIO_DEBUG_CI_SCHEDULER_TRACE|adaptive-cap|compiler_class|active_native|program_basename_hex|create_new' \
+grep -nE 'kio-ci-compiler-admission-v6|KIO_DEBUG_CI_SCHEDULER_TRACE|adaptive-cap|classification_reason|active_native|program_basename_hex|create_new' \
   ci/infra/kio-ci-scheduler-rs/src/compiler_trace.rs \
   ci/infra/kio-ci-scheduler-rs/README.md \
   ai/topics/local-performance.md
@@ -376,11 +380,12 @@ grep -nE 'portable_trace_token_validation_rejects_paths_and_device_names|produce
 grep -nE 'sustained_backlog_grows_and_pressure_only_lowers_future_target|pressure_resets_high_target_and_preserves_shared_recovery_cadence|no_backlog_busy_cpu_and_low_memory_do_not_grow|ceilings_bad_clocks_and_incomparable_counters_reset_or_clamp|short_idle_gap_uses_only_the_unexpired_healthy_observation|truncated_idle_record_cannot_restore_an_active_high_target|shared_record_throttles_successive_heads_and_rejects_torn_state|unwritable_record_rejects_even_a_fresh_high_target|existing_store_lock_serializes_one_feedback_step_and_preserves_holders|linux_counter_units_and_guest_overlap_are_explicit|native_sample_is_valid_or_explicitly_unavailable' \
   ci/infra/kio-ci-scheduler-rs/src/compiler_feedback.rs \
   ci/infra/kio-ci-scheduler-rs/src/compiler_feedback/host.rs
-grep -nE 'readiness_descendants_do_not_retain_scheduler_leases|waits_for_the_complete_process_tree|supervisor_death_terminates_the_complete_process_tree|readiness_descendants_break_away_from_the_owned_job|scheduler_job_nests_inside_an_outer_job|if !stdin_was_open|stdin\(Stdio::null\)' \
+grep -nE 'readiness_descendants_do_not_retain_scheduler_leases|waits_for_the_complete_process_tree|supervisor_death_terminates_the_complete_process_tree|readiness_descendants_break_away_from_the_owned_job|scheduler_job_nests_inside_an_outer_job|if !stdin_was_open|stdin\(Stdio::null\(\)\)|stdin\(input.map_or_else' \
   ci/infra/kio-ci-scheduler-rs/src/process_supervisor.rs
 grep -nE 'isolated_self_test_exercises_all_resources_and_supervised_stdio' \
   ci/infra/kio-ci-scheduler-rs/src/self_test.rs
-grep -nE 'CI scheduler self-test|CI scheduler crate tests' .github/workflows/ci.yml
+grep -nE -- '--profile=(macos|windows)-ci' .github/workflows/ci.yml
+grep -nE 'name: "(macos|windows)-ci"|"scheduler-(self-test|tests)"' ci/src/checks/profile.rs
 grep -nE 'prelude_digest_covers_non_package_shared_inputs|prelude_digest_excludes_only_ordinary_function_bodies_from_package|streamed_stable_ast_preserves_the_sanitized_logical_tree|stable_ast_digest_ignores_only_sanitized_fields|streamed_stable_ast_rejects_unprojected_map_inputs' \
   kio-rs/src/cache/equiv.rs
 grep -nE 'exact_key_(header_)?rejects_a_(different_valid_module_body|swapped_valid_entry)|body_digest_rejects_(a_)?different_valid_(module|result|entry|utf8)|tree_digest_rejects_mutated_cached_output' \
@@ -405,6 +410,7 @@ grep -nE 'focused_retention_is_bounded_by_open_documents|closed_document_rejects
 grep -nE 'top_level_scope_(common_header_is_one_word_over_declarations|uses_optional_shared_type_import_storage|indexes_written_type_import_edges)|nominal_provider_header_is_lazy_and_compact|canonical_non_alias_composite_skips_the_materializer_arena|alias_frontier_probes_do_not_snapshot_the_entire_rigid_scope|scheduled_typed_module_entry_indexes_the_transformed_module' \
   kio-rs/src/pass/resolve.rs \
   kio-rs/src/pass/typecheck_core/aliases.rs \
+  kio-rs/src/pass/typecheck_core/goals.rs \
   kio-rs/src/cmd/check.rs
 grep -nE 'borrowed_view_is_allocation_free_and_finds_the_innermost_shadow|one_promotion_is_shared_by_all_sibling_views|rejected_direct_forall_hole_is_classified_once_without_precommit_mutation|dropped_alias_occurrence_has_no_route_goal_or_rejection|direct_occurrences_stay_untransported_around_one_alias_branch|dropped_occurrence_under_a_direct_forall_has_no_binder_route|declined_immediate_lambda_transfers_the_exact_plan_without_goal_precommit|lowered_check_and_synth_routes_consume_the_shared_header_plan_once|ordinary_retained_and_expected_lambda_policies_consume_the_shared_plan|prime_check_synth_and_immediate_policies_consume_the_shared_header_plan' \
   kio-rs/src/pass/typecheck_core/annotation_plan.rs \
@@ -889,8 +895,8 @@ The Python typed-stub package is one registered correctness-primary scaling
 mechanism. Check its bound and causal guards explicitly:
 
 ```sh
-grep -nE 'PYTHON_STUB_DECLARATIONS_PER_SHARD|shard_python_stub|lower_package_to_stub_package' \
-  kio-rs/src/backends/python/stub.rs kio-rs/src/cmd/build.rs
+grep -nE 'PYTHON_STUB_DECLARATIONS_PER_SHARD|render_fragment_package|python_stub_shard_module|python::emit::lower_package_with_histories|into_package\(' \
+  kio-rs/src/backends/python/stub.rs kio-rs/src/backends/python/emit.rs kio-rs/src/cmd/build.rs
 git grep -nE 'stub_sharding_bounds_modules|python_stubs_are_checked|declarations != 256|0\.\.800|reportAssignmentType|mypy_version' -- \
   kio-rs/src/backends/python/stub.rs ci/src/checks/artifact/python/layout.rs \
   ci/tests/checks.rs ci/src/toolchain/verified.rs

@@ -49,6 +49,7 @@ pub(super) fn preserve(target: &Path, out: &Path, cohort: Cohort) -> Result<Vec<
 pub(super) fn selection(log: &str, cohort: Cohort) -> Result<String, String> {
     let mut rows = BTreeMap::new();
     let mut programs = BTreeSet::new();
+    let mut comparisons = BTreeSet::new();
     let mut has_success = false;
     let mut sources = BTreeSet::new();
     let mut finished = None;
@@ -74,23 +75,45 @@ pub(super) fn selection(log: &str, cohort: Cohort) -> Result<String, String> {
         if rows.insert(id, line).is_some() {
             return Err(format!("repeated check {id}"));
         }
-        let name = relative.split_once(" [").map_or(relative, |(s, _)| s);
-        has_success |= name.starts_with("00_success/") && !name.ends_with("/source");
-        match cohort {
-            Cohort::Authored => {
-                if let Some(case) = name.strip_suffix("/source") {
-                    sources.insert(case);
-                } else {
-                    programs.insert(
-                        name.strip_suffix("/full")
-                            .ok_or("expected a full golden verdict")?,
-                    );
-                }
+        let (name, tags) = relative.split_at(relative.find(" [").unwrap_or(relative.len()));
+        if name.is_empty() {
+            return Err(format!("empty case name in {id}"));
+        }
+        let tags = match cohort {
+            Cohort::Authored if tags == " [lint]" => {
+                sources.insert(name);
+                continue;
             }
-            Cohort::Generated(_) => {
-                programs.insert(name.rsplit('/').next().unwrap_or_default());
+            Cohort::Authored => tags
+                .strip_prefix(" [suite]")
+                .ok_or_else(|| format!("expected a suite verdict for {id}"))?,
+            Cohort::Generated(_) => tags,
+        };
+        if !tags.is_empty() {
+            let label = tags
+                .strip_prefix(" [")
+                .and_then(|s| s.strip_suffix(']'))
+                .ok_or_else(|| format!("malformed verdict {id}"))?;
+            let verification = label.strip_prefix("verify ");
+            if crate::toolchain::CATALOG
+                .get(verification.unwrap_or(label))
+                .is_none()
+            {
+                return Err(format!("unexpected host in {id}"));
+            }
+            if verification.is_some() {
+                if !matches!(cohort, Cohort::Authored) {
+                    return Err(format!("unexpected comparison in {id}"));
+                }
+                comparisons.insert(name);
+                continue;
             }
         }
+        has_success |= name.starts_with("00_success/");
+        programs.insert(match cohort {
+            Cohort::Authored => name,
+            Cohort::Generated(_) => name.rsplit('/').next().unwrap_or_default(),
+        });
     }
     if !has_success {
         return Err(format!(
@@ -106,6 +129,9 @@ pub(super) fn selection(log: &str, cohort: Cohort) -> Result<String, String> {
         ));
     }
     match cohort {
+        Cohort::Authored if !comparisons.is_subset(&programs) => {
+            return Err("missing golden body verdict for comparison".into());
+        }
         Cohort::Authored if !programs.is_subset(&sources) => {
             return Err("missing golden source verdict".into());
         }

@@ -1,5 +1,4 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vitepress'
@@ -55,16 +54,10 @@ export function assertHistoryFixture(fixture) {
 
 export async function buildHistoryFixture() {
   const fixture = historyFixture()
-  fixture.blogPages.set('blog/fixture.html', fixture.blogPages.get('blog/fixture.html')
-    + `<a href="https://github.com/jdevuyst/kio/blob/${fixture.between}/docs/guides/related.md">untagged revision</a>`)
-  // Vite resolves pages through real paths. A symlink in the site root
-  // otherwise leaves the rendered route outside its sidebar prefix.
-  const websiteDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'website-history-site.'))
-  const cleanup = () => {
-    fixture.cleanup()
-    fs.rmSync(websiteDir, { recursive: true, force: true })
-  }
   try {
+    const { websiteDir } = fixture
+    fixture.blogPages.set('blog/fixture.html', fixture.blogPages.get('blog/fixture.html')
+      + `<a href="https://github.com/jdevuyst/kio/blob/${fixture.between}/docs/guides/related.md">untagged revision</a>`)
     const write = (relative, contents) => {
       const file = path.join(websiteDir, relative)
       fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -102,9 +95,9 @@ export async function buildHistoryFixture() {
     write('blog/fixture.md', '---\nsidebar: false\n---\n\n<KiodocPage page="blog/fixture" />\n')
     await generateKiodocHtml({ websiteDir, pages: kiodocHtml, sources })
     await build(websiteDir)
-    return { ...fixture, ...history, websiteDir, dist: path.join(websiteDir, '.vitepress/dist'), cleanup }
+    return { ...fixture, ...history, dist: path.join(websiteDir, '.vitepress/dist') }
   } catch (error) {
-    cleanup()
+    fixture.cleanup()
     throw error
   }
 }

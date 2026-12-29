@@ -191,6 +191,19 @@ export async function smokeRepl(page, origin) {
     if (new URL(request.url()).pathname === siteBase + 'wasm/kio_repl_wasm_bg.wasm') wasmRequests++
   })
   await openBuiltPage(page, origin + siteBase)
+  const viewport = page.viewportSize()
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 720 })
+    const clearance = await page.evaluate(async () => {
+      await document.fonts.ready
+      const cards = [...document.querySelectorAll('.home-band .capability')]
+      const cue = document.querySelector('.home-scroll-cue')
+      if (!cards.length || !cue) return null
+      return cue.getBoundingClientRect().top - Math.max(...cards.map(card => card.getBoundingClientRect().bottom))
+    })
+    assert.ok(clearance !== null && clearance >= 0, `scroll button must clear the feature cards at ${width}px`)
+  }
+  await page.setViewportSize(viewport)
   // Scrolling near the lazy REPL replaces its launch button; this link stays mounted.
   await page.locator('a.secondary-link[href="#repl"]').click()
   await page.waitForFunction(() => document.querySelector('.repl-fallback') || document.querySelector('.repl-status[data-state="ready"]'))

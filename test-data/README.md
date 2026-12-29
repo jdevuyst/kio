@@ -26,11 +26,11 @@ judge the result.
 1. **Find the case.** The launcher scans the suite directory for a regular
    `expected.exit` file. Its parent is the case directory. The path relative
    to the suite becomes the case name. The scan skips directory symlinks.
-   If it finds a `run.*` or `expected.*` file, `case.txt` or a `workdir/`
+   If it finds a `run.*` or `expected.*` file, `COMPARE_KIO_PRIME`, `case.txt` or a `workdir/`
    outside any case, it reports the missing `expected.exit` before sampling.
    In a golden, the bucket (`00_success` here) also tells you which exit
    status to expect.
-2. **Choose the operation.** Exactly one `run.*` file selects it. This
+2. **Choose the operation.** This
    example has `run.args`, so the launcher builds the package in `workdir/`
    and passes `--protocol testapi-print` to a host runner. Other modes include checking
    a package once and running a custom script. See the
@@ -52,14 +52,15 @@ from the repository root.
 
 ```sh
 kio-ci test list goldens
-kio-ci test preview goldens/00_success/exec_hello_world/full --impls=js
-kio-ci test run goldens/00_success/exec_hello_world/full --impls=js
+kio-ci test preview goldens/00_success/exec_hello_world --impls=js --also-lint --compare-kio-prime
+kio-ci test run goldens/00_success/exec_hello_world --impls=js --also-lint --compare-kio-prime
 ```
 
-Here `/full` requests the case and its source checks. The preview shows
-two entries. The first builds and runs the JavaScript with QuickJS and
-compares direct compilation with compilation through Kio′. The second
-checks formatting, dependencies and the `IS_KIO_PRIME` claim.
+The program runs under QuickJS. `--compare-kio-prime` also compares the
+generated JavaScript from both compilation routes. `--also-lint` adds a
+separate `[lint]` result for the example’s formatting, dependencies and
+Kio′ marker. Use `--lint-only` without a host selection to repeat just
+the lint checks, including compiler warnings.
 
 The [emission](#emission-case-layout-test-dataemissions),
 [POC](#poc-case-layout-test-datapoc), [castle](#castle-case-layout-test-datacastles),
@@ -87,6 +88,9 @@ for `baseline/js/es2020` unchanged.
   qualify for `DYN_LOAD_PRIME`, even if other entries can run. `cache-isolation`
   supplies one program for checking where the host runners write their caches.
   `rust-output` lists the programs built twice to compare the generated Rust.
+  `compare-kio-prime` selects law examples for the suite’s additional
+  [compiler comparisons](#compare-compilation-routes) and the JavaScript
+  compile sweep.
 - [baseline-witnesses.tsv](meta/baseline-witnesses.tsv) selects an
   [emission case](#emission-case-layout-test-dataemissions) for each backend
   and language generation.
@@ -173,7 +177,7 @@ Each case is a directory containing:
   `repo-lint/golden-reference-deps` checks that cases use the shared
   library instead of placing copies or symlinks in their own sources.
   `repo-lint/dep-materialization` checks the committed dependencies.
-- Exactly one of:
+- Choose one execution file. A [comparison](#compare-compilation-routes) can stand alone.
   - `run.args` — standard harness-owned execution. The launcher
     runs in `workdir/`, discharges `equiv` blocks with `"$KIO_BIN" test`
     unless the case carries `IS_KIO_PRIME`, then builds with
@@ -195,12 +199,9 @@ Each case is a directory containing:
     comments, shell operators, globs, and variable expansion are not
     supported. Empty, blank, and whitespace-only `run.args` files mean
     the default runner invocation.
-  - `run.test-only` — a library (no `main`): the harness-owned path minus
-    the runner. The launcher runs in `workdir/`, discharges `equiv`
-    blocks with `"$KIO_BIN" test` (unless `IS_KIO_PRIME`) and builds with
-    `"$KIO_BIN" build "$KIO_TARGET"`, but invokes no `$KIO_RUNNER` —
-    nothing is executed. For a case whose subject is `kio test` + codegen
-    validation, with no program to run.
+  - `run.test-only` — leave this file empty to check a library’s laws.
+    CI runs `kio test` once in `workdir/` and compares the report with
+    `expected.stdout`. No build target or host runner is needed.
   - `run.check-only` — an empty golden execution file. The harness runs
     `kio check` in `workdir/` once per selected case and compiler binary,
     with the authored sources and the ordinary exit, output and warning
@@ -230,12 +231,14 @@ Each case is a directory containing:
     manifest and only when the invocation has no explicit split or `=`
     `--package-name`; other scripts supply their ordered `--package-name` /
     optional plain `--artifact-namespace` descriptors to that same handle. Its
-    `PATH` is
-    prefixed with harness-local proxies for `kio`, `kio-prime`, `cargo`,
-    `rustc`, `go`, `javac`, `swiftc`, and `ghc`: compiler-producing commands
-    enter the shared compiler resource without reacquiring the case's work
-    slot or the optional capacity-one `cargo` resource, while cheap Kio
-    management commands and non-compiling `go` commands pass through directly.
+    `PATH` starts with proxies for Kio and the selected
+    [host compilers and build tools](../ci/src/proxy/host.rs).
+    A build and its child compilers share one compiler permit. Cheap
+    queries such as `swift --version` run directly.
+    When a script calls a compiler through a library, use
+    `"$KIO_CASE_TOOL" compiler node inspect.cjs` for that invocation.
+    Ordinary Node programs need no prefix. Use `$KIO_CASE_TSC` to locate
+    the TypeScript library relative to the selected compiler.
     Scripts use `$KIO_BIN` for the configured implementation. A script
     invoking `kio-prime` uses the [selected companion](../ci/README.md#run-a-host-example). The
     script must preserve the inherited `PATH` prefix and invoke those tools by
@@ -343,7 +346,7 @@ actual subject.
 
 ### Where case commentary goes
 
-Put the reason for a case in `case.txt` next to its `run.*` file. Explain
+Put the reason for a case in `case.txt` at the root of the case. Explain
 what could go wrong and why the expected result catches it. Include an
 issue or spec reference when useful. A short paragraph is usually enough.
 Omit the file when the purpose is already obvious. Contributed cases use
@@ -353,7 +356,7 @@ Keep required headers such as `# ROUTING:` and `# SUBJECT:` in `run.sh`,
 along with comments that explain individual commands. The runner executes
 the whole script. It never infers a simpler execution mode from its contents.
 Keep explanations when switching modes and remove the previous execution
-file. The harness rejects missing, misspelled and conflicting `run.*` files.
+file. The harness rejects misspelled or conflicting `run.*` files.
 
 Per-case `*.kio` files carry **only program-local notes**, and only where the WHY is non-obvious. Don't restate a standard `run.args` case's harness mechanics in the source. Default to no comments in `*.kio` if the code speaks for itself.
 
@@ -361,7 +364,8 @@ Per-case `*.kio` files carry **only program-local notes**, and only where the WH
 
 ### Invoking cases
 
-The single `run.*` file selects the execution mode. The launcher runs
+Use one `run.*` file unless the case only
+[compares compilation routes](#compare-compilation-routes). The launcher runs
 the complete contents of a custom `run.sh` with embedded Brush in a
 private copy of the case. Keep temporary files there. Inspect failures
 with `--keep-failed`. The runner compares stdout, stderr and exit status
@@ -371,6 +375,32 @@ files describe the script's observable result as a whole. Do not add
 phase-scoped `build.*` / `run.*` files; if a phase-specific assertion
 matters, encode it in the script and keep the oracle at the aggregate
 stdout/stderr/exit level.
+
+### Compare compilation routes
+
+Kio can generate a host package directly or first translate the input to
+Kio′ and compile that package for the same target. If the files must match
+for a regression to pass, put an empty `COMPARE_KIO_PRIME` file at the
+root of the golden case. Both builds must succeed and the output trees
+must agree byte for byte. Set `expected.exit` to `0`. Put one package file
+at the top of `workdir/` and declare at least one host target.
+
+Use the marker alone when the comparison is the test. Record the
+`kio test` report in `expected.stdout` for surface Kio. For a standalone
+`IS_KIO_PRIME` comparison, leave `expected.stdout` empty and use
+`expected.stderr.ignore`. Add the marker alongside `run.args` when the
+program must also run. In that case, record the program’s output.
+For example, [the callback case](goldens/00_success/exec_renamed_callback_binders/)
+can print the right answer even if the two routes disagree about the
+callback’s arguments.
+
+The golden suite also compares other eligible packages. It reuses selected
+law tests listed in [the compiler input list](meta/goldens.toml). For
+those tests, `goldens/00_success/NAME` checks just the laws unless you
+request `--compare-kio-prime`. The JavaScript compile sweep
+(`golden-compile/NAME`) also builds the applicable packages. A claim about one backend’s public interface or
+the specific contents of a generated file belongs in the
+[emission corpus](emissions/README.md).
 
 ## Emission case layout (`test-data/emissions/`)
 
@@ -408,7 +438,7 @@ Cases live at `test-data/poc/<topic>/` (flat layout — no exit-code buckets, si
 
 Use `kio-ci test run poc/macros --impls=js` for a focused run of
 one library and its demo. A buildable root package also participates
-in the Kio′ comparison independently of the custom script. Use `poc/macros/source` to check only the sources.
+in the Kio′ comparison independently of the custom script. Use `poc/macros --lint-only` to lint the package without running the script.
 
 ## Castle case layout (`test-data/castles/`)
 

@@ -227,8 +227,8 @@ tests, the smoke package and a sample of `golden-compile`. The scheduler
 tests cover cancellation of a Windows job and its descendants.
 
 Both platforms draw up to 100 cases from `00_success` before checking
-which ones apply. Compiler-only cases run `kio check` or their declared
-script through Brush. For the remaining cases, the runner skips those
+which ones apply. Compiler-only cases run `kio check`, `kio test` or
+their declared script through Brush. For the remaining cases, the runner skips those
 that need a host script (`NeedsHostScript`) or lack a JavaScript target
 (`TargetAbsent`). It builds JavaScript for the rest, running `kio test`
 first where applicable. The sweep never executes generated JavaScript.
@@ -540,16 +540,32 @@ ci/target/debug/kio-ci test run goldens --impls=js --sample-cases=2 --case-seed=
 ```
 
 `--sample-cases` alone sets a limit of 100 per bucket.
-`--case-coverage=goldens:2` sets a limit just for this suite. A case
-that only supports other hosts is listed as excluded. Every fixture
-keeps its source checks, even outside the sample. These check formatting,
-dependency trees, the Kio′ marker and compiler warnings where applicable.
+`--case-coverage=goldens:2` selects up to two cases per bucket. The
+`kio-prime` and `dyn-load-prime` suites inherit this limit unless you set
+their limits separately. A case that only supports other hosts is listed
+as excluded. The suite lints every case, including those outside the
+sample. Lint checks formatting, dependency copies, the `IS_KIO_PRIME`
+marker and compiler warnings where applicable. It may run `kio check` to
+collect warnings.
 
-Use `goldens/BUCKET/CASE` to run a single program. Append `/source` to
-check its sources alone or `/full` to repeat the suite checks for that
-case. For example, `goldens/00_success/exec_smoke/full` also compares the
-direct JavaScript build with the output compiled through Kio′ when
-run with `--impls=js`. A script can exercise a different package,
+Use the case name to run its required checks. For example, the first
+command below tests that the program prints `hello`. The second also lints
+the example. The third just lints it and needs no host runner.
+
+```sh
+kio-ci test run goldens/00_success/exec_hello_world --impls=js
+kio-ci test run goldens/00_success/exec_hello_world --impls=js --also-lint
+kio-ci test run goldens/00_success/exec_hello_world --lint-only
+```
+
+Add `--compare-kio-prime` to compare the generated files from direct
+compilation with those from compiling through Kio′. In `goldens` and
+`kio-prime`, [`COMPARE_KIO_PRIME`](../test-data/README.md#compare-compilation-routes)
+requires the comparison even for a named case. It runs once per selected
+host even if you also pass the flag. The JavaScript compile sweep and
+the dynamic loader have separate checks.
+
+A script can exercise a different package,
 and a failed test can still leave a buildable package. The suite
 checks the original package when it has a matching target and reports
 why a comparison was skipped. Direct and dynamic Kio′ suites are separate.
@@ -566,12 +582,11 @@ Setting only `KIO_PRIME_BIN` selects that frontend for Kio′ checks and
 leaves `kio` on the automatic build path. A missing companion for a custom
 `KIO_BIN` fails when needed, even if another `kio-prime` is on `PATH`.
 
-A library marked `run.test-only`
-needs no host runner. For example, this command runs its package tests
-and builds the JavaScript output.
+A library marked `run.test-only` needs no build target. This command
+checks the laws once and compares the report with `expected.stdout`.
 
 ```sh
-ci/target/debug/kio-ci test run goldens/00_success/test_equiv_reduces --impls=js
+ci/target/debug/kio-ci test run contrib/example-1
 ```
 
 For a `run.args` case that expects a compiler error, the check stops at
@@ -634,8 +649,8 @@ only castles in a request that also selects `golden-compile`.
 Every castle in the group gets a source check, including those outside
 the sample. This refreshes dependencies, checks formatting, compares
 regenerated dependency trees with Git and verifies `IS_KIO_PRIME` with
-the independent Kio′ parser. To repeat just the source checks for
-one castle, use `kio-ci test run castles/edit_distance_audit/source`.
+the independent Kio′ parser. To lint just
+one castle, use `kio-ci test run castles/edit_distance_audit --lint-only`.
 The runner verifies the diagnostics for each original
 package, even outside the sample. For emitted Kio′ it checks only
 operational warnings. A source-only run needs the full compiler. It does
@@ -653,7 +668,7 @@ can compare ordinary and checked builds of the same package in one case.
 Use `kio-ci test run emissions --case-coverage=emissions:sample --case-seed=review`
 to run one script per available backend. Use `--impls=js,ts` to select
 just those two buckets. All cases in the selected buckets still get
-format and warning checks. Append `/source` to a case name to repeat
+format and warning checks. Use `--lint-only` with a case name to repeat
 just those checks. Omit the case limit to run every script.
 
 ### Check a generation baseline
@@ -686,8 +701,8 @@ including the demo.
 
 Use `poc` to run all the examples. To sample two, use
 `kio-ci test run poc --case-coverage=poc:2 --case-seed=review --impls=js`.
-Every package still gets its source checks. To repeat only those checks
-for one package, use `kio-ci test run poc/option/source`.
+The suite still lints every package. To lint one package without running
+its demo, use `kio-ci test run poc/option --lint-only`.
 
 ## Check contributed examples
 
@@ -696,7 +711,7 @@ For contributions already reviewed and merged into the repository, try
 ```sh
 ci/target/debug/kio-ci test preview contrib --all-cases --pinned-impls --all-impls
 ci/target/debug/kio-ci test run contrib/example-0 --impls=js
-ci/target/debug/kio-ci test run contrib/example-1 --impls=ts
+ci/target/debug/kio-ci test run contrib/example-1
 ```
 
 The runner validates the file layout of every contribution before
@@ -704,12 +719,13 @@ selecting cases. The default sample includes up to ten cases, plus any
 `KNOWN_FAILING` reproducers outside the draw. Set `--case-coverage=contrib:3`
 to sample three. An exact name runs only that case.
 
-Programs, libraries and custom scripts use the upper test environment
-for each chosen backend. Libraries must include an `equiv` law and have
-empty expected output. Every ordinary case retains formatting, Kio′
+Programs and host scripts use the upper test environment for each
+chosen backend. A library must include at least one `equiv` law and
+record the expected `kio test` report. Every ordinary case retains formatting, Kio′
 marker and warning checks. A reproducer skips those checks and must
-still fail. If it passes on a selected backend, remove the stale marker
-after verifying the fix.
+still fail. For a library reproducer, `kio test` itself must fail. An
+outdated `expected.stdout` after a successful test is an error in the
+case. When the bug is fixed, remove the stale marker.
 
 Custom scripts run in Brush with a private copy of the case. They can
 run arbitrary commands. For pull requests, use the maintainer approval
@@ -982,7 +998,8 @@ build, `auto` reserves 10% of system memory and budgets 5 GiB per job,
 allowing at least one job. It requests one under pressure, as does `low`.
 An existing `CARGO_BUILD_JOBS` or inherited jobserver takes precedence.
 
-The Java runner can use Serial GC for `javac` on HotSpot. In `auto`
+The Java runner can use Serial GC for `javac` on HotSpot. This setting
+does not apply to compilers invoked directly by host scripts. In `auto`
 mode it requests this under pressure or with at most 10% free. It leaves the
 program's runtime JVM alone. Existing JVM options or an unrecognized JDK
 keep the compiler settings unchanged. Check the reported choice in
@@ -1110,8 +1127,9 @@ done. The estimate disappears if a job runs longer than its previous
 range, a check fails or a retry becomes necessary. Counts and elapsed
 time remain available on a first run and with `--no-history`.
 
-To review an estimate, open the completed run's JSON file under
-`scratchpad/ci/<machine>/scheduling/`. In `observations`, compare
+If the runner saved the estimate, open the completed run's JSON file
+under `scratchpad/ci/<machine>/scheduling/`. A failure to save history
+doesn't change the test result. In `observations`, compare
 `elapsed_ms` with the first and last predicted finish windows. All
 times start at dispatch, after compiler preparation. With only one
 prediction, only `first` is populated. A steady countdown leaves

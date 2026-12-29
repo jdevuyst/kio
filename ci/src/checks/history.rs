@@ -14,7 +14,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const LIMIT: u64 = 2 * 1024 * 1024;
+// Each check can contribute both a service time and a resource record.
+// Allow 32,768 such pairs at full integer widths while bounding each read.
+const LIMIT: u64 = 8 * 1024 * 1024;
 const LIFETIME: Duration = Duration::from_secs(30 * 86400);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,6 +392,78 @@ mod tests {
     }
 
     #[test]
+    fn broad_run_keeps_service_times_and_resources_for_the_whole_matrix() {
+        let fixture = Fixture::new();
+        let store = &fixture.0;
+        let now = Duration::from_secs(1);
+        let jobs = 32_768;
+        let mut times = Timings::new();
+        let mut summary = Observations::default();
+        for offset in 0..jobs {
+            let key = u64::MAX - offset;
+            times.insert(key, 3_000_000 + offset);
+            summary.jobs.insert(
+                key,
+                Resources {
+                    occupied_us: 4_000_000 + offset,
+                    queue_us: 1_000_000,
+                    peak_bytes: Some(1 << 30),
+                    samples: 4,
+                },
+            );
+        }
+        store.publish(now, Scope::Broad, times, summary).unwrap();
+        let mut loaded = 0;
+        store
+            .visit(now, false, |times, summary| {
+                assert_eq!(times.len(), jobs as usize);
+                assert_eq!(summary.jobs.len(), times.len());
+                for (key, time) in times {
+                    let job = summary.jobs[&key];
+                    assert_eq!(time, 3_000_000 + (u64::MAX - key));
+                    assert_eq!(job.occupied_us, time + job.queue_us);
+                    assert_eq!(job.peak_bytes, Some(1 << 30));
+                    assert_eq!(job.samples, 4);
+                }
+                loaded += 1;
+            })
+            .unwrap();
+        assert_eq!(loaded, 1);
+    }
+
+    #[test]
+    fn history_size_limit_includes_the_last_byte_and_protects_larger_files() {
+        let fixture = Fixture::new();
+        let store = &fixture.0;
+        let now = Duration::from_secs(1);
+        store
+            .publish(
+                now,
+                Scope::Broad,
+                Timings::from([(7, 23)]),
+                Observations::default(),
+            )
+            .unwrap();
+        let path = store.0.read_dir().unwrap().next().unwrap().unwrap().path();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.resize(LIMIT as usize, b' ');
+        fs::write(&path, &bytes).unwrap();
+        let mut seen = Vec::new();
+        store
+            .visit(now, false, |times, _| seen.extend(times))
+            .unwrap();
+        assert_eq!(seen, [(7, 23)]);
+
+        // Trailing spaces keep the same record valid JSON on both sides of the limit.
+        bytes.push(b' ');
+        fs::write(&path, &bytes).unwrap();
+        store.visit(now, false, |_, _| panic!("oversized")).unwrap();
+        let stale = now + LIFETIME + Duration::from_secs(1);
+        store.visit(stale, true, |_, _| panic!("expired")).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
     fn only_retire_owned_complete_runs_with_separate_quotas() {
         let fixture = Fixture::new();
         let store = &fixture.0;
@@ -422,11 +496,6 @@ mod tests {
         fs::write(&bad, "not JSON").unwrap();
         let future = store.0.join("00000000000000000006-3-broad.json");
         fs::write(&future, r#"{"format":"other"}"#).unwrap();
-        let large = store.0.join("00000000000000000007-3-broad.json");
-        File::create_new(&large)
-            .unwrap()
-            .set_len(LIMIT + 1)
-            .unwrap();
         let pending = bad.with_extension("tmp");
         fs::write(&pending, "unfinished").unwrap();
         let note = store.0.join("notes.md");
@@ -440,7 +509,7 @@ mod tests {
         assert!(sample.exists());
         store.visit(stale, true, |_, _| panic!("expired")).unwrap();
         assert!(!sample.exists());
-        for file in [other, bad, future, large, pending, note] {
+        for file in [other, bad, future, pending, note] {
             assert!(file.exists())
         }
         #[cfg(unix)]

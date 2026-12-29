@@ -30,12 +30,16 @@ Report any manual override and its reason.
 - To reproduce a portability build, [compile a named success case](../../topics/ci-development.md#compile-a-named-success-case).
   Check whether the original job also ran a host or a case script.
 - To repeat a [castle check](../../topics/ci-development.md#exercise-castle-programs),
-  use `castles/NAME` for the program or `castles/NAME/source` to recheck
+  use `castles/NAME` for the program or `castles/NAME --lint-only` to recheck
   its sources without building for a host.
 - For [emissions](../../../ci/README.md#check-generated-host-code), run
   `emissions/BACKEND/NAME` with the corresponding backend. Use `poc/NAME`
   for a [library and its demo](../../../ci/README.md#check-proof-of-concept-packages).
-  In either suite, `/source` alone omits the executable checks.
+  In either suite, `--lint-only` omits the executable checks.
+- A named golden runs its required checks. Add `--also-lint` to lint the
+  example too. Use `--compare-kio-prime` to compare both compilation routes
+  for a buildable package. For [changed goldens](../../topics/local-ci.md),
+  cover every applicable host and verifier.
 - For the usual integrated gate, use `kio-ci test run` with local discovery and one
   backend per case. Reproduce hosted Linux coverage with `--profile=linux-ci`. Check the implementations actually drawn. Exercise affected
   backends explicitly and fill in missing case/backend pairs. Keep case scope,

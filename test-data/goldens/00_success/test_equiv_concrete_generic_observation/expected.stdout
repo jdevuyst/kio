@@ -1,0 +1,8 @@
+  pass equiv `unit_instantiation` in main
+  pass equiv `product_instantiation` in main
+  pass equiv `unit_observation` in main
+  pass equiv `product_observation` in main
+  pass equiv `unit` in main
+  pass equiv `product` in main
+
+result: 6/6 equiv blocks passed

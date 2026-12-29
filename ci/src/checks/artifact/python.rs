@@ -53,7 +53,12 @@ impl Stubs {
             return Err(format!("no declaration shard in {}", package.display()));
         }
         inputs[1..].sort();
-        let config = root.join("out/pyrightconfig.json");
+        // Round trips emit into a private target directory. Keep the
+        // checker configuration outside both trees being compared.
+        let out = root.join("out");
+        fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+        super::validate_tree(root, &out)?;
+        let config = out.join("pyrightconfig.json");
         let settings = serde_json::json!({
             "typeCheckingMode":"strict",
             "pythonVersion":format!("{major}.{minor}"),

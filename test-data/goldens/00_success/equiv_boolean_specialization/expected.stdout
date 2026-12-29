@@ -1,0 +1,6 @@
+  pass equiv `and_skips` in main
+  pass equiv `or_skips` in main
+  pass equiv `and_value` in main
+  pass equiv `or_value` in main
+
+result: 4/4 equiv blocks passed

@@ -194,7 +194,7 @@ fn verify(suite: &str, names: &BTreeSet<String>, log: &str) -> Result<(), String
     for name in names {
         pending.insert(format!("{suite}/{name}"));
         if suite == "poc" {
-            pending.insert(format!("{suite}/{name}/source"));
+            pending.insert(format!("{suite}/{name} [lint]"));
         }
     }
     for line in log.lines() {
@@ -265,7 +265,12 @@ mod tests {
         assert!(verify("goldens", &names, &valid.replace("PASS", "FAIL")).is_err());
         let pocs = valid.replace("goldens", "poc");
         assert!(verify("poc", &names, &pocs).is_err());
-        let complete = format!("{pocs}{}", pocs.replace(": ok", "/source: ok"));
+        let complete = format!("{pocs}{}", pocs.replace(": ok", " [lint]: ok"));
         assert!(verify("poc", &names, &complete).is_ok());
+        assert!(verify("poc", &names, &complete.replace(" [lint]", " [suite]")).is_err());
+        for tag in [" [lint]", " [suite]", " [verify js]"] {
+            let wrong = valid.replace("goldens/a:", &format!("goldens/a{tag}:"));
+            assert!(verify("goldens", &names, &wrong).is_err(), "{wrong}");
+        }
     }
 }

@@ -12,10 +12,9 @@
 use std::env;
 use std::process;
 
-use kio_lang::{diagnostic, documentation_help};
+use kio_lang::help;
 
 mod explain;
-mod help;
 mod manual;
 
 fn main() {

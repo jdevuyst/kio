@@ -1,6 +1,112 @@
 use super::*;
 
 #[test]
+fn lsp_protocol_import_completion_checks_the_resulting_local_binding() {
+    let dir = TempDir::new("completion-import-bindings");
+    dir.write_pkg_root_package();
+    dir.write(
+        "src/pkg/api.kio",
+        r#"mod pkg/api;
+import __comptime__;
+pub fn foo(x: .) -> . { x }
+pub fn bar(x: ., _y: .) -> . { x }
+pub type { Left: .; Right: .; }
+pub lit one = 1;
+pub lit two = 2;
+pure fn implementation(_ct: __Comptime__, value: __Checked_term__) -> __Checked_term__ { value }
+pub macro expand : . -> . { impl implementation }
+pub macro other : . -> . { impl implementation }
+pub op + _ { impl foo }
+pub op _ + _ { impl bar }
+pub op _ % __ { impl bar }
+pub op_macro ! _ { impl expand }
+pub op_var [* *] { foldr1 bar foo }
+pub op_var [# #] { foldr1 bar foo }
+"#,
+    );
+    let initial = "mod pkg/main; import pkg/api {fn foo}";
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", initial));
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &uri, initial);
+    let mut version = 1;
+    // The bars delimit the selector subject. Only that span may change.
+    let cases: &[(&str, &[&str])] = &[
+        ("import pkg/api {fn |foo|; fn bar}", &["foo"]),
+        ("import pkg/api {fn |foo|; fn bar as mine}", &["bar", "foo"]),
+        ("import pkg/api {fn |foo|; fn foo as bar}", &["foo"]),
+        ("import pkg/api {fn bar; fn |foo|}", &["foo"]),
+        ("import pkg/api {fn bar; fn |foo| as mine}", &["bar", "foo"]),
+        (
+            "import pkg/api {fn |foo|} import pkg/api {fn bar}",
+            &["foo"],
+        ),
+        (
+            "import pkg/api {fn bar} import pkg/api {fn |foo|}",
+            &["foo"],
+        ),
+        ("import pkg/api {fn |missing|} fn bar() { () }", &["foo"]),
+        (
+            "import pkg/api {fn |foo|} fn user(bar: .) { bar }",
+            &["bar", "foo"],
+        ),
+        ("import pkg/api {fn |foo|} import pkg/api as bar;", &["foo"]),
+        ("import pkg/api {type |Left|; type Right}", &["Left"]),
+        ("import pkg/api {lit |one|} fn two() { () }", &["one"]),
+        (
+            "import pkg/api {macro |expand|} fn other() { () }",
+            &["expand"],
+        ),
+        (
+            "import pkg/api {op |_ + _|} fn pair(x: ., _y: .) -> . { x } op _ % _ { impl pair }",
+            &["+ _", "_ + _"],
+        ),
+        ("import pkg/api {op |_ + _| as _ ~ _; op _ + _}", &["_ + _"]),
+        ("import pkg/api {op_var |[* *]|; op_var [# #]}", &["[* *]"]),
+        (
+            "import pkg/api {op_var |[* *]| as [@ @]; op_var [* *]}",
+            &["[# #]", "[* *]"],
+        ),
+        (
+            "import pkg/api {op_macro |! _|} fn id(x: .) -> . { x } op ! _ { impl id }",
+            &[],
+        ),
+        ("import pkg/api {fn |foo| as mine; fn bar as mine}", &[]),
+    ];
+    for &(marked, expected) in cases {
+        let (before, rest) = marked.split_once('|').unwrap();
+        let (subject, after) = rest.split_once('|').unwrap();
+        let prefix = format!("mod pkg/main; {before}");
+        let source = format!("{prefix}{subject}{after}");
+        version += 1;
+        send_full_text_change(&mut lsp, &uri, version, &source);
+        let (line, character) = source_position(&source, prefix.len());
+        let result = send_completion(&mut lsp, &uri, line, character);
+        assert_eq!(result["isIncomplete"], false, "{marked}: {result}");
+        assert_eq!(completion_labels(&result), expected, "{marked}: {result}");
+        for item in result["items"].as_array().unwrap() {
+            let label = item["label"].as_str().unwrap();
+            let applied = apply_lsp_text_edits(&source, std::slice::from_ref(&item["textEdit"]));
+            assert_eq!(applied, format!("{prefix}{label}{after}"), "{marked}");
+            if applied != source {
+                version += 1;
+                send_full_text_change(&mut lsp, &uri, version, &applied);
+                let published = wait_for_publish_version(&mut lsp, &uri, i64::from(version));
+                assert!(
+                    !published["diagnostics"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|d| d["severity"] == 1),
+                    "{applied}: {published}"
+                );
+            }
+        }
+    }
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
 fn lsp_protocol_completion_argument_slot_follows_its_delimiter() {
     let dir = TempDir::new("completion-public-call-head");
     dir.write_pkg_root_package();

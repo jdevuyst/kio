@@ -2,7 +2,7 @@
 use super::{Task, Verdict};
 use crate::presentation::{Progress, plain, span};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{self, IsTerminal},
     sync::mpsc::{Receiver, RecvTimeoutError},
     time::{Duration, Instant},
@@ -509,29 +509,25 @@ impl<'a> Results<'a> {
             print_command(replay.iter().map(String::as_str));
         } else {
             eprintln!("Rerun failed checks with the same tools:");
-            let mut groups = BTreeMap::<Vec<String>, Vec<&str>>::new();
-            for id in failures {
-                let (name, flags) = match &plan[id] {
-                    Task::Case(job) => {
-                        let mut flags = job.retry_options();
-                        if job.uses_runner_cache() {
-                            flags.extend(
-                                replay
-                                    .iter()
-                                    .filter(|arg| arg.starts_with("--cache-base="))
-                                    .cloned(),
-                            );
-                        }
-                        (job.case_name(id), flags)
+            let retries = failures.into_iter().map(|id| match &plan[id] {
+                Task::Case(job) => {
+                    let mut flags = job.retry_options(replay);
+                    if job.uses_runner_cache() {
+                        flags.extend(
+                            replay
+                                .iter()
+                                .filter(|arg| arg.starts_with("--cache-base="))
+                                .cloned(),
+                        );
                     }
-                    Task::Repository(super::Operation::FormatComments(batch)) => {
-                        (id, batch.retry_options())
-                    }
-                    Task::Repository(_) => (id, Vec::new()),
-                };
-                groups.entry(flags).or_default().push(name);
-            }
-            for (flags, ids) in groups {
+                    (job.case_name(id), flags)
+                }
+                Task::Repository(super::Operation::FormatComments(batch)) => {
+                    (id, batch.retry_options())
+                }
+                Task::Repository(_) => (id, Vec::new()),
+            });
+            for (flags, ids) in retry_groups(retries) {
                 let settings = replay.iter().map(String::as_str).filter(|s| {
                     matches!(
                         *s,
@@ -553,6 +549,34 @@ impl<'a> Results<'a> {
         }
         Ok(1)
     }
+}
+
+// A failed host job can already repeat the source check, even though
+// its tool selection puts it in a different command from lint jobs.
+fn retry_groups<'a>(
+    retries: impl IntoIterator<Item = (&'a str, Vec<String>)>,
+) -> BTreeMap<Vec<String>, BTreeSet<&'a str>> {
+    let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut covered = BTreeSet::new();
+    for (name, flags) in retries {
+        if !flags.iter().any(|flag| flag == "--lint-only")
+            && (flags.iter().any(|flag| flag == "--also-lint")
+                || name
+                    .split_once('/')
+                    .and_then(|(suite, _)| super::selection::Suite::named(suite))
+                    .is_some_and(|suite| suite.source_checks() && !suite.golden()))
+        {
+            covered.insert(name);
+        }
+        groups.entry(flags).or_default().insert(name);
+    }
+    groups.retain(|flags, names| {
+        if flags.iter().any(|flag| flag == "--lint-only") {
+            names.retain(|name| !covered.contains(name));
+        }
+        !names.is_empty()
+    });
+    groups
 }
 
 fn print_command<'a>(args: impl Iterator<Item = &'a str>) {
@@ -580,6 +604,49 @@ fn quote(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_failures_keep_exact_retries_across_tool_selections() {
+        let sources = vec!["--lint-only".to_owned()];
+        let js = vec![
+            "--impls=js".to_owned(),
+            "--also-lint".to_owned(),
+            "--compare-kio-prime".to_owned(),
+        ];
+        let ts = vec!["--impls=ts".to_owned(), "--impl-version=upper".to_owned()];
+        let retries = [
+            ("goldens/a", sources.clone()),
+            ("goldens/a", js.clone()),
+            ("goldens/a", js.clone()),
+            ("goldens/a", ts.clone()),
+            ("goldens/source", sources.clone()),
+            ("goldens/full", js.clone()),
+            ("poc/b", ts.clone()),
+            ("poc/b", sources.clone()),
+            ("repo-lint", Vec::new()),
+        ];
+        let expected = BTreeMap::from([
+            (js, BTreeSet::from(["goldens/a", "goldens/full"])),
+            (ts, BTreeSet::from(["goldens/a", "poc/b"])),
+            (sources, BTreeSet::from(["goldens/source"])),
+            (Vec::new(), BTreeSet::from(["repo-lint"])),
+        ]);
+        assert_eq!(retry_groups(retries.clone()), expected);
+        assert_eq!(retry_groups(retries.into_iter().rev()), expected);
+    }
+
+    #[test]
+    fn a_source_failure_is_only_covered_by_a_retry_that_checks_sources() {
+        let source = ("goldens/a", vec!["--lint-only".to_owned()]);
+        let compare = ("goldens/a", vec!["--compare-kio-prime".to_owned()]);
+        assert_eq!(retry_groups([source.clone(), compare]).len(), 2);
+        let checked = ("goldens/a", vec!["--also-lint".to_owned()]);
+        let groups = retry_groups([source, checked.clone()]);
+        assert_eq!(
+            groups,
+            BTreeMap::from([(checked.1, BTreeSet::from([checked.0]))])
+        );
+    }
 
     #[test]
     fn estimate_tracks_the_slow_tail_and_disappears_after_an_overrun() {

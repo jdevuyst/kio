@@ -20,6 +20,9 @@ pub enum Targets {
 }
 
 impl Targets {
+    pub fn has_host(&self) -> bool {
+        matches!(self, Self::Named(names) if crate::toolchain::CATALOG.hosts().any(|h| names.iter().any(|name| h.name == name)))
+    }
     pub fn includes(&self, host: &str) -> bool {
         match self {
             Self::Any => true,
@@ -166,6 +169,9 @@ impl Index {
             ));
         }
         let marker = |name: &str| metadata(&dir.join(name)).map(|m| m.is_some_and(|v| v.is_file()));
+        if mode == Mode::ComparePrime && (marker("NO_BUILD_BLOCK")? || manifest.is_none()) {
+            return Err("COMPARE_KIO_PRIME requires a declared target".into());
+        }
         let unknown = marker("UNKNOWN_BUILD_TARGET")?;
         if unknown && (!matches!(mode, Mode::HostScript | Mode::CompilerScript) || status != 40) {
             return Err("UNKNOWN_BUILD_TARGET requires run.sh and expected.exit 40".into());
@@ -183,6 +189,9 @@ impl Index {
             .filter_map(target)
             .map(|header| header.backend.to_owned())
             .collect();
+        if targets.is_empty() && mode == Mode::ComparePrime {
+            return Err("COMPARE_KIO_PRIME requires a declared target".into());
+        }
         if targets.is_empty() && !mode.frontend() {
             return Err("missing build targets, expected a build block or NO_BUILD_BLOCK".into());
         }

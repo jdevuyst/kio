@@ -1,0 +1,10 @@
+  pass equiv `right_fold_results` in fold_calls
+  pass equiv `left_fold_results` in fold_calls
+  pass equiv `entry_fold_result` in fold_calls
+  pass equiv `nested_entry_result` in fold_calls
+  pass equiv `triple_nesting_result` in fold_calls
+  pass equiv `finalizing_macro_preserves_integer` in fold_calls
+  pass equiv `empty_macro_preserves_integer` in fold_calls
+  pass equiv `empty_fold_finalizes` in fold_calls
+
+result: 8/8 equiv blocks passed

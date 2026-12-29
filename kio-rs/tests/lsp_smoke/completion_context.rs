@@ -254,6 +254,125 @@ fn lsp_protocol_completion_closed_contexts_are_exact_after_open_and_change() {
 }
 
 #[test]
+fn lsp_protocol_completion_accounts_for_later_entries_in_the_same_list() {
+    for (kind, source, expected) in [
+        (".pkg", "pkg app; |build {} bridge { app; }", vec!["build"]),
+        (
+            ".pkg",
+            "pkg app; build { cache (); |; target rust { out \"a\" } }",
+            vec!["docs", "target"],
+        ),
+        (
+            ".pkg",
+            "pkg app; build { target rust { naming { ; |; package \"x\" } } }",
+            vec!["crate"],
+        ),
+        (
+            ".pkg",
+            "pkg app; build { |target rust { out \"out\" }; cache (); docs { md_src \"docs\" } }",
+            vec!["target"],
+        ),
+        (
+            ".pkg",
+            "pkg app; build { docs { md_src \"docs\"; |support \"assets\"; md_out \"out\" } }",
+            vec!["html_out", "support"],
+        ),
+        (
+            ".pkg",
+            "pkg app; build { docs { md_src \"docs\"; |; md_out \"out\" } }",
+            vec!["html_out", "support"],
+        ),
+        (
+            ".pkg",
+            "pkg app; build { docs { |; md_src \"docs\"; md_out \"out\" } }",
+            vec!["html_out", "support"],
+        ),
+        (
+            ".pkg",
+            "pkg app; build { docs { md_src \"docs\"; h|t \"x\"; md_out \"out\" } }",
+            vec!["html_out", "support"],
+        ),
+        (
+            ".pkg",
+            "pkg app; build { docs { |md_src \"docs\"; support \"md_out\"; html_out \"out\" } }",
+            vec!["md_out", "md_src", "support"],
+        ),
+        (
+            ".pkg",
+            "pkg app; build { target rust { |output source; out \"out\"; naming {} }; target go { out \"go\"; baseline v1_25 } }",
+            vec!["baseline", "output", "thread_safety"],
+        ),
+        (
+            ".pkg",
+            "pkg app; build { target rust { naming { |crate \"mine\"; package \"other\" }; out \"out\" } }",
+            vec!["crate"],
+        ),
+        (
+            ".dep",
+            "dep app; |  source { git \"repo\"; ref \"main\" }",
+            vec!["rehost", "retype"],
+        ),
+        (
+            ".lock",
+            "lock app; resolved { |git \"repo\"; ref \"main\"; commit \"abc\"; sig \"digest\" }",
+            vec!["git", "path"],
+        ),
+        (
+            ".sig",
+            "sig app v(1); v(1) { |with { mod api { pub type A = .; } }; nonbreaking { add { api.A; } } }",
+            vec!["breaking", "with"],
+        ),
+        (
+            ".sig",
+            "sig app v(1); v(1) { breaking { |add { mod api { pub type A = .; } }; remove { api.B; } } }",
+            vec!["add", "modify"],
+        ),
+        (
+            "",
+            "mod app; type { A: . { p|ub mk; get; }; };",
+            vec!["pub"],
+        ),
+        (
+            "",
+            "mod app; type { A: . { p|ub(app) mk; get; }; };",
+            vec!["pub"],
+        ),
+        ("", "mod app; type { A: . { |  mk; get; }; };", vec!["pub"]),
+        ("", "mod app; type { A: . { pub |mk; get; }; };", vec!["mk"]),
+        (
+            "",
+            "mod app; type { A: . { |get; pub(app) mk; }; };",
+            vec!["get", "pub"],
+        ),
+        (
+            "",
+            "mod app; macro make: . -> . { |block product; block product otherwise; captures (run); impl run; };",
+            vec!["block"],
+        ),
+        ("", "mod app; op _ + _ { |  impl pair }", vec![]),
+        ("", "mod app; op_macro ! _ { |  impl negate }", vec![]),
+        ("", "mod app; op _ + _ { i|mpl pair }", vec!["impl"]),
+        ("", "mod app; op_macro ! _ { i|mpl negate }", vec!["impl"]),
+        (
+            "",
+            "mod app; op_var [* *] { |finalize finish; foldr step base; };",
+            vec!["finalize"],
+        ),
+        (
+            "",
+            "mod app; op_var [* *] { |foldr step base; finalize finish; };",
+            vec!["foldl", "foldl1", "foldr", "foldr1"],
+        ),
+    ] {
+        assert_eq!(
+            exact_labels(&open_change_and_complete(kind, source)),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn lsp_protocol_git_manifest_completion_retracts_after_real_edits() {
     for (kind, header, required) in [
         ("dep", "dep app; source", "git \"repo\"; ref \"main\";"),
@@ -273,17 +392,22 @@ fn lsp_protocol_git_manifest_completion_retracts_after_real_edits() {
         lsp.send_notification(
             "textDocument/didOpen",
             json!({"textDocument": {
-                "uri": uri, "languageId": "kio", "version": 1, "text": initial,
+                "uri": uri, "languageId": "kio", "version": 1, "text": format!("{initial} "),
             }}),
         );
-        for (index, (source, expected)) in [
-            (initial.clone(), vec!["path"]),
-            (format!("{initial}path \"nested/app.pkg.kio\"; "), vec![]),
-            (initial.clone(), vec!["path"]),
+        let path_field = "path \"nested/app.pkg.kio\"; ";
+        for (index, (before, after, expected)) in [
+            ("", "", vec!["path"]),
+            (path_field, "", vec![]),
+            ("", "", vec!["path"]),
+            ("", path_field, vec![]),
+            ("", "", vec!["path"]),
         ]
         .into_iter()
         .enumerate()
         {
+            let prefix = format!("{initial}{before}");
+            let source = format!("{prefix} {after}");
             if index > 0 {
                 lsp.send_notification(
                     "textDocument/didChange",
@@ -293,7 +417,7 @@ fn lsp_protocol_git_manifest_completion_retracts_after_real_edits() {
                     }),
                 );
             }
-            let (line, character) = source_position(&source, source.len());
+            let (line, character) = source_position(&source, prefix.len());
             assert_eq!(
                 exact_labels(&send_completion(&mut lsp, &uri, line, character)),
                 expected,

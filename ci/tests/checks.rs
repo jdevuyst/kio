@@ -22,6 +22,13 @@ impl Project {
         );
     }
 
+    fn comparison_index(&self, law: &str) {
+        self.put(
+            "test-data/meta/goldens.toml",
+            &format!("loader-smoke = ['a']\ncache-isolation = 'b'\nrust-output = ['c']\ncompare-kio-prime = ['{law}']\n"),
+        );
+    }
+
     fn baseline_index(&self) {
         let table = "test-data/meta/baseline-witnesses.tsv";
         let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -129,6 +136,15 @@ kio-lang = { path = "..", default-features = false, features = ["surface", "cli"
         assert!(status.success());
     }
     fn put(&self, path: &str, text: &str) {
+        if path.starts_with("test-data/goldens/")
+            && !self.0.join("test-data/goldens").exists()
+            && !self.0.join("test-data/meta/goldens.toml").exists()
+        {
+            self.put(
+                "test-data/meta/goldens.toml",
+                "loader-smoke = ['a']\ncache-isolation = 'b'\nrust-output = ['c']\ncompare-kio-prime = []\n",
+            );
+        }
         let path = self.0.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
@@ -991,6 +1007,70 @@ fn script_launchers_are_ready_before_the_first_worker_starts() {
         assert_eq!(fs::read_to_string(&log).unwrap(), expected);
         fs::remove_file(&log).unwrap();
     }
+}
+
+#[test]
+fn compiler_script_warnings_reach_the_named_case_verdict() {
+    let p = Project::new();
+    let id = "goldens/00_success/scripted";
+    let put = |file: &str, text: &str| p.put(&format!("test-data/{id}/{file}"), text);
+    put("expected.exit", "0");
+    put("expected.stdout", "");
+    put("expected.stderr.ignore", "");
+    let run = |body: &str| {
+        put("run.sh", &format!("# ROUTING: case-binary\n{body}\n"));
+        let bin = env!("CARGO_BIN_EXE_kio-ci");
+        p.command(bin)
+            .args(["test", "run", "--no-history", id])
+            .env("KIO_BIN", bin)
+            .output()
+            .unwrap()
+    };
+    // The script owns this package. A second check of the original would
+    // run the stand-in compiler, which cannot process Kio programs.
+    put("workdir/app.pkg.kio", "pkg app;\n");
+    let clean = run("exit 0");
+    assert!(clean.status.success(), "{clean:?}");
+    // Simulate the proxy reporting a failure the script swallowed.
+    let output = run(r#"if test -n "${KIO_TEST_WARNING_DIR:-}"; then
+  printf 'missed warning' > "$KIO_TEST_WARNING_DIR/failed.1"
+fi
+exit 0"#);
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("missed warning") && log.contains("corpus warnings failed"),
+        "{log}"
+    );
+}
+
+#[test]
+fn prime_library_builds_do_not_ignore_report_assertions() {
+    let p = Project::new();
+    let id = "goldens/00_success/library";
+    let file = |name: &str| format!("test-data/goldens/00_success/library/{name}");
+    let put = |name: &str, value: &str| p.put(&file(name), value);
+    put(
+        "workdir/main.pkg.kio",
+        "pkg main;\nbuild {\n target js {\n }\n}\n",
+    );
+    put("IS_KIO_PRIME", "");
+    put("COMPARE_KIO_PRIME", "");
+    put("expected.exit", "0");
+    put("expected.stderr.ignore", "");
+    let preview = |status| p.test(&["preview", id, "--impls=js"], status);
+    put("expected.stdout", "");
+    preview(0);
+    fs::remove_file(p.0.join(file("expected.stdout"))).unwrap();
+    let missing = preview(2);
+    assert!(missing.contains("expected.stdout"), "{missing}");
+    put("expected.stdout", "not a law report");
+    assert!(preview(2).contains("expected.stdout"));
+    put("expected.stdout", "");
+    preview(0);
+    fs::remove_file(p.0.join(file("expected.stderr.ignore"))).unwrap();
+    put("expected.stderr.grep", "missing");
+    assert!(preview(2).contains("expected.stderr.ignore"));
 }
 
 #[test]
@@ -1991,6 +2071,11 @@ fn scripted_case_owns_its_files_and_retains_only_requested_failures() {
         "compiler",
         r#"#!/bin/sh
 set -eu
+if test "$PWD" = "$AUTHORED"; then
+    test "$*" = check || test "$*" = "--no-cache check"
+    printf '{"package":"main","root":"%s","warnings":[],"operational":{}}\n' "$PWD" >"$KIO_DEBUG_CORPUS_WARNING_REPORT"
+    exit 0
+fi
 test "$1" = check
 test "$TMPDIR" = "$TEMP"
 test "$TMPDIR" = "$TMP"
@@ -2015,6 +2100,7 @@ printf data >"$TMPDIR/debug"
         let mut cmd = p.command(env!("CARGO_BIN_EXE_kio-ci"));
         cmd.args(["test", "run", id, "--no-history"])
             .env("KIO_BIN", &bin)
+            .env("AUTHORED", original.join("workdir").canonicalize().unwrap())
             .env("RECORD", &record);
         if keep {
             cmd.arg("--keep-failed");
@@ -2070,7 +2156,7 @@ fn named_script_checks_capture_rejections_without_a_host() {
     let put = |name: &str, value: &str| p.put(&format!("test-data/{id}/{name}"), value);
     let script = "# ROUTING: case-binary\nset -u\ncd workdir || exit 1\n\"$KIO_BIN\" check\n";
     put("run.sh", script);
-    put("workdir/one.pkg.kio", "");
+    put("workdir/input", "");
     put("expected.stdout", "");
     put("expected.exit", "2");
     put("expected.stderr.grep", "unknown command.*check");
@@ -2531,9 +2617,15 @@ fn tool_store_keys_bind_the_selected_environment_and_recipe_not_the_checkout() {
         .parent()
         .unwrap();
     let base = p.0.join("shared tools");
-    let key = |dir: &std::path::Path, store: &std::path::Path, args: &[&str]| {
-        let output = p
-            .command(env!("CARGO_BIN_EXE_kio-ci"))
+    let key_with_helpers = |dir: &std::path::Path,
+                            store: &std::path::Path,
+                            args: &[&str],
+                            helpers: Option<&std::path::Path>| {
+        let mut command = p.command(env!("CARGO_BIN_EXE_kio-ci"));
+        if let Some(path) = helpers {
+            command.env("KIO_GENERAL_MISE_DATA_DIR", path);
+        }
+        let output = command
             .current_dir(dir)
             .env("KIO_TOOLCHAINS_ROOT", store)
             .args(["toolchain", "key"])
@@ -2550,6 +2642,9 @@ fn tool_store_keys_bind_the_selected_environment_and_recipe_not_the_checkout() {
         );
         assert!(!store.exists());
         text
+    };
+    let key = |dir: &std::path::Path, store: &std::path::Path, args: &[&str]| {
+        key_with_helpers(dir, store, args, None)
     };
     let checkout = |dir: &str| {
         let repo = p.0.join(dir);
@@ -2578,6 +2673,23 @@ fn tool_store_keys_bind_the_selected_environment_and_recipe_not_the_checkout() {
     let a = checkout("first");
     let b = checkout("second");
     let original = key(&a, &base, &["ts"]);
+    let alternate = p.0.join("other helpers");
+    let default_helpers = base.join("mise").join("helpers").join(".");
+    let with_tool = ["ts", "--helpers=tree-sitter"];
+    let tool_key = key(&a, &base, &with_tool);
+    assert_eq!(
+        tool_key,
+        key_with_helpers(&b, &base, &with_tool, Some(&default_helpers))
+    );
+    assert_eq!(
+        original,
+        key_with_helpers(&b, &base, &["ts"], Some(&alternate))
+    );
+    assert_ne!(
+        tool_key,
+        key_with_helpers(&a, &base, &with_tool, Some(&alternate))
+    );
+    assert!(!alternate.exists());
     assert_eq!(original, key(&b, &base, &["ts"]));
     assert_ne!(original, key(&b, &base, &["js"]));
     assert_ne!(
@@ -2793,6 +2905,35 @@ fn tool_plan_reads_current_checkout_with_no_installed_manager() {
     );
 }
 
+// Host fixtures supply the original build. Share the compiler's warning
+// protocol and two cold builds so the same fixtures exercise comparisons.
+#[cfg(unix)]
+fn golden_compiler(package: &str, commands: &str) -> String {
+    let checks = r#"
+if test -n "${KIO_DEBUG_CORPUS_WARNING_REPORT:-}"; then
+    printf '{"package":"%s","root":"%s","warnings":[],"operational":{}}\n' "$package" "$PWD" >"$KIO_DEBUG_CORPUS_WARNING_REPORT"
+fi
+case "$*" in
+    check) exit 0 ;;
+    'debug kio-prime-roundtrip-package '*) cat "$3"; exit 0 ;;
+    '--no-cache build __kio_roundtrip_target __kio_roundtrip_prime '*)
+        test "$KIO_DEBUG_CORPUS_WARNING_SCOPE" = full
+        mkdir __kio_roundtrip_target __kio_roundtrip_prime
+        echo direct >__kio_roundtrip_target/value
+        cp "$package.pkg.kio" __kio_roundtrip_prime/
+        if test -n "${KIO_FIXTURE_COMPARE_TRACE:-}"; then echo direct >>"$KIO_FIXTURE_COMPARE_TRACE"; fi
+        exit 0 ;;
+    '--no-cache build --ignore-warning '*)
+        test "$KIO_DEBUG_CORPUS_WARNING_SCOPE" = operational-only
+        mkdir __kio_roundtrip_target
+        echo "${KIO_FIXTURE_EMITTED_VALUE:-direct}" >__kio_roundtrip_target/value
+        if test -n "${KIO_FIXTURE_COMPARE_TRACE:-}"; then echo prime >>"$KIO_FIXTURE_COMPARE_TRACE"; fi
+        exit 0 ;;
+esac
+"#;
+    format!("package={package}\n{checks}\n{commands}")
+}
+
 #[cfg(unix)]
 #[test]
 fn typescript_requires_both_checked_declarations_and_runtime_behavior() {
@@ -2831,7 +2972,9 @@ if test "$FAULT" = declaration; then echo "bad declaration" >&2; exit 1; fi
     );
     let compiler = script(
         "kio",
-        r#"
+        &golden_compiler(
+            "demo",
+            r#"
 case "$*" in
   "debug build-output-plan ts")
     printf '[{"package_root":"%s","target":"ts","backend":"ts","baseline":"v5_0","output_dir":"%s/out/ts/","namespace":"api"}]\n' "$PWD" "$PWD" ;;
@@ -2842,6 +2985,7 @@ case "$*" in
   *) echo "unexpected $*" >&2; exit 3;;
 esac
 "#,
+        ),
     );
     let runner = script(
         "runner",
@@ -2918,7 +3062,11 @@ if test "$FAULT" = runtime; then echo wrong; else echo hello; fi
         fs::remove_file(&link).unwrap();
     }
     fs::remove_file(p.0.join("test-data").join(name).join("run.args")).unwrap();
-    put("run.test-only", "");
+    fs::remove_file(p.0.join("test-data").join(name).join("expected.stderr")).unwrap();
+    put("expected.stderr.ignore", "");
+    put("COMPARE_KIO_PRIME", "");
+    put("expected.stdout", "");
+    fs::copy(p.0.join("kio"), p.0.join("kio-prime")).unwrap();
     cmd.env_remove("KIO_RUNNER");
     for (fault, expected) in [("", 0), ("declaration", 1)] {
         fs::write(&trace, "").unwrap();
@@ -2954,7 +3102,9 @@ fn external_host_uses_the_selected_tool_and_checks_its_result() {
     );
     let kio = exe(
         "kio",
-        r#"
+        &golden_compiler(
+            "demo",
+            r#"
 case "$*" in
  "debug build-output-plan go") printf '[{"package_root":"%s","target":"go","backend":"go","baseline":"v1_27","output_dir":"%s/out/go/","namespace":"demo"}]\n' "$PWD" "$PWD" ;;
  "build go")
@@ -2963,6 +3113,7 @@ case "$*" in
    echo result >out/go/package ;;
  *) exit 7 ;;
 esac"#,
+        ),
     );
     let runner = exe(
         "runner",
@@ -3109,7 +3260,9 @@ fn multiple_hosts_share_setup_and_retry_only_the_failed_assignment() {
     exe("go", "echo 'go version go1.27.998 test'");
     let kio = exe(
         "demo-kio",
-        r#"
+        &golden_compiler(
+            "example",
+            r#"
 echo "$*" >> "$TRACE"
 case "$*" in
  "debug build-output-plan "*)
@@ -3120,6 +3273,7 @@ case "$*" in
  *) exit 3 ;;
 esac
 "#,
+        ),
     );
     exe(
         "cargo",
@@ -3208,7 +3362,9 @@ test -x "$3/debug/kio-test-runner-$6"
     let missing = trial(&["run", name, "--impls=js"], 2);
     assert!(missing.contains("build the js runner"), "{missing}");
     fs::remove_file(p.0.join(format!("test-data/{name}/run.args"))).unwrap();
-    put("run.test-only", "");
+    put("COMPARE_KIO_PRIME", "");
+    put("expected.stdout", "");
+    fs::copy(&kio, p.0.join("kio-prime")).unwrap();
     let source = fs::read_to_string(&kio).unwrap();
     fs::write(
         &kio,
@@ -3228,7 +3384,9 @@ test -x "$3/debug/kio-test-runner-$6"
     fs::write(&kio, &source).unwrap();
     for prime in [false, true] {
         if prime {
-            put("IS_KIO_PRIME", "")
+            fs::remove_file(p.0.join(format!("test-data/{name}/expected.stderr"))).unwrap();
+            put("expected.stderr.ignore", "");
+            put("IS_KIO_PRIME", "");
         }
         let log = trial(&["run", name, "--impls=go@1.27.998,js", "--all-impls"], 0);
         assert!(log.contains("2 checks finished, 0 failed"), "{log}");
@@ -3264,11 +3422,119 @@ test -x "$3/debug/kio-test-runner-$6"
 }
 
 #[test]
-fn libraries_select_builds_without_promising_host_execution() {
+fn law_cases_need_no_host_and_verify_the_whole_report() {
+    let p = Project::new();
+    let name = "goldens/00_success/laws";
+    let put = |file: &str, data: &str| p.put(&format!("test-data/{name}/{file}"), data);
+    put("workdir/demo.pkg.kio", "pkg demo;\n");
+    put(
+        "workdir/src/laws.kio",
+        "mod laws;\nequiv unit() { (); (); }\n",
+    );
+    put("run.test-only", "");
+    put("expected.exit", "0");
+    put("expected.stderr", "");
+    put("expected.stdout", "pass equiv first\npass equiv second\n");
+    let args = ["preview", name];
+    let plan = p.test(&args, 0);
+    assert_eq!(plan.matches("kio test").count(), 1, "{plan}");
+    assert!(!plan.contains("kio build"), "{plan}");
+    assert!(p.test(&["list", "goldens"], 0).lines().any(|s| s == name));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fake = p.0.join("compiler");
+        let run = |script: &str, code| {
+            fs::write(
+                &fake,
+                format!(
+                    "#!/bin/sh\nset -eu\n{}",
+                    golden_compiler("demo", &format!("test \"$*\" = test\n{script}\n"))
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+            let out = p
+                .command(env!("CARGO_BIN_EXE_kio-ci"))
+                .env("KIO_BIN", &fake)
+                .args(["test", "run", name, "--no-history"])
+                .output()
+                .unwrap();
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(out.status.code(), Some(code), "{text}");
+            text
+        };
+        run("echo pass equiv first; echo pass equiv second", 0);
+        assert!(run("echo pass equiv first", 1).contains("stdout"));
+        put("expected.stdout", "no equiv blocks found\n");
+        assert!(run("echo no equiv blocks found", 1).contains("did not report"));
+        assert!(run("echo boom >&2; exit 50", 1).contains("50"));
+    }
+    put("IS_KIO_PRIME", "");
+    assert!(p.test(&args, 2).contains("IS_KIO_PRIME"));
+    fs::remove_file(p.0.join(format!("test-data/{name}/IS_KIO_PRIME"))).unwrap();
+    let compile = "golden-compile/laws";
+    let listed = || p.test(&["list", "golden-compile"], 0);
+    let manifest = "workdir/demo.pkg.kio";
+    put(manifest, "build {\n target js {\n }\n}\n");
+    assert_eq!(listed().trim(), format!("{compile}\tRun(Test)"));
+    fs::remove_file(p.0.join("test-data/meta/goldens.toml")).unwrap();
+    assert!(
+        p.test(&["list", "golden-compile"], 2)
+            .contains("goldens.toml")
+    );
+    p.put(
+        "test-data/meta/goldens.toml",
+        "loader-smoke = ['a']\ncache-isolation = 'b'\nrust-output = ['c']\n",
+    );
+    assert!(
+        p.test(&["list", "golden-compile"], 2)
+            .contains("compare-kio-prime")
+    );
+    p.comparison_index("missing");
+    assert!(
+        p.test(&["list", "golden-compile"], 2)
+            .contains("missing compare-kio-prime input")
+    );
+    assert!(
+        p.test(&["preview", "goldens", "--impls=js"], 2)
+            .contains("missing compare-kio-prime input")
+    );
+    p.comparison_index("laws");
+    assert_eq!(listed().trim(), format!("{compile}\tRun(TestAndBuild)"));
+    let build = p.test(&["preview", compile], 0);
+    assert!(
+        build.contains("kio test then kio build js") && !build.contains("compare direct"),
+        "{build}"
+    );
+    assert!(!p.test(&args, 0).contains("kio build"));
+    put(manifest, "build {\n target rust {\n }\n}\n");
+    assert_eq!(listed().trim(), format!("{compile}\tSkip(TargetAbsent)"));
+    assert!(p.test(&["preview", compile], 2).contains("TargetAbsent"));
+    let fallback = p.test(&["preview", "goldens", "--impls=js"], 0);
+    assert!(
+        fallback.contains("kio test") && !fallback.contains("compare direct"),
+        "{fallback}"
+    );
+    p.test(&["preview", name, "--impls=js", "--compare-kio-prime"], 2);
+    put(manifest, "pkg demo;\n");
+    assert!(p.test(&["list", "golden-compile"], 2).contains("target"));
+    fs::remove_file(p.0.join(format!("test-data/{name}/run.test-only"))).unwrap();
+    put("COMPARE_KIO_PRIME", "");
+    assert!(p.test(&args, 2).contains("target"));
+}
+
+#[test]
+fn comparison_cases_select_builds_without_promising_host_execution() {
     let p = Project::new();
     let name = "goldens/00_success/lib";
     let put = |file: &str, data: &str| p.put(&format!("test-data/{name}/{file}"), data);
-    put("run.test-only", "");
+    put("COMPARE_KIO_PRIME", "");
     put(
         "workdir/demo.pkg.kio",
         "build {
@@ -3279,15 +3545,223 @@ fn libraries_select_builds_without_promising_host_execution() {
     );
     put("expected.exit", "0");
     put("expected.stderr.ignore", "");
-    put("expected.stdout", "not program output");
+    put("expected.stdout", "");
     assert!(p.test(&["list", "goldens"], 0).lines().any(|s| s == name));
     let preview = || p.test(&["preview", name, "--impls=js"], 0);
     let plan = preview();
     assert!(plan.contains("kio test then kio build js"), "{plan}");
+    assert!(plan.contains("compare direct and Kio′ output"), "{plan}");
     assert!(!plan.contains("QuickJS"));
     put("IS_KIO_PRIME", "");
-    assert!(!preview().contains("kio test"));
+    let prime = preview();
+    assert!(
+        !prime.contains("kio test") && prime.contains("compare direct"),
+        "{prime}"
+    );
+    let direct = p.test(&["preview", "kio-prime/00_success/lib"], 0);
+    assert!(
+        direct.contains("kio-prime build js") && direct.contains("compare direct"),
+        "{direct}"
+    );
+    let compile = p.test(&["preview", "golden-compile/lib"], 0);
+    assert!(
+        compile.contains("kio build js") && !compile.contains("compare direct"),
+        "{compile}"
+    );
     p.test(&["preview", name, "--impls=rust"], 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_source_check_asserts_the_warning_report_in_one_pass() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new();
+    let name = "goldens/00_success/demo";
+    let put = |path: &str, data: &str| p.put(&format!("test-data/{name}/{path}"), data);
+    put("workdir/demo.pkg.kio", "pkg demo;\n");
+    put("run.check-only", "");
+    put("expected.exit", "0");
+    put("expected.stdout", "");
+    put("expected.stderr.ignore", "");
+    put(
+        "expected.warnings.json",
+        r#"{"demo":{"reason":"The example includes a private declaration.","source":[["src/main.kio","UnusedPrivateDeclaration",3,4,"f"]]}}"#,
+    );
+    let compiler = p.0.join("compiler");
+    fs::write(
+        &compiler,
+        format!(
+            "#!/bin/sh\nset -eu\necho invoked >> \"$TRACE\"\n{}",
+            golden_compiler("demo", "exit 2")
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    let trace = p.0.join("trace");
+    let result = p
+        .command(env!("CARGO_BIN_EXE_kio-ci"))
+        .args(["test", "run", "--no-history", name])
+        .env("KIO_BIN", &compiler)
+        .env("TRACE", &trace)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("warning set differs"),
+        "{result:?}"
+    );
+    assert_eq!(fs::read_to_string(&trace).unwrap(), "invoked\n");
+
+    // An error in the consumer cannot produce the library's warning report.
+    put("expected.exit", "12");
+    put("library/demo.pkg.kio", "pkg demo;\n");
+    fs::rename(
+        p.0.join(format!("test-data/{name}/workdir/demo.pkg.kio")),
+        p.0.join(format!("test-data/{name}/workdir/app.pkg.kio")),
+    )
+    .unwrap();
+    put("workdir/app.pkg.kio", "pkg app;\n");
+    fs::write(&trace, "").unwrap();
+    fs::write(&compiler,r#"#!/bin/sh
+set -eu
+echo "${PWD##*/}" >> "$TRACE"
+if test "${PWD##*/}" = workdir; then exit 12; fi
+printf '{"package":"demo","root":"%s","warnings":[{"path":"src/main.kio","kind":"UnusedPrivateDeclaration","span":{"start":3,"end":4},"declaration":"f"}],"operational":{}}\n' "$PWD" > "$KIO_DEBUG_CORPUS_WARNING_REPORT"
+"#).unwrap();
+    let output = p
+        .command(env!("CARGO_BIN_EXE_kio-ci"))
+        .args(["test", "run", "--no-history", name])
+        .env("KIO_BIN", &compiler)
+        .env("TRACE", &trace)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(trace).unwrap(), "workdir\nlibrary\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn named_programs_and_indexed_laws_compare_once_when_requested_or_required() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new();
+    let name = "goldens/00_success/demo";
+    let put = |path: &str, text: &str| p.put(&format!("test-data/{name}/{path}"), text);
+    put(
+        "workdir/demo.pkg.kio",
+        "pkg demo;\nbuild {\n target js {\n }\n}\n",
+    );
+    put(
+        "workdir/src/demo.kio",
+        "mod demo;\nequiv unit() { (); (); }\n",
+    );
+    put("run.args", "--protocol hello");
+    put("expected.stdout", "hello\n");
+    put("expected.stderr", "");
+    put("expected.exit", "0");
+    let executable = |file: &str, body: &str| {
+        p.put(file, &format!("#!/bin/sh\nset -eu\n{body}\n"));
+        let path = p.0.join(file);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let compiler = executable(
+        "kio",
+        &golden_compiler(
+            "demo",
+            r#"
+case "$*" in
+    'fmt --check workdir') echo fmt >>"$TRACE" ;;
+    test) echo test >>"$TRACE"; echo pass equiv unit ;;
+    'debug build-output-plan js')
+        printf '[{"package_root":"%s","target":"js","backend":"js","baseline":"es2020","output_dir":"%s/out/js/"}]\n' "$PWD" "$PWD" ;;
+    'build js') echo build >>"$TRACE"; mkdir -p out/js ;;
+    *) echo "unexpected $*" >&2; exit 3 ;;
+esac
+"#,
+        ),
+    );
+    let runner = executable("runner", r#"echo run >>"$TRACE"; echo hello"#);
+    let prime = executable("prime", &golden_compiler("demo", "exit 19"));
+    let trace = p.0.join("trace");
+    let absent = p.0.join("not-installed");
+    let trial = |args: &[&str], events: &str, mismatch: bool| {
+        fs::write(&trace, "").unwrap();
+        let mut cmd = p.command(env!("CARGO_BIN_EXE_kio-ci"));
+        if events.contains("prime") {
+            cmd.env("KIO_PRIME_BIN", &prime);
+        }
+        let out = cmd
+            .args(["test", "run", "--no-history"])
+            .args(args)
+            .env("TRACE", &trace)
+            .env("KIO_FIXTURE_COMPARE_TRACE", &trace)
+            .env(
+                "KIO_FIXTURE_EMITTED_VALUE",
+                if mismatch { "different" } else { "direct" },
+            )
+            .env("KIO_BIN", &compiler)
+            .env(
+                "KIO_RUNNER",
+                if events.contains("run") {
+                    &runner
+                } else {
+                    &absent
+                },
+            )
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(i32::from(mismatch)),
+            "{args:?}: {out:?}"
+        );
+        let calls = fs::read_to_string(&trace).unwrap();
+        assert_eq!(
+            calls.lines().collect::<Vec<_>>().join(" "),
+            events,
+            "{args:?}: {out:?}"
+        );
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let js = "--impls=js";
+    let compare = "--compare-kio-prime";
+    trial(&[name, js], "test build run", false);
+    trial(&[name, js, "--also-lint"], "fmt test build run", false);
+    trial(&[name, js, compare], "test build run direct prime", false);
+    put("COMPARE_KIO_PRIME", "");
+    let failure = trial(&[name, js], "test build run direct prime", true);
+    assert!(failure.contains("Kio′ output differs"), "{failure}");
+    trial(&[name, js, compare], "test build run direct prime", false);
+    trial(&[name, "--lint-only"], "fmt", false);
+    let case = p.0.join("test-data").join(name);
+    fs::remove_file(case.join("run.args")).unwrap();
+    put("expected.stdout", "pass equiv unit\n");
+    trial(&[name, js], "test build direct prime", false);
+    fs::remove_file(case.join("COMPARE_KIO_PRIME")).unwrap();
+    put("run.test-only", "");
+    trial(&["goldens", js], "fmt test", false);
+    p.comparison_index("demo");
+    trial(&[name], "test", false);
+    trial(&["golden-compile/demo"], "test build", false);
+    trial(&[name, js, compare], "test build direct prime", false);
+    let failed = trial(&["goldens", js], "fmt test build direct prime", true);
+    let retry = failed
+        .lines()
+        .find(|s| s.contains("kio-ci test run"))
+        .unwrap();
+    for arg in [name, "--also-lint", compare] {
+        assert!(retry.split_whitespace().any(|s| s == arg), "{failed}");
+    }
+    assert!(
+        !retry.contains("[suite]") && !retry.contains("[lint]"),
+        "{failed}"
+    );
+    let args = retry
+        .split_whitespace()
+        .skip(3)
+        .filter(|s| *s != "--no-history")
+        .collect::<Vec<_>>();
+    trial(&args, "fmt test build direct prime", false);
 }
 
 #[test]
@@ -3333,7 +3807,9 @@ fn negative_golden_checks_status_and_streams_of_the_right_process() {
     };
     let compiler = exe(
         "compiler",
-        r#"
+        &golden_compiler(
+            "demo",
+            r#"
 echo "$1" >> "$TRACE"
 case "$1" in
  debug)
@@ -3345,6 +3821,7 @@ case "$1" in
  build) mkdir -p out/js ;;
 esac
 "#,
+        ),
     );
     let runner = exe(
         "runner",
@@ -3462,7 +3939,7 @@ fn poc_checks_the_library_separately_from_its_scripted_demo() {
     ] {
         assert_eq!(draw.matches(marker).count(), 11, "{draw}");
     }
-    let source = p.test(&["preview", "poc/demo1/source"], 0);
+    let source = p.test(&["preview", "poc/demo1", "--lint-only"], 0);
     assert!(source.contains("check compiler warnings") && !source.contains("Brush"));
     let one = ["preview", "poc/demo1", "--impls=js"];
     p.put("test-data/poc/demo0/expected.exit", "50\n");
@@ -3511,7 +3988,7 @@ fn castle_and_compile_draws_keep_independent_limits_and_the_same_seed() {
     let castles = |s: &str| {
         names(s, "castles/")
             .into_iter()
-            .filter(|l| !l.contains("/source\t"))
+            .filter(|l| !l.contains(" [lint]\t"))
             .collect::<Vec<_>>()
     };
     let shown = p.test(&["profile", "show", "macos-ci"], 0);
@@ -3694,6 +4171,13 @@ fn castle_contract_covers_missing_cases_and_consumer_input_before_sampling() {
     );
     put("input.stdin", "");
     p.test(&preview, 0);
+    put("workdir/src/nested/module.kio", "// read_ascii_line()\n");
+    let text = p.test(&preview, 2);
+    assert!(
+        text.contains("input.stdin") && text.contains("no read_ascii_line"),
+        "{text}"
+    );
+    put("workdir/src/nested/module.kio", reader);
     put("expected.stderr", "");
     p.test(&preview, 2);
     fs::remove_file(p.0.join("test-data/castles/puzzle/expected.stderr")).unwrap();
@@ -3829,18 +4313,23 @@ esac
         .into_iter()
         .find(|name| !plan.contains(&format!("castles/{name}\t")))
         .unwrap();
-    let id = format!("castles/{omitted}/source");
-    let (log, _) = trial(&[&id], "missing-report", "0", 1);
+    let id = format!("castles/{omitted}");
+    let source = [id.as_str(), "--lint-only"];
+    let (log, _) = trial(&source, "missing-report", "0", 1);
     assert!(log.contains("no warning report"), "{log}");
-    let (log, _) = trial(&[&id], "unexpected-warning", "0", 1);
+    let (log, _) = trial(&source, "unexpected-warning", "0", 1);
     assert!(log.contains("warning set differs"), "{log}");
     let (log, calls) = trial(&args, omitted, "60", 1);
     assert!(
-        log.contains(&format!("FAIL {id}")) && log.contains("workdir/file.kio"),
+        log.contains(&format!("FAIL {id} [lint]")) && log.contains("workdir/file.kio"),
         "{log}"
     );
     assert!(
-        log.contains(&format!("kio-ci test run {id} --no-history")),
+        log.lines().any(|line| line.contains("kio-ci test run")
+            && line.contains(&id)
+            && line.contains("--lint-only")
+            && line.contains("--no-history")
+            && !line.contains("--impls")),
         "{log}"
     );
     assert_eq!(
@@ -3858,16 +4347,16 @@ esac
         ("2", 1),
         ("14", 1),
     ] {
-        let (_, calls) = trial(&[&id], omitted, status, want);
+        let (_, calls) = trial(&source, omitted, status, want);
         assert_eq!(calls, format!("fmt {omitted}\n"));
     }
     p.put(
         &format!("test-data/castles/{omitted}/SKIP_KIO_FMT_CHECK"),
         "",
     );
-    let (_, calls) = trial(&[&id], omitted, "60", 0);
+    let (_, calls) = trial(&source, omitted, "60", 0);
     assert!(calls.is_empty());
-    p.test(&["preview", &id, "--impls=js"], 2);
+    p.test(&["preview", &id, "--lint-only", "--impls=js"], 2);
     let single = ["castles/puzzle", "--impls=js"];
     for (fault, msg, ran) in [
         ("mismatch", "sub", true),
@@ -3969,7 +4458,13 @@ esac
             .env("MODE", mode)
             .env("STAMP", p.0.join(format!("stamp-{mode}")))
             .env("KIO_BIN", &compiler)
-            .args(["test", "run", "castles/example/source", "--no-history"])
+            .args([
+                "test",
+                "run",
+                "castles/example",
+                "--lint-only",
+                "--no-history",
+            ])
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(status), "{result:?}");
@@ -4124,7 +4619,6 @@ fn marker_uses_independent_grammar_and_exactly_the_asserted_sources() {
         ("expected.exit", "0\n"),
         ("SKIP_KIO_FMT_CHECK", ""),
         ("workdir/demo.pkg.kio", "build {\n target js {\n }\n}\n"),
-        ("input.stdin", ""),
         ("workdir/out/generated.kio", "mod x; invalid"),
         ("workdir/other.kio", "// comment\nmod_extra x;"),
     ] {
@@ -4134,7 +4628,13 @@ fn marker_uses_independent_grammar_and_exactly_the_asserted_sources() {
         let result = p
             .command(env!("CARGO_BIN_EXE_kio-ci"))
             .env("KIO_BIN", &probe)
-            .args(["test", "run", "castles/checker/source", "--no-history"])
+            .args([
+                "test",
+                "run",
+                "castles/checker",
+                "--lint-only",
+                "--no-history",
+            ])
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(expected), "{result:?}");
@@ -4235,7 +4735,9 @@ if test "$FAULT" = checker; then echo 'wrong type in shard' >&2; exit 1; fi
     );
     let compiler = script(
         "kio",
-        r#"
+        &golden_compiler(
+            "demo",
+            r#"
 case "$*" in
   "debug build-output-plan python")
     printf '[{"package_root":"%s","target":"python","backend":"python","baseline":"v3_10","output_dir":"%s/out/python","namespace":"api"}]\n' "$PWD" "$PWD" ;;
@@ -4254,6 +4756,7 @@ case "$*" in
   *) exit 3 ;;
 esac
 "#,
+        ),
     );
     let runner = script("runner", "echo runtime >> \"$TRACE\"\necho hello");
     let trace = p.0.join("events");
@@ -4300,7 +4803,11 @@ esac
     }
     trial(&mut cmd, "", 0, "pyright", "pyright\nruntime\n");
     fs::remove_file(p.0.join("test-data").join(id).join("run.args")).unwrap();
-    put("run.test-only", "");
+    fs::remove_file(p.0.join("test-data").join(id).join("expected.stderr")).unwrap();
+    put("expected.stderr.ignore", "");
+    put("COMPARE_KIO_PRIME", "");
+    put("expected.stdout", "");
+    fs::copy(p.0.join("kio"), p.0.join("kio-prime")).unwrap();
     cmd.env_remove("KIO_RUNNER");
     trial(&mut cmd, "checker", 1, "wrong type in shard", "pyright\n");
     trial(&mut cmd, "", 0, "pyright", "pyright\n");
@@ -4454,7 +4961,7 @@ fn warm_recheck_repeats_the_frontend_in_a_cold_copy_and_compares_all_results() {
         r#"#!/bin/sh
 set -eu
 if test -n "${KIO_DEBUG_TYPED_CACHE_ROOT-}"; then
-  test "$*" = check
+  test "$*" = check || test "$*" = "--no-cache check"
   echo 'macro error' >&2
   exit 15
 fi
@@ -4664,6 +5171,84 @@ fn emission_project() -> Project {
     p
 }
 
+#[cfg(unix)]
+#[test]
+fn java_memory_policy_is_reported_only_for_the_runner() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = emission_project();
+    let golden = "goldens/00_success/java";
+    let client = "emissions/java/probe";
+    for (file, text) in [
+        ("expected.exit", "0\n"),
+        ("expected.stdout", ""),
+        ("expected.stderr.ignore", ""),
+        ("run.args", "--protocol hello"),
+        ("workdir/demo.pkg.kio", "build {\n target java {\n }\n}\n"),
+    ] {
+        p.put(&format!("test-data/{golden}/{file}"), text);
+    }
+    let bins = ["21.0.777", "21.0.888"].map(|version| {
+        p.put(&format!("{version}/release"), "JVM_VARIANT=\"Hotspot\"\n");
+        p.put(&format!("{version}/lib/modules"), "");
+        let bin = p.0.join(version).join("bin");
+        for name in ["java", "javac", "jar", "mvn"] {
+            p.put(
+                &format!("{version}/bin/{name}"),
+                &format!("#!/bin/sh\necho '{name} {version}'\n"),
+            );
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        bin
+    });
+    let preview = |cases: &[&str]| {
+        let output = p
+            .command(env!("CARGO_BIN_EXE_kio-ci"))
+            .args(["test", "preview", "--memory=low", "--impls=java@21.0.777"])
+            .args(cases)
+            .env(
+                "PATH",
+                std::env::join_paths([
+                    bins[0].as_path(),
+                    bins[1].as_path(),
+                    std::path::Path::new("/usr/bin"),
+                    std::path::Path::new("/bin"),
+                ])
+                .unwrap(),
+            )
+            .env("HOME", &p.0)
+            .env_remove("JDK_JAVAC_OPTIONS")
+            .env_remove("JDK_JAVA_OPTIONS")
+            .env_remove("JAVA_TOOL_OPTIONS")
+            .env_remove("_JAVA_OPTIONS")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{text}");
+        text
+    };
+    let only = preview(&[client]);
+    assert!(
+        only.contains("java 21.0.777")
+            && !only.contains("With --memory")
+            && !only.contains("javac Serial GC"),
+        "{only}"
+    );
+    let both = preview(&[client, golden]);
+    for (case, runner) in [(client, false), (golden, true)] {
+        let line = both
+            .lines()
+            .find(|s| s.starts_with(case) && s.contains("java 21.0.777"))
+            .unwrap_or_else(|| panic!("missing Java invocation for {case}: {both}"));
+        assert_eq!(line.contains("javac Serial GC"), runner, "{both}");
+    }
+    assert_eq!(both.matches("With --memory=low").count(), 1, "{both}");
+    assert!(!both.contains("21.0.888"), "{both}");
+}
+
 #[test]
 fn emission_selection_is_independent_of_the_published_pages() {
     let p = emission_project();
@@ -4705,8 +5290,8 @@ fn emission_selection_checks_the_inventory_before_sampling_within_a_host() {
     assert!(!focused.contains("QuickJS") && !focused.contains("emissions/ts/"));
     let selected = p.test(&["preview", "emissions", "--impls=js"], 0);
     assert_eq!(selected.matches("Brush run.sh").count(), 1, "{selected}");
-    assert!(!selected.contains("emissions/ts/probe/source"));
-    let source = p.test(&["preview", "emissions/ts/probe/source"], 0);
+    assert!(!selected.contains("emissions/ts/probe [lint]"));
+    let source = p.test(&["preview", "emissions/ts/probe", "--lint-only"], 0);
     assert!(
         source.contains("check compiler warnings") && !source.contains("Brush"),
         "{source}"
@@ -5508,7 +6093,7 @@ fn grouped_goldens_draw_per_bucket_and_keep_every_source_check() {
             .filter(|id| id.starts_with("goldens/"))
             .collect::<Vec<_>>();
         let (sources, bodies): (Vec<_>, Vec<_>) =
-            ids.into_iter().partition(|name| name.ends_with("/source"));
+            ids.into_iter().partition(|name| name.ends_with(" [lint]"));
         (
             sources.len(),
             bodies.into_iter().map(str::to_owned).collect::<Vec<_>>(),
@@ -5535,25 +6120,26 @@ fn grouped_goldens_draw_per_bucket_and_keep_every_source_check() {
         ])
     );
     assert_eq!(
-        counts(&["preview", "goldens/00_success/first/source"]),
+        counts(&["preview", "goldens/00_success/first", "--lint-only"]),
         (1, vec![])
     );
-    assert!(draw.1.iter().all(|id| id.ends_with("/full")));
-    for id in &draw.1 {
-        assert_eq!(counts(&["preview", id]), (1, vec![id.clone()]));
+    for job in &draw.1 {
+        let id = job.strip_suffix(" [suite]").unwrap();
+        assert_eq!(counts(&["preview", id]), (0, vec![id.to_owned()]));
+        assert_eq!(
+            counts(&["preview", id, "--also-lint"]),
+            (1, vec![id.to_owned()])
+        );
     }
     assert_eq!(counts(&["preview", "goldens/00_success/first"]).0, 0);
     assert_eq!(counts(&["preview", "goldens", "--impls=js"]), whole);
     p.test(&["preview", "goldens", "goldens/00_success/first"], 2);
-    p.test(
-        &[
-            "preview",
-            "goldens/00_success/first/full",
-            "goldens/00_success/first",
-        ],
-        2,
-    );
-    for name in ["full", "source"] {
+    let first = "goldens/00_success/first";
+    for flag in ["--also-lint", "--compare-kio-prime"] {
+        p.test(&["preview", first, "--lint-only", flag], 2);
+    }
+    for name in ["full", "source", "source [lint]"] {
+        p.test(&["preview", &format!("{first}/{name}")], 2);
         let id = format!("goldens/00_success/{name}");
         for file in [
             "expected.exit",
@@ -5572,6 +6158,16 @@ fn grouped_goldens_draw_per_bucket_and_keep_every_source_check() {
                 .contains(&format!("{id}\tkio check"))
         );
     }
+    let duplicate = p.test(
+        &[
+            "preview",
+            "goldens/00_success/source",
+            "goldens/00_success/source [lint]",
+            "--also-lint",
+        ],
+        2,
+    );
+    assert!(duplicate.contains("duplicate task"), "{duplicate}");
 }
 
 #[test]
@@ -5592,10 +6188,137 @@ fn golden_host_exclusions_preserve_the_source_plan_and_counts() {
         output.contains("1/1 selected, 0 runnable, 1 excluded, 0 outside selection"),
         "{output}"
     );
-    assert!(output.contains("1 source checks, 1 without a program run"));
-    assert!(output.contains(&format!("{case}/source\t")));
-    assert!(!output.contains(&format!("{case}/full\t")));
-    p.test(&["preview", &format!("{case}/full"), "--impls=js"], 2);
+    assert!(output.contains("1 lint checks, 1 without a program run"));
+    assert!(output.contains(&format!("{case} [lint]\t")));
+    assert!(!output.contains(&format!("{case} [suite]\t")));
+    p.test(&["preview", case, "--also-lint", "--impls=js"], 2);
+}
+
+#[test]
+fn failed_frontend_retries_keep_the_comparison_pool_and_source_checks() {
+    let p = Project::new();
+    let case = "goldens/00_success/frontend";
+    for (file, data) in [
+        (
+            "workdir/app.pkg.kio",
+            "pkg app;\nbuild {\n target js {\n }\n}\n",
+        ),
+        ("run.check-only", ""),
+        ("expected.stderr.ignore", ""),
+        ("expected.stdout", "intentionally different"),
+        ("expected.exit", "0"),
+    ] {
+        p.put(&format!("test-data/{case}/{file}"), data);
+    }
+    let bin = env!("CARGO_BIN_EXE_kio-ci");
+    let output = p
+        .command(bin)
+        .env("KIO_BIN", bin)
+        .env("KIO_PRIME_BIN", p.compiler_probe())
+        .args([
+            "test",
+            "run",
+            case,
+            "--also-lint",
+            "--compare-kio-prime",
+            BUDGET,
+            "--impls=js",
+            "--all-impls",
+            "--impl-seed=17",
+        ])
+        .output()
+        .unwrap();
+    let log = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{log}");
+    let command = log
+        .lines()
+        .find(|s| {
+            s.starts_with("  kio-ci test run ") && s.contains(case) && s.contains("--all-impls")
+        })
+        .unwrap_or_else(|| panic!("{log}"));
+    for option in [
+        "--also-lint",
+        "--compare-kio-prime",
+        "--impls=js",
+        "--all-impls",
+        "--impl-seed=17",
+    ] {
+        assert!(command.split_whitespace().any(|arg| arg == option), "{log}");
+    }
+}
+
+#[test]
+fn frontend_verdict_is_independent_of_generated_code_checks() {
+    let p = Project::new();
+    let id = "goldens/00_success/standalone";
+    let put = |file: &str, data: &str| p.put(&format!("test-data/{id}/{file}"), data);
+    put(
+        "workdir/demo.pkg.kio",
+        "pkg demo;\nbuild {\n target js {\n }\n target ts {\n }\n}\n",
+    );
+    put("expected.stdout", "");
+    put("expected.stderr", "");
+    put("expected.exit", "0");
+    let compare = "--compare-kio-prime";
+    for (marker, text, body) in [
+        ("run.check-only", "", "kio check"),
+        (
+            "run.sh",
+            "# ROUTING: case-binary\necho ok\n",
+            "Brush run.sh",
+        ),
+    ] {
+        put(marker, text);
+        for selection in [&["goldens"][..], &[id, compare]] {
+            let both = p.test(
+                &[&["preview", "--impls=js,ts", "--all-impls"][..], selection].concat(),
+                0,
+            );
+            assert_eq!(both.matches(body).count(), 1, "{both}");
+            assert_eq!(
+                both.matches("compare direct and Kio′ output").count(),
+                2,
+                "{both}"
+            );
+            assert!(both.contains("tsc "), "{both}");
+            assert!(!both.contains("QuickJS"), "{both}");
+        }
+        let other = p.test(&["preview", "goldens", "--impls=swift"], 0);
+        assert!(
+            other.contains(body) && !other.contains("compare direct"),
+            "{other}"
+        );
+        p.test(&["preview", id, compare, "--impls=swift"], 2);
+        for args in [
+            vec!["preview", id],
+            vec!["preview", id, "--lint-only"],
+            vec!["preview", id, "--also-lint"],
+        ] {
+            assert!(!p.test(&args, 0).contains("compare direct"));
+        }
+        put("expected.exit", "14");
+        // A script may reject a different package from the original.
+        let negative = p.test(&["preview", "goldens", "--impls=js"], 0);
+        assert_eq!(
+            negative.contains("compare direct"),
+            marker == "run.sh",
+            "{negative}"
+        );
+        put("expected.exit", "0");
+        fs::remove_file(p.0.join(format!("test-data/{id}/{marker}"))).unwrap();
+    }
+    put("run.check-only", "");
+    put("IS_KIO_PRIME", "");
+    let direct = p.test(&["preview", "kio-prime"], 0);
+    assert!(
+        direct.contains("kio-prime check") && direct.contains("compare direct"),
+        "{direct}"
+    );
+    put("workdir/demo.pkg.kio", "pkg demo;\n");
+    assert!(
+        !p.test(&["preview", "goldens", "--impls=js"], 0)
+            .contains("compare direct")
+    );
 }
 
 #[test]
@@ -5616,6 +6339,25 @@ fn golden_scripts_compare_the_original_package_when_it_has_a_target() {
     assert!(full.contains("Brush run.sh"), "{full}");
     assert!(full.contains("compare direct and Kio′ output"), "{full}");
     assert!(!description(case).contains("compare direct and Kio′ output"));
+    p.put(
+        &format!("test-data/{case}/workdir/guest/guest.pkg.kio"),
+        "pkg guest;\n",
+    );
+    let retry = p.test(
+        &[
+            "preview",
+            case,
+            "--impls=js",
+            "--also-lint",
+            "--compare-kio-prime",
+        ],
+        0,
+    );
+    assert!(
+        retry.contains("compare direct and Kio′ output if buildable"),
+        "{retry}"
+    );
+    fs::remove_file(p.0.join(format!("test-data/{case}/workdir/guest/guest.pkg.kio"))).unwrap();
     fs::remove_file(p.0.join(format!("test-data/{case}/workdir/demo.pkg.kio"))).unwrap();
     assert!(!description("goldens").contains("compare direct and Kio′ output"));
 }
@@ -5657,7 +6399,7 @@ fn prime_frontend_selects_eligible_goldens_independently() {
         1,
         "{selected}"
     );
-    assert_eq!(selected.matches("/source\t").count(), 2, "{selected}");
+    assert_eq!(selected.matches(" [lint]\t").count(), 2, "{selected}");
     assert!(!selected.contains("kio test"));
     let single = p.test(&["preview", "kio-prime/00_success/direct"], 0);
     assert!(
@@ -5671,7 +6413,15 @@ fn prime_frontend_selects_eligible_goldens_independently() {
     let script = "test-data/goldens/00_success/direct";
     fs::remove_file(p.0.join(script).join("run.args")).unwrap();
     p.put(&format!("{script}/run.sh"), "#!/bin/sh\ntrue\n");
-    let out = p.test(&["preview", "kio-prime/00_success/direct/full"], 0);
+    let out = p.test(
+        &[
+            "preview",
+            "kio-prime/00_success/direct",
+            "--also-lint",
+            "--compare-kio-prime",
+        ],
+        0,
+    );
     assert!(
         out.contains("Brush run.sh") && out.contains("compare direct and Kio′ output"),
         "{out}"
@@ -5740,7 +6490,9 @@ printf '{"package":"demo","root":"%s","warnings":[],"operational":{}}\n' "$PWD" 
                 "test",
                 "run",
                 "--no-history",
-                "kio-prime/00_success/direct/full",
+                "kio-prime/00_success/direct",
+                "--also-lint",
+                "--compare-kio-prime",
             ])
             .env("KIO_RUNNER", &kio)
             .env("TRACE", &trace)
@@ -5758,6 +6510,37 @@ printf '{"package":"demo","root":"%s","warnings":[],"operational":{}}\n' "$PWD" 
     run(Some(&kio), true, &prime);
     run(Some(&kio), false, &sibling);
     run(Some(&linked), false, &prime);
+
+    // An internal compiler error cannot establish that a direct build is
+    // unsupported, even if a separate direct invocation would reject it.
+    let broken = script.replace(
+        "mkdir __kio_roundtrip_target __kio_roundtrip_prime",
+        "exit 1",
+    ).replace(
+        "    check|'--no-cache check')",
+        "    '--no-cache build __kio_roundtrip_target --package '*) exit 40 ;;\n    check|'--no-cache check')",
+    );
+    fs::write(&prime, broken).unwrap();
+    let out = p
+        .command(env!("CARGO_BIN_EXE_kio-ci"))
+        .args([
+            "test",
+            "run",
+            "--no-history",
+            "kio-prime/00_success/direct",
+            "--also-lint",
+            "--compare-kio-prime",
+        ])
+        .env("KIO_BIN", &kio)
+        .env("KIO_PRIME_BIN", &prime)
+        .env("KIO_RUNNER", &kio)
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && error.contains("combined direct"),
+        "{out:?}"
+    );
 }
 
 #[test]
@@ -5785,7 +6568,7 @@ fn dynamic_loader_uses_the_marked_guest_and_its_own_runner() {
         "kio test then kio build kio-prime",
         "dyn_load_prime",
         "--protocol testapi-print out/kio-prime",
-        "/source\t",
+        " [lint]\t",
     ] {
         assert!(out.contains(part), "{part}: {out}");
     }
@@ -5825,7 +6608,7 @@ fn verifier_scope_activation_and_finite_smoke_set_are_independent_of_the_host_dr
     let set_smoke = |cases: &str| {
         p.put(
             "test-data/meta/goldens.toml",
-            &format!("loader-smoke = [{cases}]\ncache-isolation = 'a'\nrust-output = ['c']\n"),
+            &format!("loader-smoke = [{cases}]\ncache-isolation = 'a'\nrust-output = ['c']\ncompare-kio-prime = []\n"),
         );
     };
     set_smoke("'b'");
@@ -5841,10 +6624,10 @@ fn verifier_scope_activation_and_finite_smoke_set_are_independent_of_the_host_dr
                 .count()
         };
         (
-            count("goldens/", "/full"),
-            count("kio-prime/", "/full"),
-            count("dyn-load-prime/", "/full"),
-            count("dyn-load-prime/", "/source"),
+            count("goldens/", " [suite]"),
+            count("kio-prime/", " [suite]"),
+            count("dyn-load-prime/", " [suite]"),
+            count("dyn-load-prime/", " [lint]"),
         )
     };
     let parent = "--case-coverage=goldens:1";
@@ -5875,7 +6658,7 @@ fn verifier_scope_activation_and_finite_smoke_set_are_independent_of_the_host_dr
     assert_eq!(counts(&["--exclude=kio-prime"]), (3, 0, 3, 3));
     let smoke = p.test(&["preview", "dyn-load-prime", dynamic], 0);
     assert!(
-        smoke.contains("dyn-load-prime/00_success/b/full\t") && !smoke.contains("/a/full\t"),
+        smoke.contains("dyn-load-prime/00_success/b [suite]\t") && !smoke.contains("/a [suite]\t"),
         "{smoke}"
     );
     for invalid in [
@@ -5891,7 +6674,8 @@ fn verifier_scope_activation_and_finite_smoke_set_are_independent_of_the_host_dr
     set_smoke("'c'");
     let changed = p.test(&["preview", "dyn-load-prime", dynamic], 0);
     assert!(
-        changed.contains("dyn-load-prime/00_success/c/full\t") && !changed.contains("/b/full\t"),
+        changed.contains("dyn-load-prime/00_success/c [suite]\t")
+            && !changed.contains("/b [suite]\t"),
         "{changed}"
     );
     let rejected = |reason: &str| {

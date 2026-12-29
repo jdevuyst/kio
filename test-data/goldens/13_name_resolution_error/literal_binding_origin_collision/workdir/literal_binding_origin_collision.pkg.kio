@@ -1,12 +1,5 @@
 pkg literal_binding_origin_collision;
 
-build {
-  target js {
-    out "out/js/";
-    baseline es2020;
-  };
-}
-
 bridge {
   main;
 }

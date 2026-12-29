@@ -162,8 +162,16 @@ pub fn dispatch() -> Result<Option<i32>, String> {
         return Ok(None);
     };
     if name == fixture::NAME {
-        let args = env::args_os()
-            .skip(1)
+        let mut args = env::args_os().skip(1).peekable();
+        if args.peek().is_some_and(|arg| arg == "compiler") {
+            args.next();
+            let program = args.next().ok_or("expected a compiler command")?;
+            let root = PathBuf::from(env::var_os("KIO_TEST_ROOT").ok_or("missing KIO_TEST_ROOT")?);
+            return crate::exec::Tool::Program(program)
+                .run_compiler(&root, &args.collect::<Vec<_>>())
+                .map(Some);
+        }
+        let args = args
             .map(|arg| arg.into_string().map_err(|_| "invalid case tool argument"))
             .collect::<Result<Vec<_>, _>>()?;
         fixture::run(&args)?;

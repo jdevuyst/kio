@@ -49,10 +49,6 @@ impl Entry<'_> {
 }
 
 impl Index {
-    pub fn has_case(&self, name: &str) -> bool {
-        self.contains(&self.root.join(name))
-    }
-
     pub fn select(
         &self,
         routing: Routing,

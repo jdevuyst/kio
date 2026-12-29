@@ -12,7 +12,10 @@ inputs. Older checkouts may have retained findings under
 
 ## 2. Run the harness
 
-Run the report with its default fuzzing budget (180s per target) unless the user asked for a different budget:
+The command below runs each target for 180 seconds by default. Use the
+[report feasibility check](../SKILL.md#check-feasibility) to decide
+whether that gives each target enough time. Respect any limit the user
+set.
 
 ```sh
 kio-ci report run fuzz
@@ -22,7 +25,10 @@ A clean report and a completed report with child findings both exit 0. Findings 
 
 The regular report checks the parser and lexer with coverage feedback. AddressSanitizer is a separate memory-error check with a different build configuration.
 
-To target a single fuzz target or extend the budget for local triage, use the report flags: `kio-ci report run fuzz --target=parse --timeout=600`.
+To run just the parser for ten minutes, use
+`kio-ci report run fuzz --target=parse --timeout=600`. This starts a new
+run. Record the size of its initial corpus, the number of inputs tried
+and how coverage changed over time. Account for compilation separately.
 
 ## 3. Identify new findings
 
@@ -35,8 +41,8 @@ The same target, identical bytes and the same outcome (crash, timeout or out of 
 For each new crashing input:
 
 1. **Read the input bytes.** Use `xxd` or an equivalent tool on the reported artifact path. Most libFuzzer findings are short (sub-256-byte) byte sequences that violate some lexer / parser invariant.
-2. **Reproduce locally.** Pipe the bytes through `kio` to see what category of failure manifests:
-   - Use the reported artifact as input to `kio check` or copy its bytes to a temporary `*.kio` file first.
+2. **Reproduce locally.** Replay the exact bytes through the failing lexer or parser entry point.
+   - To check the CLI diagnostic, copy the bytes to `main.kio` in an empty directory outside any package and run `kio check main.kio` there. Use the declared module path if the input parses successfully. A different error in a later phase does not establish what happened in the fuzz target.
    - Note the exit code and stderr category. Map to a `specs/exit-codes.md` bucket if the panic was caught and turned into a structured error; otherwise the panic itself is the bug.
 3. **Decide the category:**
    - **Panic / abort / stack-overflow** — parser or lexer bug. Always a finding; propose a regression golden under `test-data/goldens/<NN_category>/` where `<NN_>` matches the exit code the parser *should* have produced for this input.
@@ -55,12 +61,13 @@ For each new finding that isn't a duplicate, produce a golden-case proposal:
   - `<case>/workdir/src/main.kio` — the input (or a hand-cleaned equivalent if the raw bytes are non-UTF-8 or non-printable noise that hides the underlying construct).
   - Use an empty `run.check-only` for an ordinary frontend rejection. For other workflows choose the single applicable `run.*` file as described in [the corpus rules](../../../../TESTING.md). Explain the regression in `case.txt`.
   - `<case>/expected.exit` — the target exit code.
-  - `<case>/expected.stderr.ignore` if stderr text isn't part of the contract.
+  - An empty `<case>/expected.stdout` for a rejected input.
+  - Exactly one [stderr policy](../../../../test-data/README.md). Use `expected.stderr.ignore` for an exit-code check, `expected.stderr.grep` for diagnostic details or `expected.stderr` for exact output.
 - **Fix landing**: pair the minimal golden with an authorized parser/lexer fix where possible. Preserve a bug-exposing golden if the fix cannot land, following AGENTS.md's failing-case guidance; do not delete or skip it to obtain a green gate. If a cleaned input loses the crash, retain the exact bytes in a test at a layer that can represent them.
 
 ## 6. Run the fuzz suite once more if you fixed anything
 
-If an authorized fix directive accompanies this audit and code changes landed, reproduce the exact crash against the unfixed and fixed code, then rerun affected targets at the default budget. Increase the budget only when the user's requested budget or concrete remaining risk justifies it.
+If an authorized fix directive accompanies this audit and code changes landed, reproduce the exact crash against the unfixed and fixed code, then rerun the affected targets with the budget chosen in [step 2](#2-run-the-harness).
 
 ## How to report
 

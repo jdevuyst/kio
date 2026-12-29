@@ -9,7 +9,7 @@
 //! `macro`, and operators). `--prime-only` restricts the base program to
 //! Kio' before any mutation.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rayon::prelude::*;
@@ -29,7 +29,7 @@ By default, the generator samples both full Kio and Kio' programs.
 To generate only valid Kio' programs, use --prime-only --valid-fraction 1.
 
 Required:
-  --output <dir>    write the batch under this directory
+  --output <dir>    create a new directory for this batch, including missing parents
 
 Options:
   --seed <N>             deterministic seed (default: random per run)
@@ -131,6 +131,24 @@ fn parse_args() -> Result<Args, String> {
     })
 }
 
+fn create_output(path: &Path) -> std::io::Result<()> {
+    let error = match std::fs::create_dir(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => e,
+        result => return result,
+    };
+    // Creating a missing component before `..` could change the very
+    // directory we must reject, as in `batch/new/../../batch`.
+    let traversal = path.ancestors().find(|p| p.ends_with(".."));
+    if let Some(parent) = path.parent()
+        && traversal.is_none_or(Path::is_dir)
+    {
+        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir(path)
+    } else {
+        Err(error)
+    }
+}
+
 fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
@@ -168,9 +186,12 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
 
-    if let Err(e) = std::fs::create_dir_all(&args.output) {
-        eprintln!("kio-gen: cannot create output dir: {e}");
-        return ExitCode::from(1);
+    if let Err(e) = create_output(&args.output) {
+        eprintln!(
+            "kio-gen: --output {} must be a new directory: {e}",
+            args.output.display()
+        );
+        return ExitCode::FAILURE;
     }
 
     let result: Result<(), String> = (0..args.count)

@@ -11,7 +11,7 @@ use std::ops::Range;
 
 pub(super) fn complete(
     uri: &Uri,
-    source: &str,
+    index: &LineIndex,
     offset: u32,
     kind: KioFileKind,
     probe: &ToolingProbe<'_>,
@@ -21,6 +21,7 @@ pub(super) fn complete(
         is_incomplete: false,
         items: Vec::new(),
     };
+    let source = index.source();
     let lexed = crate::pass::lexer::lex_prefix(source);
     let docs = DocSource::from_lexed(source, &lexed);
     let Some((doc, cursor)) = docs.iter().find_map(|doc| {
@@ -90,7 +91,7 @@ pub(super) fn complete(
             if kind != KioFileKind::Module || !self_harness(info) {
                 return CompletionResult::syntax(result);
             }
-            return embedded(uri, source, doc, cursor, body, sources);
+            return embedded(uri, index, doc, cursor, body, sources);
         }
     };
     let prefix = &doc.text[replacement.start..cursor.clamp(replacement.start, replacement.end)];
@@ -100,13 +101,12 @@ pub(super) fn complete(
         crate::doc_markup::lexical::bracket_at(&written, 0)
             .is_some_and(|bracket| bracket.payload.text == item.label)
     });
-    let index = LineIndex::new(source);
     result.items.retain_mut(|item| {
         let Some(edit) = doc.plain_edit(replacement.clone(), &item.label) else {
             return false;
         };
         item.text_edit = Some(CompletionTextEdit::Edit(text_edit(
-            &index,
+            index,
             edit.span,
             edit.replacement,
         )));
@@ -547,7 +547,7 @@ fn self_harness(info: &str) -> bool {
 
 fn embedded(
     uri: &Uri,
-    source: &str,
+    original: &LineIndex,
     doc: &DocSource<'_>,
     cursor: usize,
     body: Range<usize>,
@@ -557,6 +557,7 @@ fn embedded(
         is_incomplete: false,
         items: Vec::new(),
     };
+    let source = original.source();
     let Some(module) = crate::pass::parser::parse_module_file_lazy(source)
         .ok()
         .map(|parsed| parsed.module)
@@ -579,7 +580,7 @@ fn embedded(
     if let Some(completed) = complete_source(
         uri,
         &Position::new(position.line, position.character),
-        &synthetic,
+        &index,
         CompletionSources {
             local: None,
             catalog: sources.catalog,
@@ -594,7 +595,7 @@ fn embedded(
             .into_iter()
             .filter(|item| item.label != wrapper)
             .filter_map(|item| {
-                map_embedded_item(item, &synthetic, source, doc, prefix.len(), body.clone())
+                map_embedded_item(item, &index, original, doc, prefix.len(), body.clone())
             })
             .collect();
     }
@@ -603,8 +604,8 @@ fn embedded(
 
 fn map_embedded_item(
     mut item: CompletionItem,
-    synthetic: &str,
-    source: &str,
+    index: &LineIndex,
+    original: &LineIndex,
     doc: &DocSource<'_>,
     start: usize,
     body: Range<usize>,
@@ -620,7 +621,6 @@ fn map_embedded_item(
     let Some(CompletionTextEdit::Edit(edit)) = item.text_edit.take() else {
         return None;
     };
-    let index = LineIndex::new(synthetic);
     let offset = |position: Position| {
         let position = LspPosition {
             line: position.line,
@@ -649,7 +649,7 @@ fn map_embedded_item(
     item.insert_text_format = None;
     item.insert_text_mode = Some(lsp_types::InsertTextMode::AS_IS);
     item.text_edit = Some(CompletionTextEdit::Edit(text_edit(
-        &LineIndex::new(source),
+        original,
         edit.span,
         edit.replacement,
     )));

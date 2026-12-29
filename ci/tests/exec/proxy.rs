@@ -280,6 +280,60 @@ fn denied_suppressed_and_missing_reports_are_distinct() {
 
 #[cfg(unix)]
 #[test]
+fn interpreter_hosting_a_compiler_keeps_arguments_and_exit_status() {
+    let room = Room::new();
+    let compiler = fixture(&room);
+    let tool = room.dir.join("kio-case-tool");
+    fs::copy(LAUNCHER, &tool).unwrap();
+    let out = command(&room, &tool)
+        .env("KIO_CI_SCHEDULE_READINESS", "SKIP")
+        .env("KIO_TEST_ROOT", &room.dir)
+        .env("STATUS", "23")
+        .arg("compiler")
+        .arg(&compiler)
+        .args(["--flag", "file with spaces"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(23), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"<--flag>\n<file with spaces>\n<compiler>\n<>\n"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn selected_typescript_batch_file_keeps_its_path_argument_and_compiler_permit() {
+    let room = Room::new();
+    let real = room.dir.join("real tools");
+    let bin = room.dir.join("bin");
+    fs::create_dir(&real).unwrap();
+    let compiler = real.join("tsc.cmd");
+    fs::write(
+        &compiler,
+        "@echo off\r\necho %KIO_CI_SCHEDULE_HELD%/%~1\r\nexit /b 23\r\n",
+    )
+    .unwrap();
+    let tools = kio_ci::toolchain::Environment {
+        program: compiler,
+        search: real.as_os_str().to_owned(),
+        variables: Default::default(),
+    };
+    proxy::install_hosts(&bin, Path::new(LAUNCHER), &room.dir, &tools).unwrap();
+    let out = command(&room, &bin.join("tsc.exe"))
+        .env("KIO_CI_SCHEDULE_READINESS", "SKIP")
+        .arg("source file.ts")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(23), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim_end(),
+        "compiler/source file.ts"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn script_uses_the_selected_tools_and_inherits_a_single_compiler_permit() {
     use kio_ci::toolchain::Environment;
     use std::os::unix::fs::PermissionsExt;
@@ -298,9 +352,25 @@ exec rustc "$@"
     )
     .unwrap();
     fs::set_permissions(&outer, fs::Permissions::from_mode(0o700)).unwrap();
+    let swift = real.join("swift");
+    fs::write(
+        &swift,
+        r#"#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then
+  test -z "${KIO_CI_SCHEDULE_HELD-}"
+else
+  test "$KIO_CI_SCHEDULE_HELD" = compiler
+fi
+exec swiftc "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&swift, fs::Permissions::from_mode(0o700)).unwrap();
     let tool = fixture(&room);
     for name in [
-        "go", "rustc", "swiftc", "ghc", "javac", "javadoc", "haddock",
+        "go", "rustc", "swiftc", "ghc", "javac", "javadoc", "haddock", "mvn", "tsc", "pyright",
+        "mypy", "cabal",
     ] {
         fs::hard_link(&tool, real.join(name)).unwrap();
     }
@@ -318,6 +388,15 @@ exec rustc "$@"
         ("ghc", "--info", ""),
         ("go", "list -export .", "compiler"),
         ("go", "env", ""),
+        ("mvn", "-q clean package", "compiler"),
+        ("swift", "run Host", "compiler"),
+        ("tsc", "--strict --noEmit lib.d.ts", "compiler"),
+        ("pyright", "client.py", "compiler"),
+        ("mypy", "--strict client.py", "compiler"),
+        ("cabal", "v2-build --offline", "compiler"),
+        ("cabal", "list-bin --offline exe:demo", ""),
+        ("swift", "--version", ""),
+        ("tsc", "--version", ""),
         ("javac", "Main.java", "compiler"),
         ("javadoc", "Main.java", "compiler"),
         ("haddock", "Main.hs", "compiler"),
@@ -332,7 +411,7 @@ exec rustc "$@"
             .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
             .env_remove("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER")
             .output()
-            .unwrap();
+            .unwrap_or_else(|e| panic!("launching {name}: {e}"));
         assert_eq!(out.status.code(), Some(23), "{name} {out:?}");
         assert!(
             out.stdout.ends_with(format!("<{held}>\n<>\n").as_bytes()),

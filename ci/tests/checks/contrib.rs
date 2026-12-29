@@ -58,14 +58,16 @@ fn sample_preserves_all_sources_and_named_source_needs_no_host() {
         .count(),
         3
     );
-    let plan = p.test(&["preview", "contrib/author-name-1/source"], 0);
+    let plan = p.test(&["preview", "contrib/author-name-1", "--lint-only"], 0);
+    assert!(plan.contains("contrib/author-name-1 [lint]\t"));
     assert!(plan.contains("check compiler warnings"));
     assert!(!plan.contains("Host pool"));
     p.test(
         &[
             "preview",
             "contrib/author-name-1",
-            "contrib/author-name-1/source",
+            "--lint-only",
+            "--also-lint",
         ],
         2,
     );
@@ -121,12 +123,57 @@ fn reproducers_stay_in_the_sample_but_do_not_get_source_checks() {
     };
     let text = preview(0);
     assert_eq!(text.matches("KNOWN_FAILING").count(), 3, "{text}");
+    assert!(
+        text.lines()
+            .filter(|l| l.contains("KNOWN_FAILING"))
+            .all(|l| !l.contains("compare direct")),
+        "{text}"
+    );
     assert_eq!(text.matches("kio fmt --check").count(), 1, "{text}");
     let selected = p.test(&["preview", "contrib/author-1", "--impls=js"], 0);
     assert!(!selected.contains("author-2"));
-    p.test(&["preview", "contrib/author-2/source"], 2);
+    p.test(&["preview", "contrib/author-2", "--lint-only"], 2);
     p.put("test-data/contrib/author-2/KNOWN_FAILING", "typo");
     assert!(preview(2).contains("empty marker"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_reproducer_can_fail_before_it_has_any_output_to_compare() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = corpus();
+    example(&p, "author-1", "run.args");
+    p.put("test-data/contrib/author-1/KNOWN_FAILING", "");
+    let compiler = p.0.join("compiler");
+    fs::write(
+        &compiler,
+        "#!/bin/sh\ntest \"$*\" = test || exit 127\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = env!("CARGO_BIN_EXE_kio-ci");
+    let result = p
+        .command(bin)
+        .args([
+            "test",
+            "run",
+            "--no-history",
+            "--impls=js",
+            "contrib/author-1",
+        ])
+        .env("KIO_BIN", &compiler)
+        .env("KIO_RUNNER", bin)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        result.status.success() && text.contains("KNOWN_FAILING reproduced"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -167,6 +214,53 @@ fn known_failures_need_a_completed_mismatch_and_reject_a_stale_marker() {
     assert!(run("exit 1\n", 1).contains("git grep failed"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_law_reproducer_needs_a_compiler_failure_and_cannot_pass_on_a_stale_report() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = corpus();
+    example(&p, "author-1", "run.test-only");
+    let put = |file: &str, text: &str| p.put(&format!("test-data/contrib/author-1/{file}"), text);
+    put(
+        "workdir/src/one.kio",
+        "mod one;\nequiv unit() { (); (); }\n",
+    );
+    put("KNOWN_FAILING", "");
+    put("expected.stdout", "pass equiv unit\n");
+    let fake = p.0.join("fake");
+    let trial = |test: &str, code| {
+        fs::write(
+            &fake,
+            format!("#!/bin/sh\nset -eu\ntest \"$*\" = test || exit 127\n{test}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let out = p
+            .command(env!("CARGO_BIN_EXE_kio-ci"))
+            .env("KIO_BIN", &fake)
+            .args(["test", "run", "contrib/author-1", "--no-history"])
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.code(), Some(code), "{text}");
+        text
+    };
+    let early = trial("exit 50", 0);
+    assert!(
+        early.contains("kio test") && !early.contains("kio build"),
+        "{early}"
+    );
+    assert!(trial("echo pass equiv unit", 1).contains("remove the marker"));
+    assert!(trial("echo pass equiv other", 1).contains("stdout"));
+    fs::remove_file(p.0.join("test-data/contrib/author-1/expected.stderr")).unwrap();
+    put("expected.stderr.grep", "[\n");
+    assert!(trial("exit 50", 1).contains("git grep failed"));
+}
+
 #[test]
 fn contribution_layout_is_checked_even_outside_named_cases() {
     let p = corpus();
@@ -183,15 +277,33 @@ fn contribution_layout_is_checked_even_outside_named_cases() {
     put("workdir/src/example/src/io.kio", "read_ascii_line ()");
     put("workdir/io.kio", "read_ascii_line ()");
     put("workdir/src/out/laws.kio", "equiv law { () == () }");
+    put(
+        "workdir/src/label.kio",
+        "// read_ascii_line()\nfn label() { \"read_ascii_line()\" }\nfn try_read_ascii_line() {}",
+    );
+    plan(0);
+    for reader in [
+        "fn get() { log(\"// \"); io.read_ascii_line() }",
+        "host fn read_ascii_line\n  () -> String;",
+    ] {
+        p.put("test-data/contrib/author-1/workdir/src/reader.kio", reader);
+        assert!(plan(2).contains("input.stdin"));
+    }
+    p.put(
+        "test-data/contrib/author-1/workdir/src/reader.kio",
+        "mod reader;",
+    );
+    put("workdir/src/reader.kio", "host fn read_ascii_line();");
     plan(0);
     // The inventory above checks the root's own laws. Selecting the library
-    // for a host build additionally requires exactly one package in the case.
+    // for execution additionally requires exactly one package in the case.
     let library = ["preview", "contrib/author-2", "--impls=js"];
     assert!(p.test(&library, 2).contains("one top-level package"));
     fs::remove_dir_all(p.0.join("test-data/contrib/author-2/workdir/src/example")).unwrap();
+    put("workdir/demo.pkg.kio", "pkg demo;");
     let lib = p.test(&library, 0);
     assert!(
-        lib.contains("kio test") && lib.contains("kio build js"),
+        lib.contains("kio test") && !lib.contains("kio build"),
         "{lib}"
     );
     for (file, text, message) in [
@@ -199,12 +311,11 @@ fn contribution_layout_is_checked_even_outside_named_cases() {
         ("workdir/nested/dep.dep.kio", "", "self-contained"),
         ("workdir/out/invalid.dep.kio", "", "self-contained"),
         ("workdir/host.py", "", "regular .kio source"),
-        (
-            "workdir/src/out/io.kio",
-            "read_ascii_line ()",
-            "input.stdin",
-        ),
+        ("input.stdin", "unused", "input.stdin"),
+        ("IS_KIO_PRIME", "", "IS_KIO_PRIME"),
         ("run.check-only", "", "unexpected entry"),
+        ("run.build", "", "unexpected entry"),
+        ("COMPARE_KIO_PRIME", "", "unexpected entry"),
         ("run.sh", "exit 1", "multiple execution files"),
         ("workdir/out/expected.exit", "0", "unexpected case root"),
     ] {
@@ -217,12 +328,19 @@ fn contribution_layout_is_checked_even_outside_named_cases() {
         put(marker, "\n");
         let error = plan(2);
         assert!(error.contains(marker) && error.contains("empty"), "{error}");
-        put(marker, "");
+        if marker == "IS_KIO_PRIME" {
+            fs::remove_file(p.0.join("test-data/contrib/author-2/IS_KIO_PRIME")).unwrap();
+        } else {
+            put(marker, "");
+        }
         plan(0);
     }
-    put("expected.stdout", "unexpected");
-    assert!(plan(2).contains("empty expected.stdout"));
-    put("expected.stdout", "");
+    put("workdir/demo.pkg.kio", "build {\n target js {\n }\n}\n");
+    let with_target = p.test(&library, 0);
+    assert!(
+        with_target.contains("kio test") && !with_target.contains("kio build"),
+        "{with_target}"
+    );
     put("expected.exit", "00");
     assert!(plan(2).contains("exactly 0"));
     put("expected.exit", "0");

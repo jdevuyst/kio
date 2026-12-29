@@ -1,1 +1,3 @@
+  pass equiv `keeps_polymorphic_value` in main
 
+result: 1/1 equiv block passed

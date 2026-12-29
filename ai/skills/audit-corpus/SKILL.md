@@ -89,14 +89,15 @@ script headers and command-specific comments stayed in `run.sh`. Compare
 the original and replacement assertions, inputs, exit status, streams,
 working directory, routing and law discharge.
 
-Require exactly one regular `run.*` file in cases that use these contracts.
+Require one regular `run.*` file unless a golden uses `COMPARE_KIO_PRIME` alone.
 Reject unrecognized names even alongside a valid mode. Check the narrower
 suite rules. Empty `run.doc-check` belongs to documentation cases and
 `run.observe` names a single runner protocol for generated observations.
 The language corpus uses these execution files:
 
 - `run.args` for the standard harness-owned path: build `workdir/` for `$KIO_TARGET`, then invoke `$KIO_RUNNER` with the listed args followed by the output directory. Preferred for a program.
-- `run.test-only` for a library (no `main`): the harness runs `kio test` + `kio build` with no runner. Preferred over a `run.sh` that only discharges laws.
+- `run.test-only` for laws. Require a report that names the laws. Check that the case works with no build target.
+- `COMPARE_KIO_PRIME` for a required comparison, alone or with `run.args`. Verify that a missing target or a changed file fails even on a named run. Preserve comparisons when separating law tests from compiler tests. Check the additional law inputs in [the index](../../../test-data/meta/goldens.toml) against the suite plan.
 - Empty `run.check-only` for a golden whose complete subject is frontend checking. Verify the authored input, exit category and diagnostic oracles, and check that a success case has no reachable `equiv` left undischarged.
 - `run.sh` for custom language-corpus execution: CLI behavior, formatter assertions, specified Kio'-artifact round trips, multi-step package flows, or the POC contract (`kio check` + `kio test` + build + run) — behavior the standard paths cannot express.
 - `run.sh` is mandatory for every emission because the case, rather than `$KIO_RUNNER`, owns its public-host or artifact-shape assertion. No other `run.*` file may accompany it.
@@ -152,7 +153,7 @@ header's string is an opaque target name, not its backend. Inventory actual
 backend selections across goldens, POCs, castles, and contrib, including nested
 packages. A search for bare `target rust` alone cannot establish an omission.
 
-Two corpus-owned refinements: a `KNOWN_FAILING` contrib reproducer deliberately declares only the backend(s) where the bug occurs (`test-data/contrib/README.md`) — not an opt-out finding; and an omitted backend plus a bare `run.sh` comment with **no** matching spec/guide banners and emitter citation stays a finding — a fixable shortcoming deferred by relabeling, per AGENTS.md § Universal rules — "Per-backend limitations: only the genuinely impossible, mutual-cited".
+Two corpus-owned refinements: a `KNOWN_FAILING` contrib reproducer that builds code deliberately declares only the backend(s) where the bug occurs (`test-data/contrib/README.md`) — not an opt-out finding; and an omitted backend plus a bare `run.sh` comment with **no** matching spec/guide banners and emitter citation stays a finding — a fixable shortcoming deferred by relabeling, per AGENTS.md § Universal rules — "Per-backend limitations: only the genuinely impossible, mutual-cited".
 
 ### 3. Sources reshaped to dodge an inference gap
 
@@ -189,7 +190,7 @@ A golden script that only invokes `kio check` in `workdir` can use
 `run.check-only`. For a trusted script with setup or additional assertions,
 `# ROUTING: case-binary` requires that every command and observation be
 independent of the host target and runner. Review the whole script before
-changing its routing. Preserve its expected results and independent checks. A `run.sh` whose whole body is `cd workdir` then `kio test` (or `kio check` + `kio test`), with no `$KIO_RUNNER` invocation, is a library discharge that `run.test-only` expresses declaratively — flag it as a `run.test-only` candidate (existing cases needn't be converted, but new ones should prefer it). Emissions are excluded from this preference because every emission requires its own `run.sh`; audit them under § Emissions instead. Then audit every non-emission `run.sh` that invokes `$KIO_RUNNER`:
+changing its routing. Preserve its expected results and independent checks. If a script only runs `kio test` in `workdir/`, check that it reports passing laws before suggesting `run.test-only`. Keep separate checks if they assert other behavior. Emissions are excluded from this preference because every emission requires its own `run.sh`; audit them under § Emissions instead. Then audit every non-emission `run.sh` that invokes `$KIO_RUNNER`:
 
 ```bash
 find test-data -name run.sh ! -path 'test-data/emissions/*' ! -path '*/out/*' \
@@ -514,9 +515,9 @@ For a comparison, check that the script builds all targets without a selector
 and the host actually exercises each output. Verify valid results and call
 order against the expected behavior as well as against the other build.
 It preserves the harness-provided `PATH`, calls native compilers by bare
-name, and never invokes `$KIO_RUNNER`; the orchestrator provides a rejecting
-runner as a tripwire. The orchestrator pins `--cache-base` below its temporary
-root, so no tracked output or shared runner cache is involved.
+name and runs its own assertions. Verify that the harness rejects
+`KIO_RUNNER` in emission scripts and supplies no runner proxy. Check that
+the build writes to the private case copy and leaves the runner cache alone.
 
 ### Emissions 5. Local-all and GitHub one-per-backend coverage
 
@@ -818,25 +819,15 @@ Any non-`0` normalized `expected.exit` is a finding.
 
 ### Castle 5. `input.stdin` iff the package reads stdin
 
-A castle that reads input declares the canonical runner host fn `read_ascii_line()` and **must** ship an `input.stdin` fixture (the standard `run.args` path redirects it into the runner). A castle that reads no input **must not** ship `input.stdin`. The biconditional matters both ways: a declared `read_ascii_line()` with no fixture hits EOF on the first read; a stray `input.stdin` with no reader is dead fixture data.
+Run `kio-ci test list castles` to check every case before sampling.
+The [case validator](../../../ci/src/corpus/castle.rs) checks both directions.
+A castle that declares `read_ascii_line()` must ship `input.stdin`, and a
+castle with no reader must omit it. Check the castle's own modules under
+`workdir/src/`. A declaration in a dependency or an example in a comment
+does not establish that the castle reads input.
 
-```sh
-for dir in test-data/castles/*/; do
-  [ -d "$dir/workdir" ] || continue
-  name=$(basename "$dir")
-  reads_stdin=$(find "$dir/workdir" -type f -name '*.kio' ! -path '*/out/*' -print0 2>/dev/null \
-    | xargs -0 grep -lE 'read_ascii_line[[:space:]]*\(' 2>/dev/null | head -n 1)
-  has_fixture=$( [ -f "$dir/input.stdin" ] && echo 1 || echo 0 )
-  if [ -n "$reads_stdin" ] && [ "$has_fixture" = 0 ]; then
-    printf '%s: declares read_ascii_line() but has no input.stdin fixture\n' "$name"
-  fi
-  if [ -z "$reads_stdin" ] && [ "$has_fixture" = 1 ]; then
-    printf '%s: ships input.stdin but never calls read_ascii_line()\n' "$name"
-  fi
-done
-```
-
-Either direction of the biconditional broken is a finding. (Path portability under `test-data/castles` and workaround-shaped source comments are the shared checks § 6 and § 3.)
+Follow the read from the entry point. A declaration alone can satisfy the
+inventory check even if the program never calls the reader.
 
 ### Castle 6. README quality
 
@@ -898,18 +889,19 @@ A castle whose composition is known to have surfaced a bug with no corresponding
 A contrib case is natural Kio a user would actually write. Its bar is *deliberately relaxed* relative to the other corpora — it does **not** need the minimized shape of a golden, the adopter-grade API surface of a POC, or the scale of a castle, and it is not subject to those corpora's contracts. What it must not contain:
 
 - **Absolute or machine/user-specific paths** — the shared § 6 sweep covers `test-data/contrib`; symlinks are forbidden outright.
-- **Compiler-bug workarounds, outside a `KNOWN_FAILING` reproducer** — a contrib case that reshapes its source to dodge a compiler gap (rather than filing the bug as a `KNOWN_FAILING` reproducer) is a finding, the shared § 3 rule applied to contributions. A genuine bug reproducer carries a `KNOWN_FAILING` marker and declares only the backend(s) where the bug occurs (§ Contrib 2, § 8).
+- **Compiler-bug workarounds, outside a `KNOWN_FAILING` reproducer** — a contrib case that reshapes its source to dodge a compiler gap (rather than filing the bug as a `KNOWN_FAILING` reproducer) is a finding, the shared § 3 rule applied to contributions. A genuine bug reproducer carries a `KNOWN_FAILING` marker. If it builds code, it declares only the affected targets (§ Contrib 2, § 8).
 - **A missing or empty `README.md`** — each case carries a short description of what it demonstrates. Judge it as you would a castle README: could a reader who has not seen the source tell what the case is for?
 
 ### Contrib 2. Three case shapes and reference cases
 
-A contrib case is one of three shapes, each with a distinct exec-file (§ Exec-file discipline):
+Check the execution file for each program or library (§ Exec-file discipline).
 
 - **a program** — runnable Kio with a `main`; `run.args` (normally empty).
-- **a library** — an exported API and no `main`, proven by `equiv` laws; `run.test-only` (which discharges the laws via `kio test`).
-- **a bug reproducer** — a program or library that *should* work but doesn't; `KNOWN_FAILING` marks the expected failure.
+- **a library** — an exported API, no `main` and at least one `equiv` law. Use `run.test-only` and compare the report with `expected.stdout`.
 
-Two maintainer-owned reference cases anchor the corpus and must stay: `example-0` (a minimal program, `run.args`) and `example-1` (a minimal library, `run.test-only` with `equiv` laws). They are the copy-templates a contributor starts from and they keep the `run.args` and `run.test-only` contrib paths exercised on every CI pass even when no real contribution is open. Every other case directory is owner-scoped: named `<github-username>-<issue-number>` (all lowercase), and only that contributor opens follow-ups against it (`pr-policy-check.yml` enforces the match). A non-reference directory whose name is not a plausible `<github-username>-<issue-number>` slot is a quality flag to surface (the structural gate owns the hard enforcement).
+A bug reproducer uses the execution file for its program or library. The separate `KNOWN_FAILING` marker records the expected failure.
+
+Two maintainer-owned reference cases anchor the corpus and must stay: `example-0` (a minimal program, `run.args`) and `example-1` (a minimal library, `run.test-only` with `equiv` laws). Contributors can copy them. Check both by name when reviewing the runner, since a sample can omit either. Every other case directory is owner-scoped: named `<github-username>-<issue-number>` (all lowercase), and only that contributor opens follow-ups against it (`pr-policy-check.yml` enforces the match). A non-reference directory whose name is not a plausible `<github-username>-<issue-number>` slot is a quality flag to surface (the structural gate owns the hard enforcement).
 
 ## How to report
 

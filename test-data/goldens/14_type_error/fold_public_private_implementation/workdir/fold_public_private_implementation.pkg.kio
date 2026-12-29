@@ -2,11 +2,6 @@ pkg fold_public_private_implementation;
 
 build {
   cache "out/.kio-cache/";
-
-  target js {
-    out "out/js/";
-    baseline es2020;
-  };
 }
 
 bridge {

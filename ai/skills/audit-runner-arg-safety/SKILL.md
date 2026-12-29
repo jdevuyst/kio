@@ -14,8 +14,8 @@ corpora (`goldens/`, `poc/`, `castles/`) are maintainer-authored, so the same
 sweep there is drift-detection rather than defence, but run it too: a dangerous
     pattern shouldn't exist anywhere. Emissions are also maintainer-authored,
     but their contract forbids `run.args` entirely: each case owns one
-    success-only `run.sh` and the orchestrator supplies a rejecting runner
-    tripwire.
+    success-only `run.sh`. Check that validation rejects `KIO_RUNNER` and
+    the case runs without a runner proxy.
 
 ## 1. The runner argument surface
 
@@ -111,9 +111,11 @@ before applying the `test-contrib` label (see `ai/topics/contributing.md` and
   dir, `eval` of fetched content, or reads of host paths outside the checkout.
   These aren't auto-forbidden (a maintainer may accept one), but each is a
   finding to justify.
-- Confirm the file allowlist (`validate_contrib_contract` and
-  `pr-policy-check.yml`) still rejects every `*.sh` other than `run.sh`, so a
-  case can't smuggle a second script the reviewer might skim past.
+- Check the complete submitted tree against the file allowlist in
+  `pr-policy-check.yml`. In `ci/src/corpus/contrib.rs`, follow
+  `Index::validate_contributions` into `validate`. Local builds can leave
+  generated files under `workdir/`. Verify that skipping those files locally
+  does not permit submitting them or a second script.
 
 ## How to report
 

@@ -74,8 +74,12 @@ fn validate(dir: &Path) -> Result<(), String> {
     }
     let mode = Mode::read(dir)?;
     Stderr::load(dir)?;
-    if mode == Mode::TestOnly && regular(&dir.join("expected.stdout"))?.len() != 0 {
-        return Err("a library requires an empty expected.stdout".into());
+    let library = mode == Mode::TestOnly;
+    if library && dir.join("input.stdin").exists() {
+        return Err("a library does not run a program and cannot use input.stdin".into());
+    }
+    if library && super::prime_marker(dir)? {
+        return Err("a contributed library needs equiv laws, unavailable with IS_KIO_PRIME".into());
     }
     let workdir = dir.join("workdir");
     let src = workdir.join("src");
@@ -117,21 +121,26 @@ fn validate(dir: &Path) -> Result<(), String> {
             {
                 continue;
             }
-            for line in read(&path)?.lines() {
+            let source = read(&path)?;
+            if !library
+                && !dir.join("input.stdin").is_file()
+                && super::castle::mentions_reader(&source)
+                    .map_err(|e| format!("{}: {e}", path.display()))?
+            {
+                return Err("declares read_ascii_line() but has no input.stdin fixture".into());
+            }
+            for line in source.lines() {
                 law |= line
                     .trim_start()
                     .strip_prefix("equiv")
                     .is_some_and(|rest| rest.starts_with(char::is_whitespace));
-                if super::castle::reads_line(line) && !dir.join("input.stdin").is_file() {
-                    return Err("declares read_ascii_line() but has no input.stdin fixture".into());
-                }
             }
         }
     }
     if !package {
         return Err("no package file at the top of workdir/".into());
     }
-    if mode == Mode::TestOnly && !law {
+    if library && !law {
         return Err("a library requires an equiv law".into());
     }
     Ok(())

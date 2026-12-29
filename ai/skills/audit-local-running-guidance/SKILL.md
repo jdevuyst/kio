@@ -407,6 +407,9 @@ Check the [generator's runtime inputs](../../../ci/infra/kio-gen-rs/src/fixtures
 from a working directory outside the checkout. Confirm that the crate
 builds without the POC, that missing data fails before a batch is written
 and that all workers receive one snapshot from the intended checkout.
+Verify that each standalone batch creates its own output directory.
+The command must reject an existing destination without changing it,
+even when the directory is empty.
 
 Check [website version coverage](../../../ci/tests/checks/manifests.rs)
 and compare the [actual npm sequence](../../../ci/tests/checks/website.rs)
@@ -503,10 +506,11 @@ applicable and observable evidence of success or failure.
 
 Try a constrained run, such as working with little free space. Check what
 an agent would select, what remains available for retries and what to do
-if the run still fails. Compare the guide with actual logs, coverage and
-retained files. In a disposable copy remove the relevant explanation but
-leave the command syntax intact. The missing guidance must be a finding
-even when every flag below still matches.
+if the run still fails. Account for the combined size of runner caches
+even when every partition fits its budget. Compare the guide with
+actual logs, coverage and retained files. In a disposable copy remove
+the relevant explanation but leave the command syntax intact. The missing
+guidance must be a finding even when every flag below still matches.
 
 ## 6. The CI command-line surface stays paired with the instructions
 
@@ -607,7 +611,7 @@ and cleanup of the retained copies after a failing run. Redirect a Cargo
 artifact to leave an old executable behind and require rejection. Check
 that neither script invocation form can select a stray `kio-prime` on
 `PATH`. With only `KIO_PRIME_BIN` set, run a direct Kio′ case with
-`/full` and verify both compilations use the same executable.
+`--compare-kio-prime` and verify both compilations use the same executable.
 Select the builtins, tracked formatting, LSP and Rust determinism checks
 together. Confirm one build supplies all four. Change a guide, introduce
 formatting drift and vary one generated Rust file on the second cold
@@ -656,7 +660,10 @@ Check order within each priority tier and compare the final report with
 canonical order.
 
 Exercise [scheduling history](../../topics/ci-development.md#scheduling-history)
-with missing, incompatible and concurrent records. Compare repeat runs
+with missing, incompatible and concurrent records. Check that a run
+the size of the exhaustive matrix can save and reload its timings and
+resource samples. Check that oversized files remain unread and untouched.
+Compare repeat runs
 with and without `--no-history`. Verify no access or pruning when disabled,
 including on a focused retry. Check elapsed work against admission waits,
 incompatible tool versions and interrupted jobs. Confirm that retention
@@ -860,10 +867,15 @@ versions get the same fresh build, separate caches and input from the
 beginning. Make one version fail and ensure the other still runs. Verify
 a single shared endpoint runs once and a missing target cannot pass.
 
-Try a `run.test-only` library without any runner executables. Compare the
-builds with preview for several targets. Check for one package test on
-surface Kio and none on Prime. Assert that a failed test prevents builds,
-each build failure counts and successful emission makes no runtime claim.
+Try `run.test-only` with no targets or runners. Verify that deleting one
+of two laws fails the report comparison. Check the indexed law examples
+both alone and as compiler inputs. Try `COMPARE_KIO_PRIME` without a
+runner, then with `run.args`. Change a generated file on one route while
+leaving program output intact. The named case must fail. Check that an
+ordinary program rerun avoids the extra compilations. Use `--lint-only`
+to repeat a lint failure and `--also-lint` to repeat it alongside a named
+golden. Check that retry commands preserve host choices without dropping
+a check or compiling the same input twice for warnings.
 Verify that removing a runner still fails the corresponding `run.args` case.
 
 Exercise a rejected package test, a rejected Prime build and a running
@@ -954,7 +966,7 @@ the directory still triggers an error. Verify that a reader declared only
 by a dependency needs no input. Move it to a nested consumer module and
 require `input.stdin`. Check for one source verdict per castle regardless
 of the number of hosts. Introduce a formatting difference outside the
-draw and replay the printed `castles/NAME/source` command without a host.
+draw and replay the printed `castles/NAME --lint-only` command without a host.
 Test a failed refresh with no drift and a successful refresh that
 changes, adds or deletes a module. Check dependency order, cycle rejection
 and both skip markers. Check missing and incorrect `IS_KIO_PRIME`

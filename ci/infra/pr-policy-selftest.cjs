@@ -15,15 +15,15 @@ const source = lines.map(line => line.slice(12)).join('\n');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const policy = new AsyncFunction('github', 'context', 'core', source);
 
-async function check({ name, dir, followUp, rejected, library = false,
+async function check({ name, dir, followUp, rejected, library = false, stderrGrep,
   entryMode = '100644', ancestorMode = '040000', truncatedAt, missing = false,
-  warningFixture = false, sizes = {}, modulePath = 'src/main.kio', nestedPackage, missingLaw }) {
+  warningFixture = false, sizes = {}, extraSource = '', modulePath = 'src/main.kio', nestedPackage, missingLaw }) {
   const casePath = `test-data/contrib/${dir}`;
   const topLevelFiles = [
     'README.md', library ? 'run.test-only' : 'run.args', 'expected.stdout',
-    'expected.exit', 'expected.stderr'
+    'expected.exit', stderrGrep === undefined ? 'expected.stderr' : 'expected.stderr.grep'
   ];
-  for (const marker of ['KNOWN_FAILING', 'IS_KIO_PRIME']) {
+  for (const marker of ['KNOWN_FAILING', 'IS_KIO_PRIME', 'input.stdin', 'COMPARE_KIO_PRIME', 'run.build']) {
     if (marker in sizes) topLevelFiles.push(marker);
   }
   if (warningFixture) topLevelFiles.push('expected.warnings.json');
@@ -134,8 +134,11 @@ async function check({ name, dir, followUp, rejected, library = false,
         },
         async getBlob(args) {
           request(args);
+          if (args.file_sha === 'expected.stderr.grep' && stderrGrep !== undefined) {
+            return { data: { encoding: 'base64', content: Buffer.from(stderrGrep).toString('base64') } };
+          }
           assert(['package', 'module'].includes(args.file_sha), 'unexpected blob request');
-          const text = args.file_sha === 'package' ? 'pkg app;\n' : `mod main;\n${library ? 'equiv unit() { (); (); }\n' : ''}`;
+          const text = args.file_sha === 'package' ? 'pkg app;\n' : `mod main;\n${extraSource}\n${library ? 'equiv unit() { (); (); }\n' : ''}`;
           return { data: { encoding: 'base64', content: Buffer.from(text).toString('base64') } };
         }
       }
@@ -147,6 +150,9 @@ async function check({ name, dir, followUp, rejected, library = false,
     setFailed(message) { failures.push(message); }
   });
   assert.equal(failures.length, rejected ? 1 : 0, `${name}: policy verdict`);
+  if (stderrGrep !== undefined && rejected) {
+    assert.match(comments[0], /at least one pattern.*expected\.stderr\.grep/, name);
+  }
   if (missingLaw) {
     assert.match(comments[0], /must declare at least one `equiv` law/, name);
   }
@@ -159,6 +165,9 @@ async function check({ name, dir, followUp, rejected, library = false,
   let failed = 0;
   for (const fixture of [
     { name: 'lowercase new case / mixed-case login', dir: 'alice-42', followUp: false, rejected: false },
+    { name: 'empty stderr patterns', dir: 'alice-42', stderrGrep: '', rejected: true },
+    { name: 'comment-only stderr patterns', dir: 'alice-42', stderrGrep: ' \t# note\r\n \r\n', rejected: true },
+    { name: 'stderr pattern after a comment', dir: 'alice-42', stderrGrep: ' # note\r\n^warning: #1\r\n', rejected: false },
     { name: 'uppercase new case', dir: 'Alice-42', followUp: false, rejected: true },
     { name: 'uppercase follow-up', dir: 'Alice-42', followUp: true, rejected: true },
     { name: 'lowercase follow-up / no linked issue', dir: 'alice-42', followUp: true, rejected: false },
@@ -169,6 +178,18 @@ async function check({ name, dir, followUp, rejected, library = false,
     { name: 'Prime marker', dir: 'alice-42', sizes: { IS_KIO_PRIME: 0 }, rejected: false },
     { name: 'nonempty Prime marker', dir: 'alice-42', sizes: { IS_KIO_PRIME: 1 }, rejected: true },
     { name: 'nonempty library marker', dir: 'alice-42', library: true, sizes: { 'run.test-only': 1 }, rejected: true },
+    { name: 'mentions of the reader', dir: 'alice-42', rejected: false,
+      extraSource: '// read_ascii_line()\nfn label() { "read_ascii_line()" }\nfn try_read_ascii_line() {}' },
+    { name: 'reader after string with slashes', dir: 'alice-42', rejected: true,
+      extraSource: 'fn get() { log("// "); io.read_ascii_line() }' },
+    { name: 'reader across lines', dir: 'alice-42', rejected: true,
+      extraSource: 'host fn read_ascii_line\n  () -> String;' },
+    { name: 'compiler marker', dir: 'alice-42', sizes: { COMPARE_KIO_PRIME: 0 }, rejected: true },
+    { name: 'library reader', dir: 'alice-42', library: true, extraSource: 'host fn read_ascii_line();', rejected: false },
+    { name: 'library stdin', dir: 'alice-42', library: true, sizes: { 'input.stdin': 0 }, rejected: true },
+    { name: 'library without laws', dir: 'alice-42', library: true, modulePath: 'main.kio', rejected: true, missingLaw: true },
+    { name: 'Prime library', dir: 'alice-42', library: true, sizes: { IS_KIO_PRIME: 0 }, rejected: true },
+    { name: 'unsupported build marker', dir: 'alice-42', sizes: { 'run.build': 0 }, rejected: true },
     { name: 'regular library', dir: 'alice-42', library: true, rejected: false },
     { name: 'law outside src', dir: 'alice-42', library: true, modulePath: 'main.kio', rejected: true, missingLaw: true },
     { name: 'law in a nested package', dir: 'alice-42', library: true, rejected: true,

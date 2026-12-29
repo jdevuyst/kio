@@ -997,7 +997,7 @@ the native dependency, install, or loading mechanism the host guide teaches,
 import its public entry point, supply any host capabilities, create the
 package, and invoke an export with an observable result. Use the same
 `HOST_INTERFACE` case when it fits, or add a distinct case for the native
-integration. Run the exact case with `--all-impls --all-cases` and record
+integration. Run `kio-ci test run emissions/<backend>/<case>` and record
 the case path, native load/import and factory call, and result. The emissions
 corpus lint checks the spec roster and the presence of a host case. Review
 its source and exact execution to verify that it actually uses the public
@@ -1064,9 +1064,9 @@ When authoring or editing a golden, read
 [`ai/topics/kio-authoring.md`](../../topics/kio-authoring.md) first (trigger:
 editing a `.kio` file). Goldens demonstrate what a user would naturally write
 — never reshape the source to dodge an emitter gap (§ Before the first
-emitter line). Run the affected cases against the new backend with
-`--all-impls` or an explicit list per [`ai/topics/local-ci.md`](../../topics/local-ci.md)
-§ Local gate coverage.
+emitter line). Include the new backend in the applicable host checks.
+Follow [local gate coverage](../../topics/local-ci.md#local-gate-coverage)
+for each changed golden and for mechanical migrations.
 
 When authoring an emission, read the same topic plus
 [`test-data/emissions/README.md`](../../../test-data/emissions/README.md). Use a

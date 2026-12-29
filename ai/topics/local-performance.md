@@ -387,6 +387,13 @@ actual checkout and temporary filesystems. Allow room for expected build growth,
 not just the current command. Under pressure, measure the largest directories
 before choosing what to remove; free-space totals alone do not identify the cause.
 
+For a broad CI run, inspect `kio-ci cache info runners`. The
+[runner cache budget](local-tools.md#test-runner-artifact-cache)
+applies to each partition. On each filesystem, allow for growth across
+all selected partitions alongside Cargo builds, temporary files, logs
+and retries. Garbage collection may reclaim nothing if each partition
+is within budget.
+
 Inspect completed, no-longer-needed worktrees first. Preserve reachable commits,
 uncommitted and untracked work, and required evidence; confirm no process still
 uses the checkout before removing it through Git. Retain a useful warm worktree

@@ -30,6 +30,7 @@ pub enum Routing {
 pub enum Mode {
     Arguments,
     Observation,
+    ComparePrime,
     TestOnly,
     CheckOnly,
     DocCheck,
@@ -39,13 +40,16 @@ pub enum Mode {
 
 impl Mode {
     pub fn standard_build(self) -> bool {
-        matches!(self, Self::Arguments | Self::Observation | Self::TestOnly)
+        matches!(
+            self,
+            Self::Arguments | Self::Observation | Self::ComparePrime
+        )
     }
 
     pub fn frontend(self) -> bool {
         matches!(
             self,
-            Self::CheckOnly | Self::DocCheck | Self::CompilerScript
+            Self::CheckOnly | Self::TestOnly | Self::DocCheck | Self::CompilerScript
         )
     }
 
@@ -62,6 +66,7 @@ impl Mode {
             .collect::<Result<Vec<_>, _>>()?;
         files.sort();
         let file = match files.as_slice() {
+            [] if empty_marker(dir, "COMPARE_KIO_PRIME")? => return Ok(Self::ComparePrime),
             [] => return Err("no execution file".into()),
             [file] => file,
             _ => return Err(format!("multiple execution files: {files:?}")),
@@ -79,7 +84,7 @@ impl Mode {
         if !meta.is_file() {
             return Err(format!("{file:?} must be a regular file"));
         }
-        if matches!(mode, Self::CheckOnly | Self::DocCheck) && meta.len() != 0 {
+        if matches!(mode, Self::CheckOnly | Self::DocCheck | Self::TestOnly) && meta.len() != 0 {
             return Err(format!("{} must be empty", file.to_string_lossy()));
         }
         match mode {
@@ -114,7 +119,11 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
 // A source refresh may remove this file. Use the same validation before
 // relying on the marker for selection or checking the source grammar.
 pub(crate) fn prime_marker(dir: &Path) -> Result<bool, String> {
-    let path = dir.join("IS_KIO_PRIME");
+    empty_marker(dir, "IS_KIO_PRIME")
+}
+
+fn empty_marker(dir: &Path, name: &str) -> Result<bool, String> {
+    let path = dir.join(name);
     match path.symlink_metadata() {
         Ok(info) if info.is_file() && info.len() == 0 => Ok(true),
         Ok(_) => Err(format!(
@@ -239,11 +248,19 @@ pub struct Case {
     pub targets: Targets,
     pub known_failing: bool,
     pub prime: bool,
+    pub compare_prime: bool,
     pub cache_rerun: bool,
     pub baselines: Baselines,
 }
 
 impl Case {
+    pub fn has_host_target(&self) -> bool {
+        matches!(self.shape, Shape::Exact(_)) && self.targets.has_host()
+    }
+    pub fn builds(&self) -> bool {
+        self.mode.standard_build() || (self.mode == Mode::TestOnly && self.compare_prime)
+    }
+
     /// The frontend verdict is required even when no artifact can be built.
     pub fn without_artifact(&self) -> bool {
         self.mode == Mode::CheckOnly
@@ -294,6 +311,7 @@ impl Index {
                     case = true;
                 } else if name.as_encoded_bytes().starts_with(b"run.")
                     || name.as_encoded_bytes().starts_with(b"expected.")
+                    || name == "COMPARE_KIO_PRIME"
                     || name == "case.txt"
                     || name == "workdir" && kind.is_dir()
                 {
@@ -367,9 +385,24 @@ impl Index {
             .trim()
             .parse::<u8>()
             .map_err(|_| "invalid expected.exit")?;
+        let prime = prime_marker(dir)?;
+        if prime && mode == Mode::TestOnly {
+            return Err(
+                "run.test-only requires kio test, which is unavailable with IS_KIO_PRIME".into(),
+            );
+        }
         let (shape, targets) = self.package(dir, mode, status)?;
+        let compare_prime = mode == Mode::ComparePrime || empty_marker(dir, "COMPARE_KIO_PRIME")?;
+        if compare_prime
+            && (!matches!(mode, Mode::ComparePrime | Mode::Arguments)
+                || status != 0
+                || !matches!(shape, Shape::Exact(_))
+                || !targets.has_host())
+        {
+            return Err("COMPARE_KIO_PRIME requires a successful package with a declared host target, alone or with run.args".into());
+        }
         let known_failing = metadata(&dir.join("KNOWN_FAILING"))?.is_some();
-        let baselines = if mode.standard_build()
+        let baselines = if (mode.standard_build() || mode == Mode::TestOnly)
             && matches!(shape, Shape::Exact(_))
             && status == 0
             && !known_failing
@@ -388,7 +421,8 @@ impl Index {
             known_failing,
             cache_rerun: metadata(&dir.join("CACHE_HIT_ON_RERUN"))?
                 .is_some_and(|meta| meta.is_file()),
-            prime: prime_marker(dir)?,
+            prime,
+            compare_prime,
             baselines,
         })
     }

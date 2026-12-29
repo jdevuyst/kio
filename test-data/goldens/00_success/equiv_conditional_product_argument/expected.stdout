@@ -1,0 +1,4 @@
+  pass equiv `true_selects_first` in main
+  pass equiv `false_selects_second` in main
+
+result: 2/2 equiv blocks passed

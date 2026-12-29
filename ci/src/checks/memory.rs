@@ -1,7 +1,8 @@
 //! A single request covers compiler preparation and test execution.
 //! Plan JVM settings for the selected installation and the build of the
 //! compiler test suite. Never mutate the process environment.
-use crate::toolchain::{Environment, Installation, Origin};
+use super::artifact::Tool;
+use crate::toolchain::Environment;
 use std::{env, fs, path::Path};
 
 // Host scripts compile the whole loader. Building its generated Haskell
@@ -41,23 +42,22 @@ impl Policy {
         }
     }
 
-    pub(in crate::checks) fn prepare<'a>(self, tools: impl Iterator<Item = &'a mut Installation>) {
+    pub(in crate::checks) fn prepare_java<'a>(self, tools: impl Iterator<Item = &'a mut Tool>) {
         let mut request = None;
         let mut reported = std::collections::BTreeSet::new();
-        for tool in tools.filter(|t| t.host == "java") {
+        let mut installations = std::collections::BTreeMap::new();
+        for tool in tools {
             let low =
                 *request.get_or_insert_with(|| self.low(kio_ci_scheduler::memory_constrained));
-            let env = match &mut tool.origin {
-                Origin::Local(env)
-                | Origin::Verified {
-                    environment: env, ..
-                } => env,
-            };
+            let env = &mut tool.environment;
             let reason = if !low {
                 None
             } else if has_overrides(env) {
                 Some("existing JVM options")
-            } else if !hotspot(env) {
+            } else if !*installations
+                .entry(env.variables.get("JAVA_HOME").cloned().flatten())
+                .or_insert_with(|| hotspot(env))
+            {
                 Some("unverified JVM")
             } else {
                 None
@@ -65,7 +65,7 @@ impl Policy {
             let serial = low && reason.is_none();
             env.variables
                 .insert(SERIAL.into(), serial.then(|| "1".into()));
-            if reported.insert((tool.version.to_string(), serial, reason)) {
+            if reported.insert((tool.version.clone(), serial, reason)) {
                 let mode = if serial {
                     "uses Serial GC"
                 } else {
@@ -78,7 +78,7 @@ impl Policy {
                     Self::Low => "low",
                 };
                 eprintln!(
-                    "With --memory={policy}, javac {} {mode}{why}. Runtime unchanged.",
+                    "With --memory={policy}, the Java runner's javac {} {mode}{why}. Runtime unchanged.",
                     tool.version
                 );
             }

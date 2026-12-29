@@ -1,0 +1,9 @@
+  pass equiv `integer_decimal` in main
+  pass equiv `integer_zero` in main
+  pass equiv `float_exponent` in main
+  pass equiv `float_rounded` in main
+  pass equiv `float_alias` in main
+  pass equiv `double_alias` in main
+  pass equiv `underflow` in main
+
+result: 7/7 equiv blocks passed

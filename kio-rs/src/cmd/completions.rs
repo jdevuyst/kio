@@ -159,10 +159,17 @@ fn literal_options<'a>(command: &str, flags: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
-/// Bash and zsh can consume the same words once the command and the
-/// current completion prefix have been removed.
+/// Scan the words before the current completion prefix. Leading command
+/// names do not consume an operand.
 fn scan_operands(command: &str, flags: &[&str], words: &str) -> String {
     let values = literal_options(command, flags).join("|");
+    // Match strip_no_cache_flags. Build and sig consume even --no-cache
+    // as a literal operand. Outside an operand the case below ignores it.
+    let global = if matches!(command, "build" | "sig") {
+        ""
+    } else {
+        "                if [[ $word == --no-cache ]]; then continue; fi\n"
+    };
     // COMP_WORDS can split --pkg=NAME at the equals sign.
     let inline = if command != "sig" {
         "                if [[ $operand == value && $word == \"=\" ]]; then continue; fi\n"
@@ -172,8 +179,7 @@ fn scan_operands(command: &str, flags: &[&str], words: &str) -> String {
     let mut text = format!(
         r#"            local word operand='' operation=''
             for word in "{words}"; do
-                if [[ $word == --no-cache ]]; then continue; fi
-{inline}                if [[ -n $operand ]]; then operand=''; continue; fi
+{global}{inline}                if [[ -n $operand ]]; then operand=''; continue; fi
                 case $word in
                     {values}) operand=value ;;
 "#
@@ -513,7 +519,8 @@ fn render_zsh() -> String {
     out.push_str("    )\n");
     out.push_str("    local curcontext=\"$curcontext\" state line\n");
     out.push_str(
-        r#"    local -a prior
+        r#"    local -a prior operands
+    operands=("${words[@]:1:$((CURRENT-2))}")
     prior=("${(@)words[1,CURRENT-1]:#--no-cache}")
     words=("${prior[@]}" "${words[@]:$((CURRENT-1))}")
     CURRENT=$(( ${#prior} + 1 ))
@@ -550,17 +557,13 @@ fn render_zsh() -> String {
                     out.push_str("                                if [[ $original_words[original_current-1] == --format ]]; then compadd -- html md; return; fi\n");
                 }
                 if flags.contains(&"--package") {
-                    out.push_str(&scan_operands(
-                        "build",
-                        flags,
-                        "${words[@]:2:$((CURRENT-3))}",
-                    ));
+                    out.push_str(&scan_operands("build", flags, "${operands[@]}"));
                     out.push_str(
                         "                                if [[ -n $operand ]]; then return 0; fi\n",
                     );
                 }
                 if flags.contains(&"--ignore-warning") {
-                    out.push_str(&format!("                                if [[ $original_words[original_current-1] == --ignore-warning ]]; then\n                                    _values 'warning keyword' {}\n                                    return\n                                fi\n",warning_keywords()));
+                    out.push_str(&format!("                                if [[ $operands[-1] == --ignore-warning ]]; then\n                                    _values 'warning keyword' {}\n                                    return\n                                fi\n",warning_keywords()));
                 }
                 out.push_str(&format!(
                     "                                compadd -- {} -h --help ;;\n",
@@ -638,17 +641,13 @@ fn render_zsh() -> String {
             continue;
         }
         if matches!(s.name, "build" | "sig" | "init" | "setup") {
-            out.push_str(&scan_operands(
-                s.name,
-                s.flags,
-                "${words[@]:1:$((CURRENT-2))}",
-            ));
+            out.push_str(&scan_operands(s.name, s.flags, "${operands[@]}"));
             out.push_str(&format!(
                 "                    case $operand in\n                        warning) compadd -- {}; return ;;\n                        end|value) return 0 ;;\n                    esac\n",
                 warning_keywords()
             ));
         } else if s.flags.contains(&"--ignore-warning") {
-            out.push_str("                    if [[ $original_words[original_current-1] == --ignore-warning ]]; then\n");
+            out.push_str("                    if [[ $operands[-1] == --ignore-warning ]]; then\n");
             out.push_str(&format!(
                 "                        _values 'warning keyword' {}\n",
                 warning_keywords()
@@ -770,7 +769,9 @@ function __kio_slot
     set -l slot option
     set -l operation option
     for word in (commandline -opc)[2..-1]
-        if test "$word" = --no-cache; continue; end
+        if test "$word" = --no-cache; and not contains -- "$argv[1]" build sig
+            continue
+        end
         if test $slot != option
             set slot option
         else if contains -- "$word" $argv[2..-2]
@@ -1185,6 +1186,18 @@ expect_kio tar.gz-concat manual export --format = tar.gz-c
 expect_kio --no-cache --no
 expect_kio none sig commit -m sam
 expect_kio path sig commit -m --ignore-warning sam
+expect_kio --stdout sig commit -m --no-cache --st
+expect_kio --stdout sig commit --message --no-cache --st
+expect_kio --check build --pkg --no-cache --ch
+expect_kio --check build --package --no-cache --ch
+expect_kio --dry-run clean build --pkg --no-cache --dr
+expect_kio --check build --no-cache --pkg demo --ch
+expect_kio --check build --ignore-warning --no-cache --ch
+expect_kio --since sig log --ignore-warning --no-cache --sin
+expect_kio --deny-warnings check --ignore-warning --no-cache --den
+expect_kio --include-deps test --ignore-warning --no-cache --in
+expect_kio --dry-run dep fetch --ignore-warning --no-cache --dr
+expect_kio --dry-run clean dep --ignore-warning --no-cache --dr
 expect_kio none build --pkg --ignore-warning unused-im
 expect_kio --check build --pkg -- --ch
 expect_kio none build -- --ch

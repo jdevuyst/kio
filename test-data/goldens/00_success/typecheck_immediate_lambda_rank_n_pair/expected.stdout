@@ -1,1 +1,3 @@
+  pass equiv `return_unit_tail` in rank_n_pair
 
+result: 1/1 equiv block passed

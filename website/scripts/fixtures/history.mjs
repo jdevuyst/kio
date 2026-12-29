@@ -4,7 +4,22 @@ import os from 'node:os'
 import path from 'node:path'
 
 export function historyFixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'website-history-fixture.'))
+  // Vite resolves routes through real paths, including the temporary directory.
+  const workspace = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'website-history-fixture.'))
+  const cleanup = () => fs.rmSync(workspace, { recursive: true, force: true })
+  try {
+    const root = path.join(workspace, 'repo')
+    const websiteDir = path.join(workspace, 'site')
+    fs.mkdirSync(root)
+    fs.mkdirSync(websiteDir)
+    return { ...populateRepository(root), websiteDir, cleanup }
+  } catch (error) {
+    cleanup()
+    throw error
+  }
+}
+
+function populateRepository(root) {
   const git = (...args) => {
     const result = spawnSync('git', ['-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', '-c', 'tag.gpgSign=false', '-C', root, ...args], {
       encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: '2020-01-01T12:00:00Z', GIT_COMMITTER_DATE: '2020-01-01T12:00:00Z' }
@@ -67,5 +82,5 @@ export function historyFixture() {
   ])
   const url = (revision, name) => `https://github.com/jdevuyst/kio/blob/${revision}/docs/guides/${name}.md`
   const blogPages = new Map([['blog/fixture.html', `<h1>Fixture post</h1>${['changed', 'equal', 'deleted', 'image-only', 'code-space', 'frontmatter'].map(name => `<a href="${url(first, name)}#stable-anchor">${name}</a>`).join('')}<a href="${url(second, 'related')}">second revision</a><a href="${url(first, 'changed')}">duplicate reference</a><a href="https://github.com/jdevuyst/kio/blob/${first}/specs/language.md">specs stay external</a>`]])
-  return { root, first, second, between, current, blogPages, currentPages, git, write, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
+  return { root, first, second, between, current, blogPages, currentPages, git, write }
 }

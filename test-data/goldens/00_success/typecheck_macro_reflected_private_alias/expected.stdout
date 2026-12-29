@@ -1,0 +1,3 @@
+  pass equiv `generated_alias_type_app_matches_direct_identity` in main
+
+result: 1/1 equiv block passed

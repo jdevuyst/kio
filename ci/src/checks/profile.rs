@@ -102,10 +102,11 @@ impl Profile {
                 .iter()
                 .any(|arg| HostOption::of(arg) == Some(axis))
         };
-        if request
-            .suites
-            .keys()
-            .any(|suite| suite.uses_hosts() && *suite != Suite::Prime)
+        if !options.lint_only
+            && request
+                .suites
+                .keys()
+                .any(|suite| suite.uses_hosts() && *suite != Suite::Prime)
         {
             for &flag in self.hosts {
                 let axis = HostOption::of(flag).expect("implementation setting in profile");

@@ -1,0 +1,4 @@
+  pass equiv `true_through_aliases` in consumer
+  pass equiv `distinct_result_carrier` in consumer
+
+result: 2/2 equiv blocks passed

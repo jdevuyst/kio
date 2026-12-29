@@ -89,6 +89,26 @@ decline even a safe edit.
 
 ## Completion
 
+The Lean results below assume a set of candidates. Two earlier steps
+determine which edits make sense at a particular cursor position.
+
+For a field in a closed list, the parser has already seen the preceding
+entries. It examines the remaining entries at the same depth, excluding
+the field being replaced. Together these cover the other fields of the
+list. A name inside a nested group cannot occupy an outer slot. A
+repeatable field remains available.
+
+For an import selection, replacing the source name can leave an alias
+in place. In that case the alias determines the local binding, regardless
+of the proposed source. Otherwise the proposed name must itself be free.
+For operators, compare dispatch keys and check that the proposed pattern
+admits the written alias. A rejected alias can constrain a repair without
+introducing a binding. These checks depend on the declarations and
+siblings recovered by the parser. They cannot exclude conflicts with
+unrecovered text. The [field tests](../../../kio-rs/tests/lsp_smoke/completion_context.rs)
+and [import tests](../../../kio-rs/tests/lsp_smoke/completion_calls.rs)
+exercise these steps in Rust.
+
 For a selective import, the [scope walk](../../../kio-rs/src/scope_walk.rs)
 identifies the local name by its token, including the destination of an
 alias. [Completion](../../../kio-rs/src/lsp/completion.rs) uses that same

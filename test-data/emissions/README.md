@@ -32,11 +32,11 @@ Every case satisfies all of these structural rules:
 - It contains exactly one empty subject marker: `HOST_INTERFACE` or `ARTIFACT_SHAPE`.
 - `workdir/` contains one root `*.pkg.kio`. Its target has the same name and backend as the bucket. Only a `HOST_INTERFACE` comparison may add named targets for that backend, each with its own output directory. Keep target headers on one line.
 - A `HOST_INTERFACE` case may build additional packages. Each nested manifest declares only the backend-named target. The host must also exercise the root artifact.
-- `run.sh` is the only execution file. There is no `run.args`, `run.test-only`, `run.check-only`, `KNOWN_FAILING`, or `oracles/` directory.
+- `run.sh` is the only execution file. There is no `run.args`, `run.test-only`, `run.check-only`, `COMPARE_KIO_PRIME`, `KNOWN_FAILING`, or `oracles/` directory.
 - `expected.exit` is exactly `0`, with or without a final newline, and exactly one stderr-policy file is present.
 - The case is self-contained and portable. It names no checkout, home, scratch, or machine-specific path.
 
-Each `run.sh` has a non-empty leading `# SUBJECT: ...` comment after its shebang, stating the generated-host fact it proves. A `# CONTRACT: ...` line may name the backend-spec heading or recorded measurement that makes the assertion durable. The script uses `$KIO_BIN` for the selected compiler, preserves the harness-provided `PATH`, and invokes native compilers by bare command name so compiler admission remains in force. It does not invoke `$KIO_RUNNER`; the emissions orchestrator supplies a rejecting runner as a tripwire because the case owns its host/artifact assertion.
+Each `run.sh` has a non-empty leading `# SUBJECT: ...` comment after its shebang, stating the generated-host fact it proves. A `# CONTRACT: ...` line may name the backend-spec heading or recorded measurement that makes the assertion durable. The script uses `$KIO_BIN` for the selected compiler, preserves the harness-provided `PATH`, and invokes native compilers by bare command name so compiler admission remains in force. The case checks the host code or artifact itself. CI rejects scripts that mention `KIO_RUNNER`.
 
 Run cases through the harness. Each invocation starts in a private copy of
 the whole case, including `workdir/` and any `host/` files. Build there.
@@ -55,8 +55,8 @@ For a root package with multiple targets, replace the build line with
 If all work happens inside the package, use `scratch=$PWD/workdir` and
 `cd "$scratch"` instead.
 
-The orchestrator also pins `--cache-base` below its own temporary root. Emission builds therefore leave neither `out/` nor a Kio cache in the checked-in case and do not use the machine-shared test-runner artifact cache. Go cases share compiled Go
-objects within one emissions invocation. Each case still runs its own host assertions.
+Generated files stay in the private copy. Go cases share compiled Go
+objects within one emissions invocation. Each case runs its own host assertions.
 
 For Haskell the harness supplies each invocation with a private Cabal
 directory and a configuration with no remote repositories. Leave that

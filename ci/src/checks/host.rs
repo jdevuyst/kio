@@ -34,7 +34,7 @@ impl Profile {
     pub fn for_case(suite: Suite, entry: &Entry<'_>) -> Option<Self> {
         if !suite.uses_hosts()
             || entry.body == crate::corpus::Body::Omitted
-            || !(entry.case.mode.standard_build()
+            || !(entry.case.builds()
                 || (suite.golden()
                     || matches!(suite, Suite::Poc | Suite::Emissions | Suite::Contrib))
                     && entry.case.mode == crate::corpus::Mode::HostScript)

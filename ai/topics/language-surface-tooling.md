@@ -1,6 +1,7 @@
 # Language Surface Tooling
 
-Trigger: changing language syntax, parser tokens, formatter output, user-facing grammar, or language semantics; editing LSP, REPL, token classification, editor grammar/extension code, or completion tests and browser completion code.
+Use this checklist for changes to the language and its tools listed in
+the [trigger table](../../AGENTS.md#trigger-table).
 
 ## Gate 0: establish contract authority
 

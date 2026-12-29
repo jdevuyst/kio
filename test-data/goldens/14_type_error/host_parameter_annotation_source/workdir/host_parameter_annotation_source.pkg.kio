@@ -1,12 +1,5 @@
 pkg host_parameter_annotation_source;
 
-build {
-  target js {
-    out "out/js/";
-    baseline es2020;
-  };
-}
-
 bridge {
   main;
   provider;

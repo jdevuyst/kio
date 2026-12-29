@@ -277,9 +277,10 @@ fn binary_emits_byte_identical_output_across_runs() {
     let mut baseline: Option<BTreeMap<String, Vec<u8>>> = None;
     for i in 0..runs {
         let tmp = tempdir();
+        let output = tmp.path().join("batch");
         let status = Command::new(&bin)
             .arg("--output")
-            .arg(tmp.path())
+            .arg(&output)
             .arg("--seed")
             .arg("42")
             .arg("--count")
@@ -292,7 +293,7 @@ fn binary_emits_byte_identical_output_across_runs() {
             status.success(),
             "kio-gen exited with {status:?} on run {i}"
         );
-        let snapshot = walk_output(tmp.path());
+        let snapshot = walk_output(&output);
         if let Some(prev) = baseline.as_ref() {
             assert_eq!(
                 &snapshot, prev,
@@ -301,6 +302,46 @@ fn binary_emits_byte_identical_output_across_runs() {
         } else {
             baseline = Some(snapshot);
         }
+    }
+}
+
+#[test]
+fn binary_requires_a_new_output_directory() {
+    let tmp = tempdir();
+    let generate = |output: &str, seed: &str| {
+        Command::new(env!("CARGO_BIN_EXE_kio-gen"))
+            .current_dir(tmp.path())
+            .args(["--seed", seed, "--count", "1", "--output", output])
+            .output()
+            .expect("spawn kio-gen")
+    };
+    let empty = tmp.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    let batch = "nested/batch";
+    let first = generate("empty/../nested/batch", "2");
+    assert!(first.status.success(), "{first:?}");
+    assert!(!walk_output(&tmp.path().join(batch)).is_empty());
+
+    fs::write(tmp.path().join("keep"), "original").unwrap();
+    let original = walk_output(tmp.path());
+    for existing in [
+        batch,
+        "empty",
+        "keep",
+        ".",
+        "unwanted/..",
+        "empty/unwanted/../../empty",
+    ] {
+        let result = generate(existing, "3");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "accepted {existing}");
+        assert!(
+            stderr.contains("--output") && stderr.contains(existing),
+            "{stderr}"
+        );
+        assert_eq!(walk_output(tmp.path()), original, "changed {existing}");
+        assert!(fs::read_dir(&empty).unwrap().next().is_none());
+        assert!(!tmp.path().join("unwanted").exists());
     }
 }
 

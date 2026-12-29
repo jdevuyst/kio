@@ -44,7 +44,9 @@ Classify every hit as exactly one of:
 - **Admissible** — one of the classes in the topic file: a reservation stated
   as a current rejection, a concrete current-caveat banner, the exact Host API
   stability field, a forward-compatibility contract, a policy conditional, or
-  a link to GitHub Issues. Cite the class. Backend maturity and ad hoc
+  a link to GitHub Issues. For a blog author's plans and hopes, apply the
+  [blog review rule](../review-blog-post/SKILL.md) and check any claims about
+  existing behavior separately. Cite the class. Backend maturity and ad hoc
   stability labels remain findings, not caveats.
 - **Homonym false positive** — the phrase means something else (the argument-slot planner's "planned slot" in `specs/language.md`, "not yet sealed" describing runtime `kio sig` state, "not yet in scope" describing declaration-order semantics, install advice about "future shells").
 - **Finding** — a deferred-feature note, an unbuilt component presented as real (a consumer list naming a tool that doesn't exist — verify existence in the tree, don't trust the prose), or dev-process narration.

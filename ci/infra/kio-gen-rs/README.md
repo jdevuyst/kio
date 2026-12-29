@@ -7,11 +7,14 @@ For how kio-gen plugs into the wider tests harness, see [`test-data/README.md`](
 ## Quick start
 
 ```sh
-# From ci/infra/kio-gen-rs, generate a batch into a directory of your choice.
+# From ci/infra/kio-gen-rs
 kio-ci exec cargo run --locked --bin kio-gen -- --output ./batch --count 500
 ```
 
-Use `--seed N` to replay a batch and `--count N` to set its size.
+Give each batch a new `--output` directory. The generator creates missing
+parents and refuses an existing output path, even an empty directory.
+If the path contains `..`, the part through the last `..` must already
+resolve to a directory. To replay a batch, use the same `--seed N` and `--count N` with a new path.
 By default, each program has a 20% chance of remaining valid. The generator
 chooses uniformly among the mutation categories for the other programs.
 Use `--no-shrink` to keep the full body of a mutated program.
@@ -67,24 +70,27 @@ standard `prog.print_i32` capability; `generated-surface-main` replaces
 `prog.Bool` with `types.Bool` and adds the four role types in the bundled
 `testapi` module. Valid functions returning `I32`
 are closed with the existing typed inhabitant construction and invoked through
-one shared `kio_gen_observed` function. The `run.observe` file names the runner protocol.
-The harness captures the small
-nonnegative integer, validates it, and appends an ordinary `equiv` comparing
+one shared `kio_gen_observed` function. The `run.observe` file names the
+runner protocol. The harness validates the final line as a small nonnegative
+integer and appends an ordinary `equiv` comparing
 that same call with the observed literal in an isolated source copy. The full
 CLI's `kio test` reduces the generated computation, including lambda, product,
 choice and polymorphic flows. Host arithmetic remains opaque. Core comparison
-cases retain `IS_KIO_PRIME`; `SKIP_KIO_PRIME_RUN` keeps their surface test command
-on the full CLI while retaining the source grammar and applicable phase checks.
-The emitted source and script can be promoted together without the generator.
-Other return types keep the existing runtime oracle.
+cases keep `IS_KIO_PRIME` for the source grammar check and
+`SKIP_KIO_PRIME_RUN` for the surface test command. Applicable artifact
+checks still run. Other return types use `run.args`.
+
+Only generated cases accept `run.observe`. To promote a failure, preserve
+the comparison in a golden as shown in [Test layers](../../../TESTING.md#test-layers).
 
 Surface-mode valid cases also carry an invoked finite `ControlProbe`, selecting
 `generated-control-main`: the same eighteen role types and integer printer plus
 the standard `testapi/io.print` capability. Its independent schedule/value model
 computes receiver, action, bind, eager product and explicitly delayed
-thunk/sequence traces, including selected string values. The comparison script
-preserves this trace for the harness's existing assertions. The renderer does
-not compute expectations or interpret the general generated AST.
+thunk/sequence traces, including selected string values. The harness
+compares the trace with `expected.stdout` after separating any integer
+observation. The renderer computes neither the expected trace nor the
+value of the general generated expression.
 
 The control domain includes three sequence receivers, zero through three bind/action steps, lexical lets/references/shadows, bounded nesting, and all nine ordered product/thunk/sequence descriptor pairs. Probe cases declare JS, TS, Python, Java, Rust, Go, Swift and Haskell targets. Invalid cases, including unshrunken mutations, drop the probe; `--prime-only` never creates it. Seeded semantic distribution assertions print first witness seeds, while literal trace tests, deterministic source/stdout/protocol checks and actual cross-backend execution provide independent coverage. Existing handwritten control goldens remain unchanged.
 
@@ -281,4 +287,8 @@ What we explicitly aren't building: a per-file coverage table with file-by-file 
 
 ## Persistence
 
-The generated corpus is **ephemeral**. The binary chooses a random seed unless `--seed N` is passed, and always logs the seed so any failure can be reproduced. GitHub Actions uses that default random seed behavior for its generated-case sweeps; only manually-promoted failures land in [`test-data/goldens/`](../../../test-data/goldens/).
+The generated corpus is **ephemeral**. The standalone binary chooses a
+random seed unless given `--seed N`. The CI launcher chooses a seed and
+passes it to the generator. Reuse the `--gen-seed` and `--gen-count`
+options from the retry command to repeat that batch. Only manually
+promoted failures land in [`test-data/goldens/`](../../../test-data/goldens/).

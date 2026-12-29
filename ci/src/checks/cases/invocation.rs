@@ -59,6 +59,7 @@ impl Invocation {
         run: &Run,
         expected: &Expected,
         operation: Isolated,
+        warnings: Option<&super::Unit>,
     ) -> Result<(), String> {
         if matches!(operation, Isolated::DocCheck) {
             let mut cmd = source::command(&run.compiler, &self.case);
@@ -66,7 +67,10 @@ impl Invocation {
             cmd.args(["doc", "check"]);
             return expected.check(work, &run.scratch.work(), &work.compiler_output(cmd)?);
         }
-        let cmd = self.script_command(run)?;
+        let mut cmd = self.script_command(run)?;
+        if let Some(unit) = warnings {
+            unit.observe(run, &mut cmd)?;
+        }
         let result = self.run_script(work, &cmd)?;
         expected.check_script(work, &run.scratch.work(), &result, None)
     }

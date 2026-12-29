@@ -21,6 +21,11 @@ pub(super) enum Comparison {
     IfBuildable { package: String, status: u8 },
 }
 
+pub(super) enum ResultKind {
+    Compared,
+    Skipped(&'static str),
+}
+
 pub(super) fn check(
     work: &Work,
     run: &Run,
@@ -28,7 +33,8 @@ pub(super) fn check(
     build: &Build,
     comparison: &Comparison,
     warnings: &Unit,
-) -> Result<&'static str, String> {
+    check_declarations: bool,
+) -> Result<ResultKind, String> {
     let (package, expected) = match comparison {
         Comparison::Required(name) => (name, None),
         Comparison::IfBuildable { package, status } => (package, Some(*status)),
@@ -48,12 +54,16 @@ pub(super) fn check(
         .arg(build.target);
     let prepared = work.compiler_output(prepare)?;
     if expected == Some(11) && prepared.status.code() == Some(11) {
-        return Ok("skip Kio′ comparison (expected manifest parse error)");
+        return Ok(ResultKind::Skipped(
+            "skip Kio′ comparison (expected manifest parse error)",
+        ));
     }
     let prepared = success(prepared, "preparing Kio′ manifest")?;
     if prepared.stdout.is_empty() {
         if expected.is_some() {
-            return Ok("skip Kio′ comparison (no matching target)");
+            return Ok(ResultKind::Skipped(
+                "skip Kio′ comparison (no matching target)",
+            ));
         }
         return Err(format!(
             "no round-trip target for successful {} build",
@@ -78,7 +88,7 @@ pub(super) fn check(
     let mut combined_failure = None;
     if expected.is_none_or(|status| status == 0) {
         let combined = compile(&[DIRECT, PRIME])?;
-        if expected.is_none() || combined.status.success() {
+        if expected.is_none() || !matches!(combined.status.code(), Some(10..=16 | 20 | 30 | 40)) {
             success(combined, "combined direct and Kio′ build")?;
         } else {
             for dir in [&direct, &emitted] {
@@ -92,7 +102,9 @@ pub(super) fn check(
     if expected.is_some_and(|status| status != 0) || combined_failure.is_some() {
         let result = compile(&[DIRECT])?;
         if matches!(result.status.code(), Some(10..=16 | 20 | 30 | 40)) {
-            return Ok("skip Kio′ comparison (direct build rejected)");
+            return Ok(ResultKind::Skipped(
+                "skip Kio′ comparison (direct build rejected)",
+            ));
         }
         success(result, "direct build")?;
         if let Some(failure) = combined_failure {
@@ -102,6 +114,18 @@ pub(super) fn check(
             )?;
         }
         success(compile(&[PRIME])?, "emitting Kio′")?;
+    }
+    if check_declarations
+        && let Some(declarations) = super::artifact::comparison_declarations(
+            work,
+            &run.compiler,
+            &stage.0,
+            DIRECT,
+            build.target,
+            build.baseline().expect("compiled comparison").name,
+        )?
+    {
+        build.declarations(work, &stage.0, &declarations)?;
     }
     let tree = inventory(&direct)?;
     for (file, kind) in inventory(&emitted)? {
@@ -147,7 +171,7 @@ pub(super) fn check(
     if let Some(path) = other.keys().next() {
         return Err(format!("extra Kio′ output at {}", path.display()));
     }
-    Ok("compare direct and Kio′ output")
+    Ok(ResultKind::Compared)
 }
 
 fn success(result: Output, step: &str) -> Result<Output, String> {

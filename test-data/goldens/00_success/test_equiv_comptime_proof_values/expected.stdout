@@ -1,0 +1,9 @@
+  pass equiv `boolean` in main
+  pass equiv `string` in main
+  pass equiv `message` in main
+  pass equiv `conditional_true` in main
+  pass equiv `conditional_false` in main
+  pass equiv `conditional_partial` in main
+  pass equiv `conditional_function_result` in main
+
+result: 7/7 equiv blocks passed

@@ -83,7 +83,7 @@ pub fn handle_completion(
     complete_source(
         uri,
         position,
-        source,
+        &LineIndex::new(source),
         CompletionSources {
             local: analysis,
             catalog: analysis,
@@ -123,11 +123,13 @@ pub(crate) fn handle_completion_request(
     ) {
         return None;
     }
-    let source = if let Some(document) = state.document(uri) {
-        document.text().to_owned()
+    let line_index = if let Some(document) = state.document(uri) {
+        LineIndex::new(document.text())
     } else {
         match crate::lsp::util::file_uri_path(uri) {
-            crate::lsp::util::FileUriPath::Path(path) => std::fs::read_to_string(path).ok()?,
+            crate::lsp::util::FileUriPath::Path(path) => {
+                LineIndex::new(&std::fs::read_to_string(path).ok()?)
+            }
             crate::lsp::util::FileUriPath::InvalidFile => return None,
             crate::lsp::util::FileUriPath::NonFile => return None,
         }
@@ -140,7 +142,7 @@ pub(crate) fn handle_completion_request(
     let mut result = complete_source(
         uri,
         position,
-        &source,
+        &line_index,
         CompletionSources {
             local,
             catalog,
@@ -322,12 +324,13 @@ impl<'a> CompletionSources<'a> {
 fn complete_source(
     uri: &Uri,
     position: &Position,
-    source: &str,
+    line_index: &LineIndex,
     sources: CompletionSources<'_>,
 ) -> Option<CompletionResult> {
     use crate::ast::KioFileKind;
     use crate::pass::parser::probe_tooling;
-    let byte_offset = LineIndex::new(source).position_to_offset(LspPosition {
+    let source = line_index.source();
+    let byte_offset = line_index.position_to_offset(LspPosition {
         line: position.line,
         character: position.character,
     });
@@ -354,7 +357,7 @@ fn complete_source(
     {
         return Some(doc_comments::complete(
             uri,
-            source,
+            line_index,
             byte_offset,
             kind,
             &probe,
@@ -417,18 +420,18 @@ fn complete_source(
             }
         }
     }
-    if cursor.import.is_some()
-        && let Some(importer) = &probe.facts.module_path
-    {
-        return Some(CompletionResult::syntax(import_list_candidates(
-            source, cursor, importer, &sources,
-        )));
-    }
     let scope_module = crate::scope_walk::tooling_module(&probe);
     let module = scope_module.as_deref();
+    if cursor.import.is_some()
+        && let Some(importer) = module
+    {
+        return Some(CompletionResult::syntax(import_list_candidates(
+            line_index, cursor, importer, &sources,
+        )));
+    }
     if cursor.slot == crate::pass::parser::CursorSlot::BlockLabel {
         return Some(CompletionResult::syntax(block_calls::complete_labels(
-            &probe, module, &sources,
+            &probe, module, &sources, line_index,
         )));
     }
     let entries = crate::scope_walk::tooling_candidates(&probe);
@@ -654,7 +657,6 @@ fn complete_source(
                 }),
         );
     }
-    let line_index = LineIndex::new(probe.source);
     for item in &mut result.items {
         let (replacement, keyword_text, additional) =
             cursor.keyword_edit(probe.source, &item.label);
@@ -695,10 +697,137 @@ fn complete_source(
         needs_local_metadata,
     })
 }
+
+/// Occupied *local* destinations for one selector edit. Even a later sibling
+/// or declaration in the same module can conflict. Expression scope and a
+/// provider's other exports cannot change this set.
+#[derive(Default)]
+struct ImportBindings<'a> {
+    names: std::collections::HashSet<String>,
+    operators: std::collections::HashSet<crate::ast::OperatorDispatchKey>,
+    name_alias: Option<&'a str>,
+    operator_alias: Option<&'a crate::ast::OperatorGrammar>,
+}
+
+impl<'a> ImportBindings<'a> {
+    fn new(module: &'a Module, cursor: &'a crate::pass::parser::CursorContext) -> Self {
+        use crate::ast::ImportKind;
+        let mut bindings = Self::default();
+        let context = cursor.import.as_ref().expect("import cursor");
+        bindings.operator_alias = context.rejected_rename.as_ref();
+        let edited = cursor.atom.replacement;
+        let mut selections = context.selected.as_slice();
+        for import in &module.imports {
+            match &import.kind {
+                ImportKind::Qualified { alias, .. } => {
+                    bindings.names.insert(alias.clone());
+                }
+                ImportKind::Selective { from, items } => {
+                    if from.span == context.provider.span {
+                        selections = items;
+                    } else {
+                        bindings.record(items, edited);
+                    }
+                }
+                ImportKind::Intrinsics => bindings.names.extend(
+                    crate::pass::resolve::PRIME_INTRINSICS
+                        .iter()
+                        .copied()
+                        .map(String::from),
+                ),
+                ImportKind::Comptime => bindings.names.extend(
+                    crate::comptime::PUBLIC_COMPTIME_NAMES
+                        .iter()
+                        .copied()
+                        .map(String::from),
+                ),
+            }
+        }
+        // An unfinished import can leave just its completed prefix in the cursor.
+        bindings.record(selections, edited);
+        for entry in crate::doc_entry::documented_items_module(module) {
+            if let Some(grammar) = Self::operator(&entry) {
+                bindings.operators.insert(grammar.dispatch_key());
+            } else {
+                bindings.names.insert(entry.name().to_owned());
+            }
+        }
+        bindings
+    }
+
+    fn record(&mut self, selections: &'a [crate::ast::ImportItem], edit: crate::span::Span) {
+        use crate::ast::ImportItem;
+        for item in selections {
+            match item {
+                ImportItem::Name { span, alias, .. } => {
+                    if span.start < edit.end && edit.start < span.end {
+                        self.name_alias = alias
+                            .as_ref()
+                            .filter(|a| edit.end <= a.span.start)
+                            .map(|a| a.local.as_str());
+                    } else {
+                        self.names
+                            .insert(item.as_local_name().expect("named import").to_owned());
+                    }
+                }
+                ImportItem::OperatorPattern {
+                    span,
+                    grammar,
+                    alias,
+                    ..
+                } => {
+                    if span.start < edit.end && edit.start < span.end {
+                        self.operator_alias = alias
+                            .as_ref()
+                            .filter(|a| edit.end <= a.span.start)
+                            .map(|a| &a.local);
+                    } else {
+                        self.operators
+                            .insert(alias.as_ref().map_or(grammar, |a| &a.local).dispatch_key());
+                    }
+                }
+            }
+        }
+    }
+
+    fn operator(entry: &crate::doc_entry::DocEntry<'_>) -> Option<crate::ast::OperatorGrammar> {
+        use crate::ast::{OpBody, OperatorGrammar};
+        use crate::doc_entry::DocEntry;
+        match entry {
+            DocEntry::Op(op, _) => {
+                let OpBody::Normal { kind, pattern, .. } = &op.body;
+                Some(OperatorGrammar::fixed(*kind, pattern))
+            }
+            DocEntry::VariadicOperator(op, _) => {
+                Some(OperatorGrammar::variadic(&op.open, &op.spec))
+            }
+            _ => None,
+        }
+    }
+
+    fn alias_taken(&self) -> bool {
+        self.name_alias
+            .is_some_and(|name| self.names.contains(name))
+            || self
+                .operator_alias
+                .is_some_and(|alias| self.operators.contains(&alias.dispatch_key()))
+    }
+
+    fn accepts(&self, entry: &crate::doc_entry::DocEntry<'_>) -> bool {
+        let Some(grammar) = Self::operator(entry) else {
+            return self.name_alias.is_some() || !self.names.contains(entry.name());
+        };
+        match self.operator_alias {
+            Some(alias) => grammar.validate_rename(alias).is_ok(),
+            None => !self.operators.contains(&grammar.dispatch_key()),
+        }
+    }
+}
+
 fn import_list_candidates(
-    source: &str,
+    line_index: &LineIndex,
     cursor: &crate::pass::parser::CursorContext,
-    importer: &crate::ast::ModulePath,
+    importer: &Module,
     sources: &CompletionSources<'_>,
 ) -> CompletionList {
     use crate::pass::parser::ImportSelectionKind;
@@ -707,7 +836,7 @@ fn import_list_candidates(
         is_incomplete: false,
         items: Vec::new(),
     };
-    let range = LineIndex::new(source).to_range(cursor.atom.replacement);
+    let range = line_index.to_range(cursor.atom.replacement);
     result
         .items
         .extend(cursor.keywords.iter().map(|keyword| CompletionItem {
@@ -727,30 +856,16 @@ fn import_list_candidates(
         result.is_incomplete = true;
         return result;
     };
-    let selected: std::collections::HashSet<_> = context
-        .selected
-        .iter()
-        .map(|item| match item {
-            crate::ast::ImportItem::Name { .. } => item
-                .as_local_name()
-                .expect("named import has a local name")
-                .to_owned(),
-
-            crate::ast::ImportItem::OperatorPattern { grammar, alias, .. } => alias
-                .as_ref()
-                .map_or(grammar, |alias| &alias.local)
-                .render(),
-        })
-        .collect();
+    let bindings = ImportBindings::new(importer, cursor);
+    if bindings.alias_taken() {
+        return result;
+    }
     let mut push = |entry: &crate::doc_entry::DocEntry<'_>, label: String, kind, selection| {
         let admitted = match context.kind {
             ImportSelectionKind::Any | ImportSelectionKind::Name => true,
             requested => requested == selection,
         };
-        if selected.contains(&label)
-            || (selection == ImportSelectionKind::Macro && selected.contains(entry.name()))
-            || !admitted
-        {
+        if !admitted || !bindings.accepts(entry) {
             return;
         }
         let tag = match selection {
@@ -804,7 +919,7 @@ fn import_list_candidates(
     };
     for entry in crate::doc_entry::documented_items_module(&provider) {
         use crate::doc_entry::DocEntry;
-        if !crate::pass::resolve::is_visible(entry.visibility(), importer) {
+        if !crate::pass::resolve::is_visible(entry.visibility(), &importer.path) {
             continue;
         }
         let (kind, selection) = match &entry {
@@ -1400,9 +1515,9 @@ mod tests {
         let cursor = probe.facts.cursor.as_ref()?;
         cursor.import.as_ref()?;
         Some(import_list_candidates(
-            source,
+            &LineIndex::new(source),
             cursor,
-            probe.facts.module_path.as_ref()?,
+            crate::scope_walk::tooling_module(&probe)?.as_ref(),
             &CompletionSources {
                 local: analysis,
                 catalog: analysis,
@@ -2036,6 +2151,53 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn unfinished_import_keeps_the_completed_sibling() {
+        let analysis = operator_catalog("mod syntax; pub fn foo() { () } pub fn bar() { () }");
+        for (marked, expected) in [
+            ("mod app; import syntax {fn bar; fn |fo", vec!["foo"]),
+            (
+                "mod app; import syntax {fn bar; fn |foo as mine",
+                vec!["bar", "foo"],
+            ),
+            ("mod app; import syntax {fn bar; fn |foo as bar", vec![]),
+            ("mod app; import syntax {fn |foo; fn bar", vec!["foo"]),
+        ] {
+            let offset = marked.find('|').unwrap() as u32;
+            let source = marked.replace('|', "");
+            let list = import_list_completions(&source, offset, None, Some(&analysis)).unwrap();
+            assert_eq!(labels(&list.items), expected, "{marked}");
+        }
+    }
+
+    #[test]
+    fn import_repair_keeps_the_operator_rename_shape() {
+        let analysis = operator_catalog(
+            "mod syntax; pub fn bar(x: ., _y: .) -> . { x }
+             pub op _ + _ { impl bar } pub op _ % __ { impl bar }",
+        );
+        let source = "mod app; import syntax {op _ % __ as _ ~ _; op _ + _}";
+        let offset = source.find("_ %").unwrap() as u32;
+        let list = import_list_completions(source, offset, None, Some(&analysis)).unwrap();
+        assert_eq!(labels(&list.items), ["_ + _"]);
+
+        let tag = source.find("op ").unwrap() as u32;
+        let list = import_list_completions(source, tag + 1, None, Some(&analysis)).unwrap();
+        let item = list
+            .items
+            .iter()
+            .find(|item| item.label == "op _ % __")
+            .unwrap_or_else(|| panic!("missing complete selector in {:?}", labels(&list.items)));
+        let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+            panic!("expected a whole-selector edit")
+        };
+        assert_eq!(edit.range.start.character, tag);
+        assert_eq!(
+            edit.range.end.character,
+            source.find("; op").unwrap() as u32
+        );
     }
 
     #[test]

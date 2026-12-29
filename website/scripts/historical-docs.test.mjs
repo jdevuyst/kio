@@ -9,16 +9,20 @@ import { historyFixture } from './fixtures/history.mjs'
 
 const websiteRoot = fileURLToPath(new URL('..', import.meta.url))
 
-function output(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'website-history-output.'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  return dir
-}
+test('a failed fixture write leaves no temporary repository', t => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'website-history-output.'))
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }))
+  t.mock.method(os, 'tmpdir', () => parent)
+  const failure = new Error('fixture write failed')
+  t.mock.method(fs, 'writeFileSync', () => { throw failure }, { times: 1 })
+  assert.throws(historyFixture, error => error === failure)
+  assert.deepEqual(fs.readdirSync(parent), [])
+})
 
 async function generate(t) {
   const fixture = historyFixture()
   t.after(fixture.cleanup)
-  const websiteDir = output(t)
+  const { websiteDir } = fixture
   const result = await generateHistoricalDocs({ ...fixture, repoRoot: fixture.root, websiteDir, acquire: false })
   return { ...fixture, ...result, websiteDir }
 }
@@ -92,7 +96,7 @@ test('historical blog counterparts link to the ordinary current blog route', asy
   fixture.git('add', '.')
   fixture.git('commit', '--quiet', '-m', 'Blog counterpart')
   const revision = fixture.git('rev-parse', 'HEAD')
-  const websiteDir = output(t)
+  const { websiteDir } = fixture
   const blogPages = new Map([['blog/fixture.html', `<a href="https://github.com/jdevuyst/kio/blob/${revision}/docs/blog/article.md">article</a>`]])
   const currentPages = new Map([['blog/article', '<h1>Blog article</h1><p>Article body.</p>']])
   const { pages } = await generateHistoricalDocs({ repoRoot: fixture.root, websiteDir, blogPages, currentPages, acquire: false })
@@ -128,7 +132,7 @@ test('literal examples preserve comments and code whitespace; harmless prose ref
 test('comparison uses deployed rendered content and ignores only presentation wrappers', async t => {
   const fixture = historyFixture()
   t.after(fixture.cleanup)
-  const websiteDir = output(t)
+  const { websiteDir } = fixture
   fixture.currentPages.set('guides/equal', '<div class="kiodoc-page theme-changed"><h1 id="equal-article">Equal article</h1><p>One  ordinary\nsentence.</p><pre><code class="language-kio"><span class="kio-fn">old_spelling</span>()\n</code></pre></div>')
   const input = { ...fixture, repoRoot: fixture.root, websiteDir, acquire: false }
   const decorated = await generateHistoricalDocs(input)
@@ -157,7 +161,7 @@ test('comparison uses deployed rendered content and ignores only presentation wr
 test('pinned absolute and repository-wide raster images are local; title entities are decoded', async t => {
   const fixture = historyFixture()
   t.after(fixture.cleanup)
-  const websiteDir = output(t)
+  const { websiteDir } = fixture
   const absolute = `https://raw.githubusercontent.com/jdevuyst/kio/${fixture.first}/docs/assets/diagram.png`
   fixture.write('shared.png', fs.readFileSync(path.join(fixture.root, 'docs/assets/diagram.png')))
   fixture.write('docs/guides/images.md', `# A & B\n\n![Local](../../shared.png)\n\n![Pinned](${absolute})\n\n![Raw](${absolute}?raw=true)\n`)
@@ -194,7 +198,7 @@ test('pinned absolute and repository-wide raster images are local; title entitie
 test('historical extraction and reachable inventory have explicit cumulative bounds', async t => {
   const fixture = historyFixture()
   t.after(fixture.cleanup)
-  const websiteDir = output(t)
+  const { websiteDir } = fixture
   const source = new HistorySource(fixture.root, path.join(websiteDir, 'objects'), { acquire: false })
   source.bytes = 128 * 1024 * 1024
   assert.throws(() => source.read(fixture.first, 'docs/guides/changed.md'), /128 MiB.*inventory/)
@@ -208,7 +212,7 @@ test('historical extraction and reachable inventory have explicit cumulative bou
 test('object acquisition uses an exact commit in a private cache and reports missing offline history', async t => {
   const fixture = historyFixture()
   t.after(fixture.cleanup)
-  const isolated = output(t)
+  const { websiteDir: isolated } = fixture
   const source = new HistorySource(isolated, path.join(isolated, 'objects'), { repository: fixture.root })
   assert.match(source.read(fixture.first, 'docs/guides/changed.md').toString(), /Historical documentation text/)
   assert.equal(source.revisions.size, 1)
@@ -241,7 +245,7 @@ test('object acquisition uses an exact commit in a private cache and reports mis
 test('missing historical article and symlink source cannot masquerade as a rendered snapshot', async t => {
   const fixture = historyFixture()
   t.after(fixture.cleanup)
-  const websiteDir = output(t)
+  const { websiteDir } = fixture
   const blogPages = new Map([['blog/missing.html', `<a href="https://github.com/jdevuyst/kio/blob/${fixture.first}/docs/missing.md">missing</a>`]])
   await assert.rejects(generateHistoricalDocs({ repoRoot: fixture.root, websiteDir, blogPages, currentPages: fixture.currentPages, acquire: false }), /source is missing or is not a regular file/)
   if (process.platform !== 'win32') {
