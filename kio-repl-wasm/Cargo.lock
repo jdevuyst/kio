@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "kio-lang"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "blake3",
  "crossbeam-channel",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "kio-repl-wasm"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "console_error_panic_hook",
  "kio-lang",
