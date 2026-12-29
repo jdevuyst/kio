@@ -6881,11 +6881,6 @@ impl<'m> Resolver<'m> {
         if self.name_is_visible(name, locals) {
             return Ok(());
         }
-        // For names beginning with `__`: this is a compiler-reserved spelling.
-        // The eight intrinsics are handled above. Any other `__name__` is
-        // unbound — the desugar mints hygienic non-reserved names for
-        // user-introduced bindings, so the only `__name__`-shaped
-        // declarations are the intrinsics.
         Err(self.unbound_name_error(name, span, edit_span, locals))
     }
 

@@ -208,7 +208,8 @@ function sourceInfo(source, requireTerminalTests = true) {
     const testOnly = line === "#[cfg(test)]" || atoms?.includes("test") && atoms.every((atom) =>
       /^[A-Za-z_][A-Za-z0-9_]*(?:\s*=\s*"[^",]*")?$/.test(atom));
     need(testOnly, `unrecognized pre-terminal test cfg at line ${i + 1}`);
-    let next = i + 1; while (next < cutoff - 1 && !lines[next].trim()) next++;
+    let next = i + 1;
+    while (next < cutoff - 1 && (!lines[next].trim() || /^\s*#\[.*\]\s*$/.test(lines[next]))) next++;
     const end = fnPattern.test(lines[next]) ? functionEnd(next + 1).endLine : cfgConstructEnd(next + 1);
     need(end < cutoff, `cannot bound cfg(test) construct at line ${i + 1}`);
     exclusions.push({ startLine: i + 1, endLine: end });
@@ -530,6 +531,8 @@ function selfTest([productionSource, manifest]) {
   const cfgFnSource = ["#[cfg(test)]", "fn helper(", "  left: usize,", "  right: usize,", ") -> usize {", "  left + right", "}", "fn live() {}", "#[cfg(test)]", "mod tests {", "}", ""].join("\n");
   const cfgFnInfo = sourceInfo(cfgFnSource);
   need([1,2,3,4,5,6,7].every((line) => excluded(line, cfgFnInfo)) && !excluded(8, cfgFnInfo), "cfg(test) multiline function exclusion stopped at a signature comma");
+  const stacked = sourceInfo(cfgFnSource.replace("fn helper(", '#[cfg(feature = "surface")]\nfn helper('));
+  need(excluded(7, stacked) && excluded(8, stacked) && !excluded(9, stacked), "stacked conditions leaked a test function into production coverage");
   const unknown = make(0); unknown.version = "4.0.0"; need(fails(() => analyzeValues(lcov(0), unknown, source, aliases)), "unknown LLVM JSON version did not fail");
   const coerced = make(0); coerced.version = ["3.1.0"]; need(fails(() => analyzeValues(lcov(0), coerced, source, aliases)), "non-string LLVM JSON version did not fail");
   need(fails(() => sourceInfo(`${source}fn escaped() {\n}\n`)), "top-level item after test module did not fail");

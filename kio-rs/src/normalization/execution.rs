@@ -3325,6 +3325,8 @@ mod tests {
                 };
                 for index in (0..weak.len()).rev() {
                     assert!(cleanup.machine.cleanup_step());
+                    assert_eq!(cleanup.machine.frames.len, index);
+                    assert_eq!(cleanup.machine.values.len, index);
                     assert!(weak[..index].iter().all(|owner| owner.strong_count() == 1));
                     assert!(weak[index..].iter().all(|owner| owner.strong_count() == 0));
                     if unwind {

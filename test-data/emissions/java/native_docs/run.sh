@@ -52,7 +52,7 @@ pages="$scratch/docs/native_docs"
 # The Javadoc includes literal backticks around the retired type name.
 # shellcheck disable=SC2016
 "${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/Shapes.Testapi.Retired.Gone.html" \
-  class-description 'Exact constructor marker for `testapi/retired.Gone` (arity 1; kinds: *).' '@Deprecated' \
+  class-description 'Identifies the Kio type constructor `testapi/retired.Gone`, which takes an ordinary type.' '@Deprecated' \
   'Retained only for source compatibility after removal at contract v2.'
 
 cp -R . "$scratch/plain"

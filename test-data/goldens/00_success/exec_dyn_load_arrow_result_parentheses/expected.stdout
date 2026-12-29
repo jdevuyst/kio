@@ -1,3 +1,17 @@
+higher kind after trailing product: loaded
+higher kind after leading sum: loaded
+higher kind in actual pair: dyn_load_prime: malformed host function `a.f`: dyn_load_prime: malformed exact host-function signature: product and sum operands must have base kind
+identity alias with trailing product: loaded
+identity argument with leading sum: loaded
+nested singleton chains: loaded
+mixed separators: a.kio:1:99: dyn_load_prime: parsing module `a`, fn `run`: unbound name `Wrapped.get`
+two operands: a.kio:1:99: dyn_load_prime: parsing module `a`, fn `run`: unbound name `Wrapped.get`
+product of functions: loaded
+sum with function: loaded
+arrow after grouped domain: dyn_load_prime: malformed host function `a.f`: dyn_load_prime: malformed exact host-function signature: product and sum types on the left of `->` must be parenthesized
+arrow after leading product: dyn_load_prime: malformed host function `a.f`: dyn_load_prime: malformed exact host-function signature: product and sum types on the left of `->` must be parenthesized
+arrow after leading sum: dyn_load_prime: malformed host function `a.f`: dyn_load_prime: malformed exact host-function signature: product and sum types on the left of `->` must be parenthesized
+leading grouped function: loaded
 grouped product: loaded
 grouped sum: loaded
 bare product: dyn_load_prime: malformed host function `a.f`: dyn_load_prime: malformed exact host-function signature: product and sum types on the right of `->` must be parenthesized

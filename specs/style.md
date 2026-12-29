@@ -212,6 +212,7 @@ Chains right-associate: `A & B & C` denotes `A & (B & C)`. Only **load-bearing**
 
 - **Mixing** different operators in one chain: `(A & B) | C` — without explicit parentheses, mixed `&`/`|` chains are rejected.
 - **Function-type child of a chain**: `(A -> B) | C` — the parentheses delimit the function-valued chain item.
+- **Generic child of a chain** — `A & ([X] X)` and `([X] X) | A` keep the binder and its body together.
 - **Function-type parameter list**: `(A & B) -> C` — the outer parens belong to the arrow's parameter list, not to the chain. They're always written.
 - **Function-type result**: `A -> (B & C)` and `A -> (B | C)` — a direct product or sum result is always parenthesized. A named function or lambda's own return annotation stays bare (`fn pair() -> A & B` or `.() -> A & B`); an arrow nested inside that annotation still groups its result (`fn factory() -> A -> (B & C)`).
 - **Left-leaning same-op chain**: `(A & B) & C` keeps inner parens to preserve the AST shape (distinct from the right-leaning chain `A & B & C`).

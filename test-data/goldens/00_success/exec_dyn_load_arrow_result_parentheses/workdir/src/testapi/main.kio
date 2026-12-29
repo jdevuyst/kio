@@ -22,6 +22,117 @@ fn show(label: t.String, source: scan.Sources) {
 
 pub fn main() {
   show (
+    , "higher kind after trailing product: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , (
+            , "a.kio"
+            , "mod a; pub type { Higher[*F]: . { mk; get; }; }; pub type { Pair[A][B]: "
+              "A & B { pub mk; pub get; }; }; host fn f(x: Higher[Pair[.] &]) -> .;"
+            )
+        )
+    );
+  show (
+    , "higher kind after leading sum: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , (
+            , "a.kio"
+            , "mod a; pub type { Higher[*F]: . { mk; get; }; }; pub type { Pair[A][B]: "
+              "A & B { pub mk; pub get; }; }; host fn f(x: Higher[| Pair[.]]) -> .;"
+            )
+        )
+    );
+  show (
+    , "higher kind in actual pair: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , (
+            , "a.kio"
+            , "mod a; pub type { Higher[*F]: . { mk; get; }; }; pub type { Pair[A][B]: "
+              "A & B { pub mk; pub get; }; }; host fn f(x: Higher[Pair[.] & .]) -> .;"
+            )
+        )
+    );
+  show (
+    , "identity alias with trailing product: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , (
+            , "a.kio"
+            , "mod a; pub type { Box[A]: A { pub mk; pub get; }; }; type Wrapped[A] = "
+              "(Box[A] &); pub fn run() { Wrapped.get[.](Wrapped.mk[.](())) }"
+            )
+        )
+    );
+  show (
+    , "identity argument with leading sum: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , (
+            , "a.kio"
+            , "mod a; pub type { Box[A]: A { pub mk; pub get; }; }; type Wrapped[A] = "
+              "Box[| A]; pub fn run() { Wrapped.get[.](Wrapped.mk[.](())) }"
+            )
+        )
+    );
+  show (
+    , "nested singleton chains: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , (
+            , "a.kio"
+            , "mod a; pub type { Box[A]: A { pub mk; pub get; }; }; type Wrapped[A] = | "
+              "(& Box[| (A &) |] &) |; pub fn run() { Wrapped.get[.](Wrapped.mk[.](())) "
+              "}"
+            )
+        )
+    );
+  show (
+    , "mixed separators: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , (
+            , "a.kio"
+            , "mod a; pub type { Box[A]: A { pub mk; pub get; }; }; type Wrapped[A] = & "
+              "Box[A] |; pub fn run() { Wrapped.get[.](Wrapped.mk[.](())) }"
+            )
+        )
+    );
+  show (
+    , "two operands: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , (
+            , "a.kio"
+            , "mod a; pub type { Box[A]: A { pub mk; pub get; }; }; type Wrapped[A] = "
+              "Box[A] & .; pub fn run() { Wrapped.get[.](Wrapped.mk[.](())) }"
+            )
+        )
+    );
+  show (
+    , "product of functions: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , ("a.kio", "mod a; host fn f(cb: (. -> .) & (. -> .)) -> .;")
+        )
+    );
+  show (
+    , "sum with function: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , ("a.kio", "mod a; host fn f(cb: . | ((.) -> .)) -> .;")
+        )
+    );
+  show (
+    , "arrow after grouped domain: "[t.String]
+    , source_list.singleton[t.String & t.String] (
+        , ("a.kio", "mod a; host fn f(cb: . & (.) -> .) -> .;")
+        )
+    );
+  show (
+    , "arrow after leading product: "[t.String]
+    , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: & . -> .) -> .;"))
+    );
+  show (
+    , "arrow after leading sum: "[t.String]
+    , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: | (.) -> .) -> .;"))
+    );
+  show (
+    , "leading grouped function: "[t.String]
+    , source_list.singleton[t.String & t.String](("a.kio", "mod a; host fn f(cb: & (. -> .)) -> .;"))
+    );
+  show (
     , "grouped product: "[t.String]
     , source_list.singleton[t.String & t.String] (
         , ("a.kio", "mod a; host fn f(cb: . -> (. & .)) -> .;")

@@ -652,10 +652,6 @@ impl AliasBinderLookup for RigidScope {
     fn contains_alias_binder(&self, name: &str) -> bool {
         self.binding(name).is_some()
     }
-
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-        self.bindings.for_each(|name, _| visit(name));
-    }
 }
 
 struct CombinedRigidScopes<'a> {
@@ -666,15 +662,6 @@ struct CombinedRigidScopes<'a> {
 impl AliasBinderLookup for CombinedRigidScopes<'_> {
     fn contains_alias_binder(&self, name: &str) -> bool {
         self.first.binding(name).is_some() || self.second.binding(name).is_some()
-    }
-
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-        self.first.for_each_alias_binder(visit);
-        self.second.bindings.for_each(|name, _| {
-            if self.first.binding(name).is_none() {
-                visit(name);
-            }
-        });
     }
 }
 
@@ -1314,7 +1301,11 @@ impl ScopedType {
         let [name] = segments.as_slice() else {
             return None;
         };
-        self.scope.kind(name.as_str()).map(|kind| kind.arity())
+        self.rigid_parameter_arity(name.as_str())
+    }
+
+    pub(crate) fn rigid_parameter_arity(&self, name: &str) -> Option<usize> {
+        self.scope.binding(name).map(|binding| binding.kind.arity())
     }
 
     pub(crate) fn projected_instantiate_forall(&self, argument: &Self) -> Option<Self> {
@@ -1587,7 +1578,8 @@ pub(crate) struct ReservedParentHeaderExport {
 
 #[cfg(all(target_pointer_width = "64", not(test)))]
 const _: () = assert!(std::mem::size_of::<ReservedParentHeaderExport>() == 184);
-#[cfg(all(target_pointer_width = "64", test))]
+#[cfg(test)]
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ReservedParentHeaderExport>() == 200);
 
 impl ReservedParentHeaderExport {
@@ -2410,7 +2402,7 @@ pub(crate) trait GoalTypeContext {
         span: Span,
         scope: &RigidScope,
         identity_canonical: bool,
-    ) -> Result<Kind, Error>;
+    ) -> Result<(Kind, &[crate::ast::TypeParam]), Error>;
 
     /// Goal-free alias/scheme fast path over the shared virtual cursor.
     /// `Deferred` means the frontier selected an open goal and this store must
@@ -2481,7 +2473,7 @@ impl<C: GoalTypeContext> GoalTypeContext for RigidEquationContext<'_, C> {
         span: Span,
         scope: &RigidScope,
         identity: bool,
-    ) -> Result<Kind, Error> {
+    ) -> Result<(Kind, &[crate::ast::TypeParam]), Error> {
         self.context
             .nominal_head_kind(segments, supplied, span, scope, identity)
     }
@@ -2577,7 +2569,7 @@ impl IsolatedSpecializationContextBuilder {
         tcx: &TypeCtx<'_, '_, Lowered>,
     ) -> Result<(), Error> {
         Self::visit_nominal_heads(ty, scope, &mut |segments, supplied, span, scope| {
-            let kind = tcx.nominal_head_kind(segments, supplied, span, scope, true)?;
+            let (kind, _) = tcx.nominal_head_kind(segments, supplied, span, scope, true)?;
             let key = segments
                 .iter()
                 .map(|segment| segment.name.clone())
@@ -2800,22 +2792,26 @@ impl GoalTypeContext for IsolatedSpecializationContext {
         span: Span,
         scope: &RigidScope,
         _identity_canonical: bool,
-    ) -> Result<Kind, Error> {
+    ) -> Result<(Kind, &[crate::ast::TypeParam]), Error> {
         if segments.len() == 1
             && let Some(kind) = scope.kind(segments[0].as_str())
         {
-            return Ok(kind);
+            return Ok((kind, &[]));
         }
         let key = segments
             .iter()
             .map(|segment| segment.name.clone())
             .collect::<Vec<_>>();
-        self.nominal_head_kinds.get(&key).cloned().ok_or_else(|| {
-            Error::type_(
-                span,
-                "specialization context omitted a canonical nominal head kind",
-            )
-        })
+        self.nominal_head_kinds
+            .get(&key)
+            .cloned()
+            .map(|kind| (kind, &[][..]))
+            .ok_or_else(|| {
+                Error::type_(
+                    span,
+                    "specialization context omitted a canonical nominal head kind",
+                )
+            })
     }
 
     fn mismatch(&self, found: &ScopedType, expected: &ScopedType, span: Span) -> Error {
@@ -2888,7 +2884,7 @@ impl GoalTypeContext for TypeCtx<'_, '_, Lowered> {
         span: Span,
         scope: &RigidScope,
         identity_canonical: bool,
-    ) -> Result<Kind, Error> {
+    ) -> Result<(Kind, &[crate::ast::TypeParam]), Error> {
         resolve_nominal_head_kind(
             segments,
             supplied_args,
@@ -5532,16 +5528,19 @@ impl GoalStore {
         // source-spelling parent and stripped of its provenance bit.
         let found = self.canonical_scoped(found, ctx);
         let expected = self.canonical_scoped(expected, ctx);
-        if type_contains_goal(found.ty.as_type()) || type_contains_goal(expected.ty.as_type()) {
+        // Reflected specialization operands can be malformed even when
+        // there are no binders left to solve.
+        if self.nonce == TypeGoalStoreIdentity::ISOLATED
+            || type_contains_goal(found.ty.as_type())
+            || type_contains_goal(expected.ty.as_type())
+        {
             let found_kind = self.kind_of(&found, delta, ctx, &mut BTreeSet::new())?;
             let expected_kind = self.kind_of(&expected, delta, ctx, &mut BTreeSet::new())?;
             if found_kind != expected_kind {
                 delta.mark_relation_incompatible();
                 return Err(Error::type_(
                     span,
-                    format!(
-                        "inference equation relates kind `{found_kind}` to kind `{expected_kind}`"
-                    ),
+                    format!("expected {expected_kind}, but found {found_kind}"),
                 ));
             }
         }
@@ -5855,9 +5854,7 @@ impl GoalStore {
             if actual_kind != expected_kind {
                 return Err(Error::type_(
                     binding.span,
-                    format!(
-                        "inferred type has kind `{actual_kind}`, but this position requires kind `{expected_kind}`"
-                    ),
+                    format!("expected {expected_kind}, but inferred {actual_kind}"),
                 ));
             }
             normalized_writes.insert(
@@ -7192,9 +7189,7 @@ impl GoalStore {
             }
             return Err(Error::type_(
                 span,
-                format!(
-                    "inferred type has kind `{actual_kind}`, but this position requires kind `{expected_kind}`"
-                ),
+                format!("expected {expected_kind}, but inferred {actual_kind}"),
             ));
         }
 
@@ -7582,7 +7577,7 @@ impl GoalStore {
                 meta,
             } => {
                 let identity_canonical = scoped.identity_canonical;
-                let head = ctx.nominal_head_kind(
+                let (head, parameters) = ctx.nominal_head_kind(
                     segments,
                     args.len(),
                     meta.span,
@@ -7590,17 +7585,7 @@ impl GoalStore {
                     identity_canonical,
                 )?;
                 self.apply_kind(
-                    head,
-                    args,
-                    scoped.scope,
-                    delta,
-                    ctx,
-                    visiting,
-                    proofs,
-                    cacheable,
-                    meta.span,
-                    identity_canonical,
-                    demand,
+                    head, args, scoped, parameters, delta, ctx, visiting, proofs, cacheable, demand,
                 )
             }
             Type::Goal {
@@ -7638,14 +7623,13 @@ impl GoalStore {
                 self.apply_kind(
                     head,
                     args,
-                    scoped.scope,
+                    scoped,
+                    &[],
                     delta,
                     ctx,
                     visiting,
                     proofs,
                     cacheable,
-                    meta.span,
-                    scoped.identity_canonical,
                     demand,
                 )
             }
@@ -7718,7 +7702,7 @@ impl GoalStore {
                     ));
                 }
                 let nested = scoped.scope.clone().with_lexical_forall(param);
-                self.kind_of_view(
+                let body_kind = self.kind_of_view(
                     ScopedTypeView {
                         ty: body,
                         scope: &nested,
@@ -7731,7 +7715,8 @@ impl GoalStore {
                     proofs,
                     cacheable,
                     demand,
-                )
+                )?;
+                super::types::forall_kind(body, body_kind, demand)
             }
             Type::Infer { .. } => {
                 unreachable!("a source `_` placeholder reached the goal-aware kind checker")
@@ -7744,31 +7729,34 @@ impl GoalStore {
         &self,
         mut remaining: Kind,
         args: &[Type<Lowered>],
-        scope: &RigidScope,
+        scoped: ScopedTypeView<'_>,
+        parameters: &[TypeParam],
         delta: &GoalDelta,
         ctx: &impl GoalTypeContext,
         visiting: &mut BTreeSet<TypeGoalRef>,
         proofs: &mut super::kind_scheme::CompleteSchemeProofs,
         cacheable: bool,
-        span: Span,
-        identity_canonical: bool,
         demand: super::kind_scheme::KindDemand,
     ) -> Result<Kind, Error> {
-        for arg in args {
-            let (domain, codomain) = match remaining {
-                Kind::Arrow(domain, codomain) => (*domain, *codomain),
-                Kind::Star => {
-                    return Err(Error::type_(
-                        span,
-                        "a kind-`*` type cannot be applied to another type",
-                    ));
-                }
+        let segments = match scoped.ty {
+            Type::Path { segments, .. } => Some(segments.as_slice()),
+            _ => None,
+        };
+        for (index, arg) in args.iter().enumerate() {
+            let Kind::Arrow(domain, codomain) = remaining else {
+                return Err(super::types::extra_type_argument(
+                    segments,
+                    index,
+                    scoped.ty.span(),
+                    arg.span(),
+                ));
             };
+            let (domain, codomain) = (*domain, *codomain);
             let arg_kind = self.kind_of_view(
                 ScopedTypeView {
                     ty: arg,
-                    scope,
-                    identity_canonical,
+                    scope: scoped.scope,
+                    identity_canonical: scoped.identity_canonical,
                     requirement_source: None,
                 },
                 delta,
@@ -7781,8 +7769,12 @@ impl GoalStore {
             if arg_kind != domain {
                 return Err(Error::type_(
                     arg.span(),
-                    format!(
-                        "type application argument has kind `{arg_kind}`, but kind `{domain}` is required"
+                    super::types::type_argument_mismatch(
+                        segments.map(|s| s.join(".")).as_deref(),
+                        parameters.get(index),
+                        &domain,
+                        &arg_kind,
+                        &super::display_type(arg),
                     ),
                 ));
             }
@@ -8844,22 +8836,26 @@ mod tests {
             span: Span,
             scope: &RigidScope,
             _identity_canonical: bool,
-        ) -> Result<Kind, Error> {
+        ) -> Result<(Kind, &[crate::ast::TypeParam]), Error> {
             if segments.len() == 1
                 && let Some(kind) = scope.kind(segments[0].as_str())
             {
-                return Ok(kind);
+                return Ok((kind, &[]));
             }
             let key = segments
                 .iter()
                 .map(|segment| segment.name.clone())
                 .collect::<Vec<_>>();
-            self.kinds.get(&key).cloned().ok_or_else(|| {
-                Error::type_(
-                    span,
-                    format!("test type `{}` has no declared kind", key.join(".")),
-                )
-            })
+            self.kinds
+                .get(&key)
+                .cloned()
+                .map(|kind| (kind, &[][..]))
+                .ok_or_else(|| {
+                    Error::type_(
+                        span,
+                        format!("test type `{}` has no declared kind", key.join(".")),
+                    )
+                })
         }
 
         fn mismatch(&self, found: &ScopedType, expected: &ScopedType, span: Span) -> Error {
@@ -9767,6 +9763,28 @@ mod tests {
             panic!("a binder-free exact equation was reported as a miss")
         };
         assert!(arguments.is_empty());
+    }
+
+    #[test]
+    fn binder_free_specialization_checks_kinds_before_comparing_operands() {
+        let context = isolated_ctx();
+        let specialize = |pattern, target| {
+            solve_canonical_specialization_by_name(&[], pattern, target, sp(), &context, None)
+        };
+        let unit_ty = InternedType::fresh_canonical(unit());
+        let scalar = InternedType::fresh_canonical(path(&["m", "I32"], vec![]));
+        let invalid = InternedType::fresh_canonical(path(&["m", "I32"], vec![unit()]));
+        assert!(matches!(
+            specialize(&unit_ty, &scalar),
+            Ok(IsolatedSpecialization::NoMatch)
+        ));
+        for (pattern, target) in [
+            (&invalid, &invalid),
+            (&unit_ty, &invalid),
+            (&invalid, &unit_ty),
+        ] {
+            assert!(specialize(pattern, target).is_err());
+        }
     }
 
     #[test]
@@ -15010,7 +15028,10 @@ mod tests {
             .expect_err("malformed root publication should fail");
         let (diagnostic_span, diagnostic_message) = error.diag();
         assert_eq!(diagnostic_span, sp());
-        assert!(diagnostic_message.contains("kind"));
+        assert!(
+            diagnostic_message.contains("a value needs a complete type"),
+            "{diagnostic_message}"
+        );
         assert_eq!(publication_validation_work(), (2, 1));
         assert!(store.binding(semantic_goal, None).is_none());
         assert_eq!(
@@ -17214,6 +17235,49 @@ mod tests {
     }
 
     #[test]
+    fn applied_goal_projects_each_remaining_argument_from_its_written_position() {
+        use super::super::intern::RequirementSource;
+
+        // F[X][Y] = Triple[.][.][.]. Equal argument types must still point to
+        // different requirements after the first slot becomes part of F.
+        let context = ctx().with_kind(&["m", "Triple"], Kind::arrow_chain(3));
+        let source = |start| {
+            Arc::new(RequirementSource::new(
+                Path::new("provider.kio"),
+                Span::new(start, start + 1),
+            ))
+        };
+        let slots = [7, 10, 13].map(|start| Some(source(start)));
+        let triple = InternedType::fresh(path(&["m", "Triple"], vec![unit(), unit(), unit()]))
+            .with_requirement_source(Some(source(0).with_components(slots.clone())));
+
+        for reverse in [false, true] {
+            let mut store = GoalStore::new();
+            let owner = owner(&mut store, RigidScope::new());
+            let head = goal(&mut store, owner, Kind::arrow_chain(2));
+            let x = goal(&mut store, owner, Kind::Star);
+            let y = goal(&mut store, owner, Kind::Star);
+            let applied = store
+                .scoped_goal(head, vec![goal_type(x), goal_type(y)], sp())
+                .unwrap();
+            let other = store.scoped_type(owner, triple.clone(), sp()).unwrap();
+            let (found, expected) = if reverse {
+                (other, applied)
+            } else {
+                (applied, other)
+            };
+            let mut delta = store.begin_delta(owner, sp()).unwrap();
+            store
+                .constrain(&mut delta, found, expected, sp(), &context)
+                .unwrap();
+            for (argument, slot) in [(x, 1), (y, 2)] {
+                let solved = store.binding(argument, Some(&delta)).unwrap();
+                assert_eq!(solved.ty.requirement_source(), slots[slot].as_ref());
+            }
+        }
+    }
+
+    #[test]
     fn applied_goal_infers_a_partially_applied_goal_constructor_in_either_order() {
         fn solve(reverse: bool) -> Type<Lowered> {
             let mut store = GoalStore::new();
@@ -18944,6 +19008,32 @@ mod tests {
                 ..Default::default()
             }
         );
+    }
+
+    #[test]
+    fn forall_requires_a_value_type_even_in_a_constructor_slot() {
+        let context = ctx().with_kind(
+            &["m", "Cross"],
+            Kind::Arrow(Box::new(Kind::arrow_chain(1)), Box::new(Kind::Star)),
+        );
+        let mut store = GoalStore::new();
+        let owner = owner(&mut store, RigidScope::new());
+        let delta = store.begin_delta(owner, sp()).unwrap();
+        let kind = |ty| {
+            store.kind_of(
+                &scoped_canonical(&store, owner, ty),
+                &delta,
+                &context,
+                &mut BTreeSet::new(),
+            )
+        };
+        let constructor = path(&["m", "Box"], vec![]);
+        let cross = |arg| path(&["m", "Cross"], vec![arg]);
+        assert_eq!(kind(cross(constructor.clone())).unwrap(), Kind::Star);
+        assert_eq!(kind(forall("X", unit())).unwrap(), Kind::Star);
+        let invalid = forall("X", constructor);
+        assert!(kind(cross(invalid.clone())).is_err());
+        assert!(kind(invalid).is_err());
     }
 
     #[test]

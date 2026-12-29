@@ -9,8 +9,8 @@
 //! / `Expr::FnPlaceholder` are uninhabited already at Desugared
 //! (eliminated by [`crate::pass::desugar`]); their dispatch arms in
 //! `walk_expr` discharge via `match ext {}` and the walker has no
-//! hook for them. `Expr::Ufcs` survives to Lowered and is erased by
-//! the typer/substitution boundary.
+//! hook for them. Source projection removes `Expr::Ufcs` before
+//! desugaring, so its visitor also handles an empty type.
 //!
 //! `walk_item` returns `Vec<Item<Lowered>>` so an implementer may
 //! drop (`vec![]`) or expand to multiple items. [`crate::pass::label_elab`]

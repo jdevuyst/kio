@@ -1,1 +1,1 @@
-type application argument `A` has kind `\*`, but a kind-`\*→\*` argument is required here
+parameter `\[\*F\]` of `Ignore` expects a type constructor taking one ordinary type, but `A` is an ordinary type

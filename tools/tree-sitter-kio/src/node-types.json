@@ -4153,10 +4153,6 @@
       "required": true,
       "types": [
         {
-          "type": "forall_type",
-          "named": true
-        },
-        {
           "type": "nominal_group",
           "named": true
         },
@@ -4173,15 +4169,15 @@
           "named": true
         },
         {
+          "type": "operator_run",
+          "named": true
+        },
+        {
           "type": "separator_dot",
           "named": true
         },
         {
           "type": "slot",
-          "named": true
-        },
-        {
-          "type": "type_arrow",
           "named": true
         },
         {
@@ -6024,10 +6020,6 @@
       "multiple": true,
       "required": true,
       "types": [
-        {
-          "type": "forall_type",
-          "named": true
-        },
         {
           "type": "operator_builtin",
           "named": true

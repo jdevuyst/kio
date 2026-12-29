@@ -5,45 +5,45 @@ such as a box or an optional value. Instead of taking just an element type
 `A`, it takes a **type constructor** `F`: a type that accepts another type.
 `F[A]` then means the container type for elements of type `A`.
 
-## Type constructors (kind `*→*`)
+## Type constructors
 
-A **kind** describes which type arguments a type accepts. An ordinary type
-has kind `*`; a constructor that accepts one ordinary type has kind `*→*`.
-For example, a nominal entry `type { Box[A]: A; }` takes one type argument, so
-`Box` has kind `*→*` and `Box[A]` is an ordinary type. The same application
-syntax works for an abstract constructor `F`, written `F[A]`.
+`Box[String]` is a type you can use for a value. `Box` on its own still
+needs an element type. The **kind** of a type tells you which arguments
+it accepts. You can use `Box` wherever Kio expects a constructor that
+takes one ordinary type.
 
 ### Reading the binders
 
 Count the stars before the name to see how many arguments the binder accepts.
 
-| Binder | Kind | Example of a complete type |
+| Binder | What the caller supplies | Example of a complete type |
 | --- | --- | --- |
-| `[A]` | `*` | `A` |
-| `[*F]` | `*→*` | `F[A]` |
-| `[**G]` | `*→*→*` | `G[A][B]` |
+| `[A]` | An ordinary type | `A` |
+| `[*F]` | A constructor that takes one ordinary type | `F[A]` |
+| `[**G]` | A constructor that takes two ordinary types | `G[A][B]` |
 
 Kio reads the kind from the binder. Applying `A` as if it were a constructor
 is a kind error. You can pass `F` itself to a declaration such as `Monad[F]`
 that expects a constructor.
 
 **Values need a complete type.** Parameters, results, nominal payloads,
-annotations and members of products and sums all need kind `*`. For two
+annotations and members of products and sums all need complete types. For two
 unary constructors `F` and `G`, use `F[A] & G[A]` or `F[A] | G[A]`.
 Bare `F`, `F & G` and `F | G` still need arguments.
 
 **A polymorphic function can itself be a value.** One or more type binders
-ending in a function type give a complete scheme of kind `*`, even with
+ending in a function type give a complete type, even with
 higher-kinded binders. You can use it anywhere an ordinary type fits,
 including type arguments and recursive or existential payloads. It can be
 anonymous or named by a transparent alias. A higher-kinded binder whose body
 never reaches a function remains incomplete. Existential binders on nominal
-types themselves have kind `*`.
+types accept only ordinary types.
 
 **Supply every argument of an alias.** Given `type Pair[A][B] = A & B;`,
 write `Pair[String][String]`. Neither `Pair` nor `Pair[String]` supplies
 both arguments. Expansion can still yield a constructor. For example, with
-`type Unary[E] = Either[E];`, `Unary[String]` has kind `*→*`.
+`type Unary[E] = Either[E];`, `Unary[String]` expands to `Either[String]`,
+which still takes one type argument.
 
 **Types and values use different operations.** `Box[A]` names a type.
 Use `Box.mk` to wrap a value and `Box.get` to recover its payload. A
@@ -52,9 +52,9 @@ use a different payload shape. A backend may erase the wrapper internally.
 The [host guides](../README.md#host-integrations) describe the wrappers and
 conversions you see in host code.
 
-The kind-`*→*` binder `[*F]` in a function signature can stay abstract — code parametric over `[*F]` works against any concrete type constructor. This is how generic combinators (`sequence`, `traverse`, …) abstract over the choice of type constructor without committing to a specific one.
+A function with a `[*F]` parameter can work with `Box`, `List` or any other constructor that takes one ordinary type. The function can use `F[A]` without knowing which container the caller chose.
 
-This guide explains the HKT machinery — kind annotations, type-constructor application, polymorphic nominal payloads, and multiple type arguments. The [language reference](../../specs/language.md#higher-kinded-types) defines the precise rules. For a worked, executable walkthrough that builds first-class `Functor` / `Monad` instances over arity-1 brands, consumes them with imported `do` sequencing, and derives one with `derive`, see the case study [`docs/poc/hkt.md`](../poc/hkt.md).
+This guide explains the HKT machinery — kind annotations, type-constructor application, polymorphic nominal payloads, and multiple type arguments. The [language reference](../../specs/language.md#higher-kinded-types) defines the precise rules. The [case study](../poc/hkt.md) runs one `do` block with the `Monad` dictionaries for `Box` and `Identity`, then uses `derive` to select `Functor[Identity]`.
 
 Assumed setup: a module whose host supplies `String` with `role(str)`,
 `print: String -> .`, and `string_concat: (String & String) -> String`.
@@ -80,25 +80,17 @@ __INSERT_CODE_HERE__
 
 ## Kind annotations
 
-A binder's kind is the count of leading stars on its name:
-
-| Binder | Kind | Meaning |
-| --- | --- | --- |
-| `[A]` | `*` | an ordinary type |
-| `[*F]` | `*→*` | a one-argument type constructor |
-| `[**G]` | `*→*→*` | a two-argument type constructor |
-
-Kinds are part of a type's public signature. A `Functor` dictionary that abstracts over an arity-1 type constructor quantifies over a kind-`*→*` binder:
+The `Functor` dictionary below expects a type constructor. Its `[*F]` parameter tells you what kind of argument to supply.
 
 ```kio {@module}
 pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] }
 ```
 
-The `[*F]` binder is applied as `F[A]` and `F[B]` inside the payload. A nominal type's own arity comes from its declared parameters: `Box[A]` is kind `*→*`, so writing `Box` where a `[*F]` type constructor is expected typechecks, and `Box[String]` is an ordinary kind-`*` type.
+`Functor[Box]` works because `Box` accepts an ordinary type, as in `Box[String]`. In `Functor[Functor]`, the inner `Functor` would have to accept `String` too. It only accepts type constructors.
 
 ## Canonical and non-canonical type constructors
 
-Any arity-1 nominal type is a kind-`*→*` type constructor. Its payload determines what the constructor accepts and the projector returns.
+In these examples, `mk` wraps the payload and `get` returns it.
 
 **Canonical type constructors** have a payload that is exactly the type-parameter:
 
@@ -108,7 +100,7 @@ pub type { Box[A]: A }
 
 `type { Box[A]: A; }` declares a distinct type whose payload is exactly `A`. Constructing a `Box[A]` and projecting it returns the original value; this semantic identity does not promise identical host representations. The Identity wrapper `type { Identity[A]: A; }` has the same shape.
 
-**Non-canonical type constructors** have an arbitrary arity-1 payload:
+For **non-canonical type constructors**, the payload can have a different structure.
 
 ```kio {@module}
 pub type { Maybe[A]: . | A }
@@ -116,7 +108,7 @@ pub type { Maybe[A]: . | A }
 pub rec type { List[A]: . | (A & List[A]) }
 ```
 
-`Maybe` and `List` are both kind-`*→*` type constructors, so a `Functor[*F]` dictionary can be instantiated for either. Their payloads are not the bare type-parameter, so lifting and projecting wrap / unwrap the payload shape — but that is still spelled with the nominal type's own `mk` / `get` members.
+Both `Maybe` and `List` take one ordinary type argument. You can supply either to `Functor`. Their `mk` and `get` members wrap and unwrap the entire payload, including the choice between the two arms of the sum.
 
 ## Lifting and projecting values
 
@@ -140,7 +132,7 @@ fn peel[A](x: Box[A]) -> A { Box.get[A](x) }
 
 ## Abstract type constructors and generic code
 
-The kind-`*→*` binder `[*F]` can stay abstract — code that takes a `[*F]` and a value of `F[A]` works against any concrete type constructor. There is no lift/project primitive over an opaque `F`, though: a type-constructor-generic body cannot call a specific nominal type's `mk` / `get`. To lift into or project out of an abstract type constructor, thread an instance dictionary that carries the operation and dispatch through its member. A `Pure[F]` dictionary supplies the lift:
+Inside `wrap`, the compiler knows that `F` accepts one ordinary type. It cannot assume that `F` has a particular `mk` or `get` member. A caller can supply the operation that `wrap` needs in a `Pure[F]` dictionary.
 
 ```kio {@module}
 pub type { Pure[*F]: [A] A -> F[A] }
@@ -242,7 +234,7 @@ imported `scope { ... }` form, which has no monadic receiver or `<-` statements.
 
 ## Multi-arity type constructors
 
-A nominal type of arity ≥ 2 is a higher-kinded type constructor of the matching kind. `type { Either[E][A]: E | A; }` is kind `*→*→*`; a `Bifunctor` dictionary quantifies over a kind-`*→*→*` binder `[**F]` and applies it with two arguments, `F[A][ C]`:
+`Either` takes two ordinary type arguments, `E` and `A`. The `[**F]` parameter of `Bifunctor` accepts a constructor like `Either`. The dictionary uses `F[A][C]` to apply it to two types.
 
 ```kio {@module}
 pub type { Either[E][A]: E | A }
@@ -250,7 +242,7 @@ pub type { Either[E][A]: E | A }
 pub type { Bifunctor[**F]: [A][B][C][D] ((A -> B) & (C -> D) & F[A][C]) -> F[B][D] }
 ```
 
-**Partial application.** Filling some of a multi-arity nominal type's arguments yields a type constructor of lower kind by *kind arithmetic*: `Either : *→*→*`, `String : *`, so `Either[String] : *→*`. A kind-`*→*` slot — like `Monad`'s `[*F]` — accepts `Either[String]` directly. This does not permit a transparent alias reference to omit any parameter declared by that alias.
+**Partial application.** Supplying `String` for `E` leaves `A` open. `Either[String]` now takes one ordinary type, so it fits the `[*F]` parameter of `Monad`. A transparent alias still needs every argument it declares.
 
 <!--kio {harness=partial_application placeholder="__SNIPPET__"}
 bridge {
@@ -268,15 +260,14 @@ __SNIPPET__
 -->
 
 ```kio {@partial_application}
-// Either[String] is a kind-*→* type constructor: "Either with the
-// error type fixed to String". It slots into Monad's [*F] parameter.
+// Either[String] fixes the error type and leaves the success type open.
 fn keep_either_string_monad(m: Monad[Either[String]]) -> Monad[Either[String]] { m }
 ```
 
-Partial application drops *trailing* arguments only — `Either[String]` fixes the first slot and leaves the second to fill. Fixing a non-trailing slot would need an anonymous type-level function, which Kio does not have; declare a nominal wrapper that swaps the argument order if you need it.
+Arguments fill parameters from left to right. To fix `A` and leave `E` open, you can declare a nominal wrapper with the parameters in the opposite order.
 
 ## Language boundaries
 
-- **No anonymous type-level functions.** Partial application is trailing-slot-drop only; there is no `λα. T`. Fixing a non-trailing slot uses a nominal wrapper.
-- **No kind polymorphism or higher-order kinds.** Kinds are concrete right-associative chains over `*`; a binder cannot itself be kind-polymorphic, and `(*→*)→*` is not expressible.
+- **No anonymous type-level functions.** You cannot write a function at the type level to rearrange arguments or skip a parameter.
+- **Binder kinds are fixed.** `[*F]` allows `F[A]` for every ordinary type `A`. You cannot pass `Functor` for `F` because `Functor[String]`, for example, is invalid. Adding stars only increases the number of ordinary types `F` takes.
 - **Conversions are explicit.** A constructor or projector crosses one nominal boundary. A function of type `Box[A] -> Box[B]` is still distinct from `A -> B`: an adapter must wrap its input, call the original function, and unwrap its result. Products and sums likewise need explicit conversion of their relevant components. For an abstract `F`, supply the required conversion operations as dictionary values.

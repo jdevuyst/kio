@@ -46,11 +46,21 @@ __EXAMPLE__
 
 ## What the rules are trying to achieve
 
+In the [language tutorial](../tutorials/language.md#inline-functions),
+`y` is an `Int` and `print` expects a `String`. Kio rejects `print(y)` before
+the program runs. It accepts `print(int_to_string(y))` because the declared
+result of `int_to_string` is `String`. That's **static typing**.
+
+**Type safety** is what lets `print` rely on receiving a `String` when the
+program runs. The host implements `int_to_string`, so this guarantee depends
+on the host [returning a value of the declared type](../../specs/backends/README.md#11-host-values-satisfy-their-declared-types).
+A JavaScript implementation that returns `"0"` for `42` meets that type
+requirement and still gives the wrong answer.
+
 Kio balances reusable abstractions with predictable, local reasoning:
 
-- **Catch incompatible combinations.** A function expecting one type cannot
-  silently receive another. Host implementations must still fulfill their
-  declared contracts; checking cannot prove that a host function is correct.
+- **Catch incompatible combinations.** Kio checks each argument against
+  the corresponding parameter type, including in calls to the host.
 - **Keep checking decidable.** Type inference is a bounded process, not a
   search for arbitrary conversions or a proof about the whole program.
 - **Make interfaces readable.** A named function declares its contract.

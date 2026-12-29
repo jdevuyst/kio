@@ -746,7 +746,7 @@ pub(super) fn substitute_expr_for_replayed_elaboration(
 
 /// Replay the retained checked source after its children have completed. The
 /// exact occurrence keys also survive in recorded Lowered replacements, so
-/// ordinary call plans and UFCS placement remain owned by substitution.
+/// substitution can replay the checked plan for each projected call.
 pub(super) fn substitute_expr_with_completed_source_bindings(
     expr: &Expr<Lowered>,
     source_bindings: Option<&std::collections::HashMap<crate::ast::ExpressionOccurrenceId, String>>,
@@ -2347,16 +2347,6 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
         )
     }
 
-    fn rewrite_expr_ufcs(&mut self, e: &Expr<Lowered>) -> Result<Expr<PrePrime>, Error> {
-        if let Some(elab) = self.elabs.elaboration_for(&self.module_path, e) {
-            return self.walk_recorded_elaboration(elab);
-        }
-        self.missing_elaboration_expr(
-            e,
-            "dot-splice call reached substitution without a recorded replacement — typer bug",
-        )
-    }
-
     fn rewrite_type_infer(&mut self, meta: &Meta<Lowered>) -> Result<Type<PrePrime>, Error> {
         Ok(self.missing_type_infer(
             meta.span,
@@ -2794,7 +2784,7 @@ mod tests {
             span: Span,
             _scope: &RigidScope,
             _identity_canonical: bool,
-        ) -> Result<crate::ast::Kind, Error> {
+        ) -> Result<(crate::ast::Kind, &[crate::ast::TypeParam]), Error> {
             Err(Error::type_(
                 span,
                 "boundary-goal test has no nominal type declarations",
@@ -5655,7 +5645,7 @@ pub pure fn ordinary(_cb: ! -> .) { () }
         } = &ufcs.body
         else {
             panic!(
-                "the real UFCS rewrite should substitute to an outer call, got {body:?}",
+                "the projected UFCS call should keep its outer application, got {body:?}",
                 body = ufcs.body
             );
         };

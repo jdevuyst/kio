@@ -916,7 +916,19 @@ function's domain, but declaration grouping, callee provenance, and private ABI
 metadata never add an application. Extending a module body changes none of
 those inputs for an already-resolved call.
 
-There is no candidate-pool / implicit-dispatch mechanism that could change a bridge type by inserting a different choice. Kio has no typeclasses; every macro call — source-to-target coercion, `match`, or `derive` — resolves through an **explicit import** and runs only at a written macro call site. Adding declarations to some other module body cannot alter the scoped macro binding an existing call has already imported. A macro's rule set, structural pre-conditions, and (for `derive`) candidate set are purely syntactic over the source / target types `P` wrote down and the candidates the call site literally lists — there is no implicit candidate pool to grow, so adding a new declaration cannot change the source / target types or candidates `P` already wrote, hence cannot change the elaboration `P` gets. (This is the open-world property of macro-call resolution; the per-library proofs that each coercion's rule subset is genuinely syntactic are in the POC case studies, [`../../docs/poc/macros.md`](../../docs/poc/macros.md) and [`../../docs/poc/optics.md`](../../docs/poc/optics.md).)
+A named macro call selects an earlier local declaration or a macro introduced
+by an explicit selector. Parentheses, UFCS and trailing blocks preserve that
+lexical choice. A use of `op_macro` selects the target fixed by the operator
+declaration. Importing its pattern suffices. Lowering can introduce a fresh
+local name for the selected macro without consulting other exports.
+
+Adding an unrelated declaration to the provider cannot change the selected
+macro or the bindings it uses. Import conflicts are checked against the
+consumer's declarations and imports. An accepted import preserves the existing
+binding and the local constraints on its operands. The reference coercions
+inspect the supplied types. `derive` considers only the candidates supplied
+at its call site. See [the macro case study](../../docs/poc/macros.md) and
+[the optics case study](../../docs/poc/optics.md) for the individual rules.
 
 For a fills-marked implementation, the schedule is fixed on that already
 resolved macro declaration and its staged operands come only from the

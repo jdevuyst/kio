@@ -1,5 +1,5 @@
 higher-kinded box ok
 higher-kinded identity ok
-brand-generic pipeline over box ok
-brand-generic pipeline over identity ok
+pipeline over Box ok
+pipeline over Identity ok
 derived functor over identity ok

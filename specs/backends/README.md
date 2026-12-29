@@ -471,7 +471,9 @@ The host is responsible for supplying values that match the declared types and
 the backend's representations. This covers arguments passed to Kio, results
 returned by host functions, and later callback arguments and results, including
 values transported through generic parameters or opaque host containers.
-Kio's static type guarantees assume that the host fulfills these obligations.
+Kio checks calls to host functions against their declarations at compile time.
+[Type safety](../formal/prime.md#4-type-safety) during evaluation depends on
+the host fulfilling these obligations.
 
 By default, generated packages do not perform general runtime type validation of host
 values. Passing, returning, storing, or ignoring an invalid value need not
@@ -1268,9 +1270,11 @@ page documents its realization under a § Deprecated host items section:
 - **Go** ([`go.md`](go.md#deprecated-host-items)) — removal-tolerant at the
   method boundary: structural interface satisfaction lets a host retain the
   removed method while satisfying the smaller `Host` interface, so no removed
-  method is re-emitted. A representable frozen signature's stable `Env_`
-  aliases and complete reachable type closure remain available with standard
-  `// Deprecated:` directives. A removed nullary host type is a deprecated
+  method is re-emitted. For a representable frozen signature, its
+  [stable boundary aliases](go.md#stable-boundary-aliases) and all types
+  reachable from that signature remain available. Only exported declarations
+  used exclusively by history carry `// Deprecated:` directives.
+  A removed nullary host type is a deprecated
   nominal rather than a current package-root parameter, so old source must
   drop that generic selection as the backend's concrete caveat records.
   Incompatible retained epochs omit the affected aliases and types, so an old
@@ -1342,7 +1346,7 @@ relation.
 
 What every backend keeps, regardless of strategy, is **explicit dictionary threading**: Kio has no typeclasses, and instance coherence is local to the `derive` call tuple (see [`language.md` § The `derive` macro](../language.md#the-derive-macro)), incompatible with a host's global instance coherence. So a `Functor` / `Monad` instance is an ordinary value Kio passes as a `fn` parameter — never a host typeclass instance — on every backend. A native-HKT backend adds native kinds + native rank-N payloads on top; a type-erased backend needs neither.
 
-Each backend page documents its own realization under a § Higher-kinded types section:
+The backend specifications describe how each host represents higher-kinded types.
 
 - **JS** ([`js.md`](js.md)) — type-erased; type application does not rewrap values. Nominal construction and projection preserve the complete nominal carrier, including when it is transported through an opaque host constructor; callable payloads retain their stages.
 - **TypeScript** ([`ts.md`](ts.md#higher-kinded-types)) — natural-exact skin over a type-erased runtime; the runtime body is the JS backend's `.js` verbatim, so `F[A]` carries no additional runtime representation, while the `.d.ts` preserves the exact constructor/application relation through its structural `TypeLambda`, `Apply`, and `Bind` protocol.

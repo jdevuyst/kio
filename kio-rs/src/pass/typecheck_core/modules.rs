@@ -920,7 +920,8 @@ fn require_signature_dependency_visibility(
     )))
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn check_signature_type_visibility<P>(
     ty: &crate::ast::Type<P>,
     bound: &HashSet<&str>,
@@ -1112,7 +1113,7 @@ pub(crate) fn check_host_type_parameters<P: crate::ast::Phase>(
             ),
         )
         .with_help(format!(
-            "host type parameters must have kind `*` — write `[{}]`",
+            "host type parameters must be ordinary types — write `[{}]`",
             param.name
         )));
     }
@@ -1120,7 +1121,8 @@ pub(crate) fn check_host_type_parameters<P: crate::ast::Phase>(
     Ok(())
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn check_module_sequential_for_test(
     package: &Package<crate::ast::Lowered>,
     module_path: &str,
@@ -1216,7 +1218,8 @@ impl<E> BodyChecks<E> {
                 consumed,
                 "focused body did not participate in package checking"
             );
-            #[cfg(all(test, feature = "repl-core"))]
+            #[cfg(test)]
+            #[cfg(feature = "repl-core")]
             if consumed {
                 super::REUSED_BODIES.set(super::REUSED_BODIES.get() + 1);
             }

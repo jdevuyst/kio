@@ -1,0 +1,4 @@
+The two tags carry the same string. Their type arguments differ in
+what the bound variable accepts. Unwrapping one tag and constructing
+the other must produce a value of the new type. Returning the original
+tag instead fails when the host checks the result of retag.

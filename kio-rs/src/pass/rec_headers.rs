@@ -29,13 +29,13 @@ pub(crate) fn validate<P: Phase>(group: &RecGroup<P>) -> Result<(), Error> {
                 let error = Error::type_(
                     tp.span,
                     format!(
-                        "`rec(loop)` can only pack kind-* type parameters, but `{}` has kind {}",
+                        "`rec(loop)` can only pack ordinary type parameters, but `{}` stands for {}",
                         tp.name,
                         tp.effective_kind()
                     ),
                 )
                 .with_help(
-                    "recursive loop state uses existential packets, whose binders are kind-*",
+                    "recursive loop state stores only ordinary types in its existential parameters",
                 );
                 return Err(error);
             }

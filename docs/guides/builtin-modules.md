@@ -262,7 +262,7 @@ __type_view__ : (__Comptime__ & __Type__) -> (
 
 Decomposes a reflected type into the compiler's structural type-view shape.
 
-After transparent-alias unfolding, returns an eight-arm structural view in this order: unit; bottom; product pair; sum pair; function `(domain & result)`; forall `(variable & arity & body)`; type variable; named head. Consumers must cover the complete sum. The outer structure must be known. Structural views may expose opaque children; a named-head view also needs the argument-root arities it reports. Observing missing information is an uncatchable macro error (exit 15), including when its result is discarded. Rigid generic variables are known information.
+After transparent-alias unfolding, returns an eight-arm structural view in this order: unit; bottom; product pair; sum pair; function `(domain & result)`; forall `(variable & arity & body)`; type variable; named head. Consumers must cover the complete sum. The outer structure must be known. Structural views can expose opaque children. For a named type, the outer constructor of each supplied argument must be known. The name records the arities of all declared parameters, even those without a supplied argument. Observing missing information is an uncatchable macro error (exit 15), including when its result is discarded. Rigid generic variables are known information.
 
 #### `__type_is_host__`
 
@@ -444,7 +444,7 @@ __type_arity__ : (__Comptime__ & __Type__) -> __Type_arity__
 
 Reads the arity of a reflected type.
 
-Unfolds aliases and returns the kind arity of the outermost `forall` binder. Returns zero when there is no outer `forall` binder. This is not a general query for a type head's kind. The outer constructor must be known; its children may remain opaque. An unresolved root raises an uncatchable macro error (exit 15).
+Unfolds aliases. For a type parameter, returns the number of arguments it still takes. For example, given `[**F]`, the arities of `F`, `F[.]` and `F[.][.]` are 2, 1 and 0. For a `forall`, returns the arity of its first binder. Other known types give zero. The outer constructor must be known; its children may remain opaque. An unresolved root raises an uncatchable macro error (exit 15).
 
 #### `__type_var_arity__`
 

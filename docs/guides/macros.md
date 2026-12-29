@@ -235,10 +235,9 @@ source. These are ordinary source-closing binding rules, not a search through
 possible providers.
 
 The parser and formatter use the written head, grouping and braces without
-loading the macro's provider. Once the declaration resolves through an
-explicit import, checking validates its descriptors and exposes the blocks
-as the ordinary values above. Adding unrelated declarations cannot change
-either the parse or the selected macro.
+loading the macro's provider. Once the macro resolves, Kio checks its
+descriptors and treats the blocks as the ordinary values described above.
+Adding unrelated declarations cannot change the parse or the selected macro.
 
 ## Declaration ABI
 
@@ -265,15 +264,15 @@ projector. Local captured types and functions, including host declarations,
 must also appear before the macro. A same-module alias
 or selective self-import does not make a later declaration available early.
 
-This is the default and remains the right choice for an implementation that
-needs completed arguments. Every declaration listed in `captures` must be at
+Use ordinary `impl` when the implementation needs completed arguments.
+Every declaration listed in `captures` must be at
 least as visible as the macro because a quoted capture may survive in the
 generated runtime term. An implementation declared in the macro's
 defining module may remain private, and any implementation may call private
 helpers in its own module. A target declared in another module must be
 ordinarily importable into the defining module, but need not meet the
-macro's outward visibility. Callers import the macro, not its
-compile-time implementation details.
+macro's outward visibility. Calling an external macro by name requires importing
+its declaration. Its compile-time implementation details can stay private.
 
 To target another module, import the function selectively or import its module
 under an alias. That written `import` is the dependency; the compiler does not
@@ -572,9 +571,11 @@ Root predicates need only the outer constructor. Spine folds need each
 traversed right-spine head but may pass opaque elements to the callback.
 `__type_args_fold__` needs a known head, and `__type_apply__` needs the head it
 applies to; an unresolved required head fails rather than acting empty or
-unchanged. Type instantiation and equality need complete operands. A named view
-also needs the argument-root arities it reports. An evaluated failure cannot
-be caught or hidden by discarding its result; an untaken branch does not fail.
+unchanged. Type instantiation and equality need complete operands. Viewing a named
+type requires the outer constructor of each supplied argument to be known.
+For example, the name of `Holder[Box]` tells you what kind of parameter
+`Holder` declares. You get the same answer for any argument it accepts.
+Discarding a result cannot hide a failure. An untaken branch does not fail.
 These rules do not change the structural fuel requirements below.
 
 ## Three similarly named surfaces

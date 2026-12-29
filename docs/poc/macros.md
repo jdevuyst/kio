@@ -172,7 +172,7 @@ sequence contains ordinary local lets and bind continuations, and ends with an e
 Import these names from the module you need, as with any other macro.
 The [macro guide](../guides/macros.md) explains all three descriptor
 kinds, including the `product` block used by `match`; the
-[higher-kinded-types case study](hkt.md#abstract-brand-crossing-in-a-do-block-pipeline)
+[higher-kinded-types case study](hkt.md#one-do-block-for-both-wrappers)
 shows `do` over two concrete type constructors through one generic function.
 
 ## Two source-to-target palettes

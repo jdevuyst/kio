@@ -7948,8 +7948,7 @@ impl FrozenRootTypeResolver<'_> {
                             return Err(BoundaryFacadeCollectionError::InvalidRetainedKind {
                                 module_path: module_path.to_owned(),
                                 message: format!(
-                                    "alias substitution changed kind from `{}` to \
-                                     `{substituted_kind}`",
+                                    "alias substitution changed the type from {} to {substituted_kind}",
                                     body.kind
                                 ),
                             });
@@ -8255,8 +8254,7 @@ impl FrozenRootTypeResolver<'_> {
                     return Err(BoundaryFacadeCollectionError::InvalidRetainedKind {
                         module_path: module_path.to_owned(),
                         message: format!(
-                            "type head {subject:?} has kind `*` and cannot receive another \
-                             argument"
+                            "retained type application of {subject:?} has an extra type argument"
                         ),
                     });
                 }
@@ -8285,8 +8283,7 @@ impl FrozenRootTypeResolver<'_> {
             Err(BoundaryFacadeCollectionError::InvalidRetainedKind {
                 module_path: module_path.to_owned(),
                 message: format!(
-                    "{context} requires kind `{expected}`, but the frozen type has kind \
-                     `{actual}`"
+                    "{context} requires {expected}, but the frozen declaration specifies {actual}"
                 ),
             })
         }

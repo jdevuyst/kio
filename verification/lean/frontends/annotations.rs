@@ -53,7 +53,12 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             CHECK,
             14,
             "",
-            &["src/api.kio:3:", "error[type-error]", argument, "has kind"],
+            &[
+                "src/api.kio:3:",
+                "error[type-error]",
+                "parameter `[*F]` of `Use` expects a type constructor taking one ordinary type",
+                &format!("{argument} is an ordinary type"),
+            ],
         )?;
         if log.lines().filter(|line| line.contains(": error[")).count() != 1 {
             return Err(format!("expected only the declaration error\n{log}").into());

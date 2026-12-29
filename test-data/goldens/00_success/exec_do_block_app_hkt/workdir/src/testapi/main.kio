@@ -5,16 +5,10 @@ import testapi { type String }
 import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
-// A brand-using monad: `box_pure` and `box_bind` operate over the
-// kind-`*→*` brand `Box` applied to a carrier (`Box(A)`).
-// `box_bind`'s signature `[A] [B] (Box(A) & (A -> Box(B))) -> Box(B)`
-// is the canonical bind shape the do-block looks for.
+// The bind function for Box has type [A][B] (Box[A] & (A -> Box[B])) -> Box[B].
 pub type { Box[A]: A { pub mk; pub get } }
 
-// `Box.mk` / `Box.get` are the brand-crossing members —
-// runtime identities for this canonical brand. `box_pure` lifts a
-// payload into the brand; `box_bind` peels its `m` argument and
-// hands the unwrapped value to the continuation.
+// box_bind passes the unwrapped value to the continuation.
 fn box_pure[A](x: A) -> Box[A] { Box.mk(x) }
 
 fn box_bind[A][B](m: Box[A], k: A -> Box[B]) -> Box[B] { k(Box.get(m)) }

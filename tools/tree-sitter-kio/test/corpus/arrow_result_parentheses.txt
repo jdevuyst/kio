@@ -1,4 +1,90 @@
 ================================================================================
+a generic member needs its own parentheses
+:error
+================================================================================
+mod m;
+type Bad = (A & [X] X);
+--------------------------------------------------------------------------------
+
+================================================================================
+a leading sum separator also requires a grouped generic type
+:error
+================================================================================
+mod m;
+type Bad = | [X] X;
+--------------------------------------------------------------------------------
+
+================================================================================
+grouped generic members and a generic result with a product body
+================================================================================
+mod m;
+type Pair[A] = A & ([X] X);
+type Fn[A] = A -> [T] T & T;
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (type_alias_decl_head
+    (keyword_type)
+    (entity_name_type)
+    (type_param_list
+      (type_param_group
+        (bracket_lbracket)
+        (type_param_binder
+          (variable_parameter))
+        (bracket_rbracket)))
+    (operator_builtin)
+    (type_product
+      (type_path
+        (entity_name_type))
+      (operator_builtin)
+      (type_group
+        (bracket_lparen)
+        (forall_type
+          (type_param_list
+            (type_param_group
+              (bracket_lbracket)
+              (type_param_binder
+                (variable_parameter))
+              (bracket_rbracket)))
+          (type_path
+            (entity_name_type)))
+        (bracket_rparen)))
+    (separator_semicolon))
+  (type_alias_decl_head
+    (keyword_type)
+    (entity_name_type)
+    (type_param_list
+      (type_param_group
+        (bracket_lbracket)
+        (type_param_binder
+          (variable_parameter))
+        (bracket_rbracket)))
+    (operator_builtin)
+    (type_arrow
+      (type_path
+        (entity_name_type))
+      (operator_arrow_type)
+      (forall_type
+        (type_param_list
+          (type_param_group
+            (bracket_lbracket)
+            (type_param_binder
+              (variable_parameter))
+            (bracket_rbracket)))
+        (type_product
+          (type_path
+            (entity_name_type))
+          (operator_builtin)
+          (type_path
+            (entity_name_type)))))
+    (separator_semicolon)))
+
+================================================================================
 arrow result chains use grouped types while signature results retain chains
 ================================================================================
 mod m;
@@ -33,3 +119,194 @@ fn after() { () }
 --------------------------------------------------------------------------------
 
 (source_file (module_decl (keyword_module) path: (module_path (entity_name_module)) (separator_semicolon)) (function_definition (fn_decl_head (keyword_fn) (entity_name_function) (fn_signature (value_param_group (bracket_lparen) (bracket_rparen))) (operator_arrow_type) (type_arrow (type_path (entity_name_type)) (operator_arrow_type) (type_path (entity_name_type)))) (MISSING _editor_boundary)) (operator_builtin) (identifier) (body_block (expression_block (bracket_lbrace) (expression_path (identifier)) (bracket_rbrace))) (function_definition (fn_decl_head (keyword_fn) (entity_name_function) (fn_signature (value_param_group (bracket_lparen) (bracket_rparen)))) (expression_block (bracket_lbrace) (unit_expression (bracket_lparen) (bracket_rparen)) (bracket_rbrace))))
+
+================================================================================
+grouped function and grouped domain in type aliases
+================================================================================
+mod m;
+type Pair = A & (B -> C);
+type Fn = (A & B) -> C;
+type Both = { A: .; } | ((B & C) -> D);
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (type_alias_decl_head
+    (keyword_type)
+    (entity_name_type)
+    (operator_builtin)
+    (type_product
+      (type_path
+        (entity_name_type))
+      (operator_builtin)
+      (type_group
+        (bracket_lparen)
+        (type_arrow
+          (type_path
+            (entity_name_type))
+          (operator_arrow_type)
+          (type_path
+            (entity_name_type)))
+        (bracket_rparen)))
+    (separator_semicolon))
+  (type_alias_decl_head
+    (keyword_type)
+    (entity_name_type)
+    (operator_builtin)
+    (type_arrow
+      (type_group
+        (bracket_lparen)
+        (type_product
+          (type_path
+            (entity_name_type))
+          (operator_builtin)
+          (type_path
+            (entity_name_type)))
+        (bracket_rparen))
+      (operator_arrow_type)
+      (type_path
+        (entity_name_type)))
+    (separator_semicolon))
+  (type_alias_decl_head
+    (keyword_type)
+    (entity_name_type)
+    (operator_builtin)
+    (nominal_type_product
+      (nominal_group
+        (bracket_lbrace)
+        (nominal_entry
+          (entity_name_type)
+          (operator_builtin)
+          (separator_dot))
+        (separator_semicolon)
+        (bracket_rbrace))
+      (operator_builtin)
+      (type_group
+        (bracket_lparen)
+        (type_arrow
+          (type_group
+            (bracket_lparen)
+            (type_product
+              (type_path
+                (entity_name_type))
+              (operator_builtin)
+              (type_path
+                (entity_name_type)))
+            (bracket_rparen))
+          (operator_arrow_type)
+          (type_path
+            (entity_name_type)))
+        (bracket_rparen)))
+    (separator_semicolon)))
+
+================================================================================
+grouping the second component alone leaves the arrow ambiguous
+:error
+================================================================================
+mod m;
+type Bad = A & (B) -> C;
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+the entire arrow inside a sum must be grouped
+:error
+================================================================================
+mod m;
+type Bad = A | B -> C;
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+grouping the domain of a function after a nominal does not group the arrow
+:error
+================================================================================
+mod m;
+type Bad = { A: .; } | (B) -> C;
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+compact declarations use the same chain separators
+================================================================================
+mod m;
+type R = & { A: .; } & (B -> C);
+type S = { D: .; } |;
+type T = && B && { E: .; } &&;
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (type_alias_decl_head
+    (keyword_type)
+    (entity_name_type)
+    (operator_builtin)
+    (nominal_type_product
+      (operator_builtin)
+      (nominal_type_product
+        (nominal_group
+          (bracket_lbrace)
+          (nominal_entry
+            (entity_name_type)
+            (operator_builtin)
+            (separator_dot))
+          (separator_semicolon)
+          (bracket_rbrace))
+        (operator_builtin)
+        (type_group
+          (bracket_lparen)
+          (type_arrow
+            (type_path
+              (entity_name_type))
+            (operator_arrow_type)
+            (type_path
+              (entity_name_type)))
+          (bracket_rparen))))
+    (separator_semicolon))
+  (type_alias_decl_head
+    (keyword_type)
+    (entity_name_type)
+    (operator_builtin)
+    (nominal_type_product
+      (nominal_group
+        (bracket_lbrace)
+        (nominal_entry
+          (entity_name_type)
+          (operator_builtin)
+          (separator_dot))
+        (separator_semicolon)
+        (bracket_rbrace))
+      (operator_builtin))
+    (separator_semicolon))
+  (type_alias_decl_head
+    (keyword_type)
+    (entity_name_type)
+    (operator_builtin)
+    (nominal_type_product
+      (operator_run)
+      (nominal_type_product
+        (type_path
+          (entity_name_type))
+        (operator_run)
+        (nominal_type_product
+          (nominal_group
+            (bracket_lbrace)
+            (nominal_entry
+              (entity_name_type)
+              (operator_builtin)
+              (separator_dot))
+            (separator_semicolon)
+            (bracket_rbrace))
+          (operator_run))))
+    (separator_semicolon)))

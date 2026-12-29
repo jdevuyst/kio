@@ -33,7 +33,7 @@ count_occurrences() {
 index_builds=$(count_occurrences 'exact_type_index_for_modules(ms)' "$loader_source") || exit
 resolver_region=$(awk '
   /^fn resolve_provider_type_head[[:blank:]]*\(/ { starts++; inside = 1 }
-  /^fn skip_punct_run[[:blank:]]*\(/ { if (inside) { ends++; inside = 0 } }
+  /^fn canonical_starts_atom[[:blank:]]*\(/ { if (inside) { ends++; inside = 0 } }
   inside { print }
   END { if (starts != 1 || ends != 1) { exit 1 } }
 ' "$loader_source") || exit

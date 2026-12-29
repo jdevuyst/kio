@@ -1,11 +1,7 @@
 mod main;
 
-// Abstract higher-kinded application at the build surface: a
-// function generic over a kind-`*→*` brand binder `[*F]` and a
-// kind-`*` carrier `[A]`, using the applied brand `F(A)` in type
-// position. The backend realizes the public representation; the
-// Kio-level value remains the same carrier.
+// The identity on `F[A]` needs no knowledge of the representation of `F`.
 fn _id_app[*F][A](x: F[A]) -> F[A] { x }
 
-// Two applied-brand arguments; `first_app` keeps the first.
+// Both arguments use the same constructor with independent element types.
 fn _first_app[*F][A][B](x: F[A], _y: F[B]) -> F[A] { x }

@@ -6,20 +6,11 @@ import testapi { type String }
 import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
-// `Either[E][A]` as `E | A`: the canonical "one of two shapes" sum.
-// It is an arity-2 newtype, so its kind is `*→*→*` — a two-argument
-// type constructor, exactly what a `Bifunctor[**F]` dictionary's
-// kind-`*→*→*` brand slot expects.
+// `Either` takes two type arguments, as required by `Bifunctor[**F]`.
 pub type { Either[E][A]: E | A { pub mk; pub get } }
 
-// A `Bifunctor[**F]` dictionary with a polymorphic-function payload.
-// The brand binder `[**F]` is abstract and applied with *two*
-// arguments — `F(A, C)` for the input carrier, `F(B, D)` for the
-// result — so this newtype exercises arity-2 abstract higher-kinded
-// brand application directly. The mapping function maps the left arm `A -> B` and
-// the right arm `C -> D` simultaneously. The `[A][B][C][D]` binders
-// flow to the inherent projector method as generic type-params; the
-// dictionary instance below is the `Either` interpretation.
+// Bifunctor.get[Either](bf) returns a polymorphic function. Its four type
+// arguments belong to that function. Only the selected arm is mapped.
 pub type {
   Bifunctor[**F]: [A][B][C][D] ((A -> B) & (C -> D) & F[A][C]) -> F[B][D] { pub mk; pub get };
 }
@@ -41,11 +32,7 @@ fn either_bifunctor() -> Bifunctor[Either] {
     );
 }
 
-// Bimap a single `Either(String, String)` through the instance — the
-// left function prefixes the error arm, the right function prefixes
-// the value arm — then peel the result back to a `String` regardless
-// of which arm survived. Both arms run through the abstract `F(A, C)`
-// carrier crossing, so this exercises the bimap on either input shape.
+// Both arms carry strings. The prefix shows which mapping function ran.
 fn run_bimap(bf: Bifunctor[Either], value: Either[String][String]) -> String {
   let mapped =
     Bifunctor.get[Either](bf)[String][String][String][String] (
@@ -60,9 +47,7 @@ fn run_bimap(bf: Bifunctor[Either], value: Either[String][String]) -> String {
     );
 }
 
-// Bimap both a `right`-arm and a `left`-arm carrier through the same
-// instance and concatenate the two observable results, so the test
-// demonstrates that the mapping function re-keys each arm independently.
+// Use the same dictionary on a right value and a left value.
 fn use_bifunctor() -> String {
   let bf = either_bifunctor();
   let right_value = Either.mk[String][String](__right__[String][String]("world"[String]));

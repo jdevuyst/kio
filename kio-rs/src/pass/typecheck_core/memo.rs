@@ -19,7 +19,8 @@ use crate::ast::Type;
 #[cfg(feature = "surface")]
 use crate::ast::UncheckedPrime;
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 mod template_result_tests;
 
 pub struct MemoCtx<P>
@@ -41,9 +42,11 @@ where
     user_macro_prepared_caches: Mutex<HashMap<String, PreparedUserMacroCaches>>,
     #[cfg(feature = "surface")]
     user_macro_eval_function_cache: crate::normalization::SharedEvalFunctionCache,
-    #[cfg(all(feature = "surface", test))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     user_macro_template_executions: AtomicUsize,
-    #[cfg(all(feature = "surface", test))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     user_macro_template_execution_sources: Mutex<HashMap<(String, String), usize>>,
 }
 
@@ -69,9 +72,11 @@ where
             #[cfg(feature = "surface")]
             user_macro_eval_function_cache: crate::normalization::SharedEvalFunctionCache::default(
             ),
-            #[cfg(all(feature = "surface", test))]
+            #[cfg(test)]
+            #[cfg(feature = "surface")]
             user_macro_template_executions: AtomicUsize::new(0),
-            #[cfg(all(feature = "surface", test))]
+            #[cfg(test)]
+            #[cfg(feature = "surface")]
             user_macro_template_execution_sources: Mutex::new(HashMap::new()),
         }
     }
@@ -122,7 +127,8 @@ where
         self.user_macro_timings.template_eval.add(duration);
     }
 
-    #[cfg(all(feature = "surface", test))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) fn record_user_macro_template_execution(&self, module: &str, name: &str) {
         self.user_macro_template_executions
             .fetch_add(1, Ordering::Relaxed);
@@ -134,7 +140,8 @@ where
             .or_default() += 1;
     }
 
-    #[cfg(all(feature = "surface", test))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) fn user_macro_template_executions_for(&self, module: &str, name: &str) -> usize {
         self.user_macro_template_execution_sources
             .lock()
@@ -144,7 +151,8 @@ where
             .unwrap_or(0)
     }
 
-    #[cfg(all(feature = "surface", test))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) fn user_macro_template_executions(&self) -> usize {
         self.user_macro_template_executions.load(Ordering::Relaxed)
     }

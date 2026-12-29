@@ -342,7 +342,7 @@ left-associated chain can change evaluation order or host-visible behavior.
 - Use `.<` when you have written a function call and want to append one value: `pair(left).<right`.
 - Use `.<<` when you have written a function call and want to prepend one value: `pair(right).<<left`. For a target-directed macro, its target bracket follows the completed splice: `(narrow_prod.<<value)[Target]`.
 
-All four forms are surface syntax only. During typing, ordinary UFCS calls record normalized prefix calls, and macro UFCS calls record the same elaboration the equivalent prefix macro call would produce.
+Kio inserts the receiver before type checking. The resulting call works just as if you had written the receiver as an argument, whether you call a function or a macro.
 
 ## Converting a nested call in the editor
 

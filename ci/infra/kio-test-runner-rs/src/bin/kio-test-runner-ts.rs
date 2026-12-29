@@ -171,13 +171,10 @@ fn run(args: &[String]) -> i32 {
         }
     };
 
-    // The coexist protocol is the one two-artifact protocol: exactly two
-    // positional output dirs; every other protocol takes exactly one. The
-    // runtime artifact is the JS backend's byte-identical `<ns>.js`, so
-    // the shared coexist execution covers the ts row; the `.d.ts` skins
-    // are independently type-checked by the paired per-case `tsc` job,
-    // and ES-module isolation already makes a two-import TS host
-    // collision-free by construction.
+    // Coexist runs two generated artifacts together in QuickJS. The scripts
+    // supply both output directories and bypass the single-package tsc
+    // step. The native_local_packages emission case checks a TypeScript
+    // client that imports two packages.
     if protocol == RunnerProtocol::Coexist {
         return match positional.as_slice() {
             [a, b] => match js_exec::run_coexist(

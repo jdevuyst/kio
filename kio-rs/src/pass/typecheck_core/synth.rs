@@ -1326,9 +1326,8 @@ where
                         return Err(Error::type_(
                             fn_param.span,
                             format!(
-                                "`fn` type parameter `{}` has kind `{}`, but the matching \
-                                 expected forall parameter has kind `{}`",
-                                fn_param.name,
+                                "`fn` type parameter `{}` stands for {}, but the function signature expects {}",
+                                fn_param.written_name().unwrap_or(&fn_param.name),
                                 fn_param.effective_kind(),
                                 expected_param.effective_kind()
                             ),
@@ -2949,7 +2948,7 @@ where
     let crate::ast::Type::Path { segments, .. } = annot else {
         return Err(Error::type_(
             annot.span(),
-            "a literal's `(Type)` annotation must be a host type name".to_owned(),
+            "a literal annotation `[Type]` must name a role-bearing host type".to_owned(),
         ));
     };
     // Annotation admission follows the ordinary binder-aware alias path and

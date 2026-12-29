@@ -91,6 +91,7 @@
 // so the prelude is imported here under `parallel`; with the feature
 // off the sequential arm needs no import and rayon is absent.
 use crate::ast::{CallArg, Enriched, Expr, FnDef, Item, Module, PackageFile, Type};
+use crate::pass::enriched_type::structural_type_equal;
 use crate::pass::resolve::{ModuleEntry, Package, PackageFileEntry};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -2981,86 +2982,6 @@ fn constant_fold(e: Expr<Enriched>, changed: &mut bool) -> Expr<Enriched> {
     }
 }
 
-/// Structural equality on `Type<Enriched>`. Compares construction
-/// shape and segment names without consulting any resolve scope —
-/// suffices for the elision rule, which only needs a syntactic
-/// "these two types are the same" check.
-fn structural_type_equal(a: &Type<Enriched>, b: &Type<Enriched>) -> bool {
-    match (a, b) {
-        (
-            Type::Path {
-                segments: s1,
-                args: a1,
-                ..
-            },
-            Type::Path {
-                segments: s2,
-                args: a2,
-                ..
-            },
-        ) => {
-            if s1.len() != s2.len() {
-                return false;
-            }
-            if !s1.iter().zip(s2.iter()).all(|(x, y)| x.name == y.name) {
-                return false;
-            }
-            if a1.len() != a2.len() {
-                return false;
-            }
-            a1.iter()
-                .zip(a2.iter())
-                .all(|(x, y)| structural_type_equal(x, y))
-        }
-        (Type::Unit { .. }, Type::Unit { .. }) | (Type::Bottom { .. }, Type::Bottom { .. }) => true,
-        (
-            Type::Function {
-                param: p1, ret: r1, ..
-            },
-            Type::Function {
-                param: p2, ret: r2, ..
-            },
-        ) => structural_type_equal(p1, p2) && structural_type_equal(r1, r2),
-        (
-            Type::Product {
-                left: l1,
-                right: r1,
-                ..
-            },
-            Type::Product {
-                left: l2,
-                right: r2,
-                ..
-            },
-        )
-        | (
-            Type::Sum {
-                left: l1,
-                right: r1,
-                ..
-            },
-            Type::Sum {
-                left: l2,
-                right: r2,
-                ..
-            },
-        ) => structural_type_equal(l1, l2) && structural_type_equal(r1, r2),
-        (
-            Type::Forall {
-                param: p1,
-                body: b1,
-                ..
-            },
-            Type::Forall {
-                param: p2,
-                body: b2,
-                ..
-            },
-        ) => p1.name == p2.name && structural_type_equal(b1, b2),
-        _ => false,
-    }
-}
-
 /// True when left-to-right evaluation reaches the single free use of
 /// `name` before any impure expression. [`let_fuse`] uses this to
 /// preserve effect order while substituting an impure binding. Match
@@ -3241,7 +3162,8 @@ fn ir_node_count(e: &Expr<Enriched>) -> usize {
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 mod tests {
     use super::*;
     use crate::ast::{Enriched, Expr, Item, Meta, Module, PathSegment};
@@ -3304,29 +3226,7 @@ mod tests {
         .collect()
     }
 
-    fn optimize_one(module_path: &str, src: &str) -> Module<Enriched> {
-        let parsed = parse(src).expect("parse");
-        let mut parsed_modules = vec![(module_file_path(module_path), parsed)];
-        parsed_modules.extend(macro_support_entries());
-        let (lowered_modules, _) =
-            FullPipeline::lower_package(parsed_modules, None).expect("lower_package");
-        let package = crate::pass::resolve::Package::build(Path::new(""), lowered_modules, None)
-            .expect("Package::build");
-        package.resolve_imports().expect("resolve_imports");
-        package
-            .check_in_body_resolution()
-            .expect("check_in_body_resolution");
-        let prime = check_package(&package).expect("check_package");
-        let recovered = recover_package(&prime);
-        let optimized = super::optimize_package(recovered);
-        optimized
-            .module(module_path)
-            .expect("module present")
-            .module
-            .clone()
-    }
-
-    fn recover_one(module_path: &str, src: &str) -> Module<Enriched> {
+    fn recovered_package(module_path: &str, src: &str) -> Package<Enriched> {
         let parsed = parse(src).expect("parse");
         let mut parsed_modules = vec![(module_file_path(module_path), parsed)];
         parsed_modules.extend(macro_support_entries());
@@ -3340,6 +3240,18 @@ mod tests {
             .expect("check_in_body_resolution");
         let prime = check_package(&package).expect("check_package");
         recover_package(&prime)
+    }
+
+    fn optimize_one(module_path: &str, src: &str) -> Module<Enriched> {
+        super::optimize_package(recovered_package(module_path, src))
+            .module(module_path)
+            .expect("module present")
+            .module
+            .clone()
+    }
+
+    fn recover_one(module_path: &str, src: &str) -> Module<Enriched> {
+        recovered_package(module_path, src)
             .module(module_path)
             .expect("module present")
             .module
@@ -5714,6 +5626,44 @@ mod tests {
                         if (2..=3).contains(&segments.len()))
             )
         })
+    }
+
+    fn check_retagging(from: &str, to: &str) {
+        let source = format!(
+            "mod x/main;
+             type {{ Tag[A]: . {{ pub mk; pub get; }}; }};
+             fn retag(x: Tag[{from}]) -> Tag[{to}] {{
+                 Tag.mk[{to}](Tag.get[{from}](x))
+             }}"
+        );
+        let package = recovered_package("x/main", &source);
+        let input = fn_body(&package.module("x/main").unwrap().module, "retag");
+        assert!(contains_newtype_member_call(input));
+        let before = serde_json::to_value(input).unwrap();
+        let optimized = super::optimize_package(package);
+        let body = fn_body(&optimized.module("x/main").unwrap().module, "retag");
+        if from == to {
+            assert!(is_path_ref(body, "x"), "{source}: {body:?}");
+        } else {
+            assert_eq!(serde_json::to_value(body).unwrap(), before, "{source}");
+        }
+    }
+
+    #[test]
+    fn newtype_elision_checks_both_components_of_the_type_argument() {
+        for op in ["&", "|"] {
+            let original = format!(". {op} .");
+            check_retagging(&original, &original);
+            check_retagging(&original, &format!("! {op} ."));
+            check_retagging(&original, &format!(". {op} !"));
+        }
+    }
+
+    #[test]
+    fn newtype_elision_checks_the_kind_of_each_binder() {
+        check_retagging("[F] . -> .", "[F] . -> .");
+        check_retagging("[F] . -> .", "[*F] . -> .");
+        check_retagging("[*F] . -> .", "[**F] . -> .");
     }
 
     /// `newtype_identity_elision` firing coverage:

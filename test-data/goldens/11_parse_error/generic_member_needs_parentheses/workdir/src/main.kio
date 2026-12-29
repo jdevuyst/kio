@@ -1,0 +1,3 @@
+mod main;
+
+pub type Pair[A] = A & [X] X;

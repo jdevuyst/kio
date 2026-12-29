@@ -160,8 +160,8 @@ fn derived_identity_functor() -> Functor[Identity] { derive((box_functor, identi
 
 fn derive_functor_case() -> String {
   let functor = derived_identity_functor();
-  let branded = Identity.mk("derive functor: ok\n"[String]);
-  let mapped = Functor.get(functor)[String][String]((.(value) { value }, branded));
+  let wrapped = Identity.mk("derive functor: ok\n"[String]);
+  let mapped = Functor.get(functor)[String][String]((.(value) { value }, wrapped));
   Identity.get(mapped);
 }
 

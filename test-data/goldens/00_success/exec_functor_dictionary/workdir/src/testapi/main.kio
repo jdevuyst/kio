@@ -3,22 +3,16 @@ mod testapi/main;
 import testapi { type String }
 import testapi/io { fn print }
 
-// A trivial arity-1 type constructor: the payload is the
-// type-parameter itself, so `Box(A)` is just its carrier `A`.
+// Box and Identity have the same payload but distinct nominal identities.
 pub type { Box[A]: A { pub mk; pub get } }
 
 pub type { Identity[A]: A { pub mk; pub get } }
 
-// A `Functor[*F]` dictionary with a polymorphic-function payload:
-// `Functor.get` lifts an `A -> B` through the type constructor to an
-// `F(A) -> F(B)`. The dictionary is an ordinary polymorphic value
-// the body constructs and applies; its `[A][B]` binders are
-// instantiated at each call site.
+// `Functor.get` returns a mapping function. Each call chooses its own
+// `A` and `B` and maps an `F[A]` to an `F[B]` using the supplied `A -> B`.
 pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 
-// The Box instance: peel via `Box.get`, apply the function, re-
-// brand via `Box.mk`. Polymorphic in `[A][B]`; the body
-// operates uniformly across instantiations.
+// The mapping function unwraps a `Box[A]` and wraps the result in a `Box[B]`.
 fn box_functor() -> Functor[Box] {
   Functor.mk[Box](.[A][B](step, m) { Box.mk[B](step(Box.get[A](m))) });
 }

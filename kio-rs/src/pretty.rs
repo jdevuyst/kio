@@ -1807,9 +1807,8 @@ fn flatten_chain(t: &Type, op: ChainOp) -> Vec<&Type> {
 ///   from the right-leaning chain (`(A & B) & C` vs `A & B & C`),
 ///   collapsing two distinct AST shapes.
 /// - A *different-op* chain (mixing): `(A & B) | C`.
-/// - A function-type or `Forall` child of any chain:
-///   `(A -> B) | C` — without surrounding parens, the arrow
-///   would reparse as the chain's tail.
+/// - A function or quantified type, so the delimiters show
+///   where that operand ends, as in `(A -> B) | C`.
 fn doc_type_chain_child(t: &Type, parent_op: ChainOp, leading: &[Trivia]) -> Doc {
     if has_comments(leading) || has_comments(&t.meta().trailing_trivia) {
         return doc_type_with_boundary_trivia(t, leading, &t.meta().trailing_trivia);
@@ -7091,6 +7090,36 @@ pub type { B : A { pub mk; pub get; }; };
             pp.contains("(A -> B) | C"),
             "expected function parens preserved, got:\n{pp}"
         );
+    }
+
+    #[test]
+    fn type_chain_keeps_generic_members_separate_from_outer_binders() {
+        for op in ["&", "|"] {
+            for ty in [
+                format!("([A] A) {op} B"),
+                format!("B {op} ([A] A -> A)"),
+                format!("[A] A {op} B"),
+            ] {
+                let printed = roundtrip(&format!("mod x; type T = {ty};"));
+                assert!(printed.contains(&ty), "{ty}: {printed}");
+            }
+        }
+    }
+
+    #[test]
+    fn empty_type_chain_comments_stay_on_each_side_of_the_identity() {
+        for (op, identity) in [("&", "."), ("|", "!")] {
+            let source = format!("mod x; type T = (// first\n{op}\n// middle\n{op}\n// last\n);");
+            let printed = roundtrip(&source);
+            let pos = |fragment: &str| {
+                printed
+                    .find(fragment)
+                    .unwrap_or_else(|| panic!("{printed}"))
+            };
+            assert!(pos("// first") < pos("// middle"), "{printed}");
+            assert!(pos("// middle") < pos(identity), "{printed}");
+            assert!(pos(identity) < pos("// last"), "{printed}");
+        }
     }
 
     #[test]

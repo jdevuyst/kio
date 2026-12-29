@@ -128,7 +128,7 @@ and the treatment of function values when using it.
 | `let_fuse` | For an unused binding, keep its effects or apply `discard`. For a single unconditional use, `move` requires an inert binding or prefix. A delayed or conditional use needs an inert binding and capture-free substitution. |
 | `beta_reduce_unary_iife`, `beta_reduce_nullary_iife` | `immediate` binds the only argument once. `nullary` distinguishes an omitted argument from a supplied expression of unit type. The literal callee has one value stage. |
 | `dead_code_elimination` | `discard` requires successful inert evaluation of the discarded expression. |
-| `newtype_identity_elision` | `inverse` uses the round trip law for the same resolved wrapper and projector. Each direction needs its own law. The input expression executes once. |
+| `newtype_identity_elision` | `inverse` uses the round trip law for the same resolved wrapper and projector. Each direction needs its own law. Both uses must have the same type arguments, including the kinds of unused binders. Rust checks that premise in [the type comparison](../../../kio-rs/src/pass/enriched_type.rs). The input expression executes once. |
 | `constant_fold` | `branch` selects only the arm determined by the literal Boolean. |
 
 `impossible` shows that when the operand cannot return a value, running

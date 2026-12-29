@@ -25,7 +25,8 @@ use super::aliases::{
     AliasBinderLookup, AliasCtx, AliasSourceMaterialized, AliasSourceOccurrenceId,
     materialize_aliases_with_source_transport_and_binder_lookup,
 };
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 use super::aliases::{AliasBinderOrigin, AliasSourceDisposition, AliasTransportContribution};
 use super::env::{Local, TypeBinderId, TypeCtx};
 #[cfg(feature = "surface")]
@@ -68,12 +69,14 @@ fn update_annotation_plan_work(update: impl FnOnce(&mut AnnotationPlanWork)) {
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(super) fn reset_annotation_plan_work() {
     ANNOTATION_PLAN_WORK.with(|work| work.set(AnnotationPlanWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(super) fn annotation_plan_work() -> AnnotationPlanWork {
     ANNOTATION_PLAN_WORK.with(std::cell::Cell::get)
 }
@@ -116,27 +119,32 @@ fn update_annotation_plan_consumer_work(update: impl FnOnce(&mut AnnotationPlanC
     });
 }
 
-#[cfg(all(test, any(feature = "surface", feature = "prime")))]
+#[cfg(test)]
+#[cfg(any(feature = "surface", feature = "prime"))]
 pub(crate) fn reset_annotation_plan_consumer_work() {
     ANNOTATION_PLAN_CONSUMER_WORK.with(|work| work.set(AnnotationPlanConsumerWork::default()));
 }
 
-#[cfg(all(test, any(feature = "surface", feature = "prime")))]
+#[cfg(test)]
+#[cfg(any(feature = "surface", feature = "prime"))]
 pub(crate) fn annotation_plan_consumer_work() -> AnnotationPlanConsumerWork {
     ANNOTATION_PLAN_CONSUMER_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn record_lowered_check_consumer() {
     update_annotation_plan_consumer_work(|work| work.lowered_check += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn record_lowered_synth_consumer() {
     update_annotation_plan_consumer_work(|work| work.lowered_synth += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn record_ordinary_retained_consumer() {
     update_annotation_plan_consumer_work(|work| work.ordinary_retained += 1);
 }
@@ -374,7 +382,8 @@ where
     }
 
     #[cfg(test)]
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     fn is_promoted(&self) -> bool {
         matches!(self.storage, PlanningLexicalStorage::Promoted(_))
     }
@@ -394,24 +403,6 @@ where
 {
     fn contains_alias_binder(&self, name: &str) -> bool {
         self.lookup(name).is_some()
-    }
-
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-        match &self.storage {
-            PlanningLexicalStorage::Borrowed(locals) => {
-                for local in locals.iter().rev() {
-                    if let Local::TypeParam { name, .. } = local {
-                        visit(name);
-                    }
-                }
-                for param in self.active_source_binders() {
-                    if let crate::ast::SignatureParam::Type(param) = param {
-                        visit(param.name.as_str());
-                    }
-                }
-            }
-            PlanningLexicalStorage::Promoted(root) => root.for_each_alias_binder(visit),
-        }
     }
 }
 
@@ -433,29 +424,6 @@ where
                 root.lookup(name).map(|binding| binding.kind.clone())
             }
         }
-    }
-
-    fn for_each(&self, visit: &mut dyn FnMut(&str)) {
-        match &self.storage {
-            PlanningLexicalStorage::Borrowed(_) => {
-                for param in self.active_source_binders() {
-                    if let crate::ast::SignatureParam::Type(param) = param {
-                        visit(param.name.as_str());
-                    }
-                }
-            }
-            PlanningLexicalStorage::Promoted(root) => root.for_each_alias_binder(visit),
-        }
-    }
-}
-
-impl AliasBinderLookup for PromotedPlanningLexicalView {
-    fn contains_alias_binder(&self, name: &str) -> bool {
-        self.lookup(name).is_some()
-    }
-
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-        self.bindings.for_each(|name, _| visit(name));
     }
 }
 
@@ -530,7 +498,8 @@ where
     rejection: Option<Box<Error>>,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AnnotationPlanObservation {
     closed_borrowed: bool,
@@ -584,7 +553,8 @@ where
         }
     }
 
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     fn observation(&self) -> AnnotationPlanObservation {
         let transport = match &self.ty {
             PlannedAnnotationType::Borrowed(_) => None,
@@ -802,7 +772,8 @@ type SelectedLambdaCheck = (InternedType<Lowered>, Vec<InternedType<Lowered>>);
 #[cfg(feature = "surface")]
 type SelectedLambdaSynth = (Vec<InternedType<Lowered>>, Option<InternedType<Lowered>>);
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ExpectedAlphaMaterializationWork {
     canonicalization_calls: usize,
@@ -814,7 +785,8 @@ struct ExpectedAlphaMaterializationWork {
     fresh_name_probes: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static EXPECTED_ALPHA_MATERIALIZATION_WORK:
         std::cell::Cell<ExpectedAlphaMaterializationWork> =
@@ -829,7 +801,8 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn lowered_type_node_count(ty: &Type<Lowered>) -> usize {
     match ty {
         Type::Unit { .. } | Type::Bottom { .. } | Type::Infer { .. } => 1,
@@ -851,13 +824,15 @@ fn lowered_type_node_count(ty: &Type<Lowered>) -> usize {
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_expected_alpha_materialization_work() {
     EXPECTED_ALPHA_MATERIALIZATION_WORK
         .with(|work| work.set(ExpectedAlphaMaterializationWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn expected_alpha_materialization_work() -> ExpectedAlphaMaterializationWork {
     EXPECTED_ALPHA_MATERIALIZATION_WORK.with(std::cell::Cell::get)
 }
@@ -1170,13 +1145,6 @@ struct ExpectedAlphaBinderLookup<'a> {
 impl AliasBinderLookup for ExpectedAlphaBinderLookup<'_> {
     fn contains_alias_binder(&self, name: &str) -> bool {
         self.selected.contains(name) || self.lexical.contains_alias_binder(name)
-    }
-
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-        self.lexical.for_each_alias_binder(visit);
-        for name in self.selected {
-            visit(name);
-        }
     }
 }
 
@@ -2028,8 +1996,8 @@ impl<'m> LambdaHeaderPlan<'m> {
                             return Err(Error::type_(
                                 source_param.span,
                                 format!(
-                                    "`fn` type parameter `{}` has kind `{}`, but the matching expected forall parameter has kind `{}`",
-                                    source_param.name,
+                                    "`fn` type parameter `{}` stands for {}, but the function signature expects {}",
+                                    source_param.written_name().unwrap_or(&source_param.name),
                                     source_param.effective_kind(),
                                     expected_param.effective_kind()
                                 ),
@@ -3576,17 +3544,20 @@ fn update_planning_lexical_work(update: impl FnOnce(&mut PlanningLexicalWork)) {
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_planning_lexical_work() {
     PLANNING_LEXICAL_WORK.with(|work| work.set(PlanningLexicalWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn planning_lexical_work() -> PlanningLexicalWork {
     PLANNING_LEXICAL_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 mod tests {
     use std::path::{Path, PathBuf};
 

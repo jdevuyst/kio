@@ -381,8 +381,9 @@ its `equiv` laws.
 Two POCs teach integration patterns rather than offering a single reusable
 module surface:
 
-- [Higher-kinded types](../poc/hkt.md) assembles kinded brands, explicit
-  `Functor`/`Monad` dictionaries, monadic `do`, and `derive`. Use it as a
+- [Higher-kinded types](../poc/hkt.md) shows how a `do` block uses the
+  bind function from a `Monad` dictionary and how `derive` selects a
+  `Functor` dictionary. Use it as a
   design case study; the focused language mechanics are in
   [Higher-kinded types](higher-kinded-types.md).
 - [Dynamic loading](../poc/dyn_load_prime.md) demonstrates a host loading and

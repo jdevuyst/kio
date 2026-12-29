@@ -6878,7 +6878,7 @@ import widget/store {{
         let error = validate_retype_congruence(&check, &semantics.pairs[0], &semantics.package)
             .expect_err("a header binder's effective kind is part of congruence");
         assert!(error.error.diag().1.contains(
-            "corresponding universal type-parameter kinds differ at binder 1 (*→* vs *)"
+            "corresponding universal type-parameter kinds differ at binder 1 (a type constructor taking one ordinary type vs an ordinary type)"
         ));
     }
 

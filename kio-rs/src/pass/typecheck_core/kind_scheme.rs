@@ -118,17 +118,20 @@ pub(crate) fn record_source_kind_consumer() {
     update_complete_scheme_consumer_work(|work| work.source_kind += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn record_goal_kind_consumer() {
     update_complete_scheme_consumer_work(|work| work.goal_kind += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn record_open_view_consumer() {
     update_complete_scheme_consumer_work(|work| work.open_view += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn record_retained_frontier_consumer() {
     update_complete_scheme_consumer_work(|work| work.retained_frontier += 1);
 }
@@ -138,7 +141,8 @@ pub(crate) fn record_synthesized_result_consumer() {
     update_complete_scheme_consumer_work(|work| work.synthesized_result += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn record_goal_frontier_step() {
     update_complete_scheme_consumer_work(|work| work.goal_frontier_steps += 1);
 }

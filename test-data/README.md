@@ -15,7 +15,7 @@ Seven corpora:
 - **`test-data/castles/`** — larger composed Kio programs (algorithms, toy games, parsers, simulations, puzzle solvers) run end to end through the standard runner path; success-only, sampled per run.
 - **`test-data/contrib/`** — community-contributed cases from the contribution lane ([`CONTRIBUTING.md`](../CONTRIBUTING.md) § Contribute an example program or library); small self-contained cases — a program (`run.args`), a library (`run.test-only`), or a bug reproducer (`KNOWN_FAILING`) — each directory named after its contributor. Case contract in [`test-data/contrib/README.md`](contrib/README.md).
 
-The generative-test producer (`ci/infra/kio-gen-rs/`) emits a seeded batch of Kio test cases into a temp dir; the harness consumes them in the same shape as `test-data/goldens/`. Failures uncovered there get hand-promoted into the goldens corpus via the seed printed on every run.
+The [generator](../ci/infra/kio-gen-rs/) writes a batch of cases to a temporary directory and prints the seed for reproducing them. When a generated case exposes a bug, reduce it to a golden that checks the same behavior.
 
 ## How kio-ci finds and runs cases
 
@@ -208,9 +208,10 @@ Each case is a directory containing:
     mode if the case has reachable `equiv` laws to discharge.
   - `run.doc-check` — an empty file for a documentation case that runs
     `kio doc check` at the case root.
-  - `run.observe` — a generated program's runner protocol on one line.
-    The harness checks the control trace and compares the final integer
-    with the Kio result using `equiv`.
+  - `run.observe` — generated cases only. This file names the
+    runner protocol. The harness checks the control trace and compares
+    the final integer with the Kio result using `equiv`. Preserve both
+    checks when turning the program into a golden.
   - `run.sh` — custom execution script for cases that are not expressible
     as the standard test+build+runner path. A trusted golden script whose
     entire execution is independent of the target can declare
@@ -239,8 +240,7 @@ Each case is a directory containing:
     invoking `kio-prime` uses the [selected companion](../ci/README.md#run-a-host-example). The
     script must preserve the inherited `PATH` prefix and invoke those tools by
     bare command name; absolute or previously captured tool paths bypass the
-    harness proxy and are not valid corpus authoring. A case with more than one
-    execution file, or none, is a harness error. Prefer
+    harness proxy and are not valid corpus authoring. Prefer
     `run.args` for plain compiled-output execution. A custom `run.sh` may still
     invoke `$KIO_RUNNER` when the script also asserts behavior outside the
     standard path, such as CLI, formatter, or a Kio'-artifact round trip.
@@ -264,9 +264,10 @@ Each case is a directory containing:
 
   Protocol names and behavior are documented in
   [`ci/infra/kio-test-runner-rs/README.md`](../ci/infra/kio-test-runner-rs/README.md).
-- `ffi_*` cases *(convention)* — FFI-protocol goldens. They keep `workdir/`
-  as the Kio package only and carry `run.args`; protocol runner code owns
-  the host-language-native host and bridge driving.
+- `ffi_*` cases exercise the host interface through a runner protocol.
+  Use `run.args` to select it. The coexistence cases use `run.sh` to pass
+  both output directories to `--protocol coexist`.
+  Keep the host code in the runner.
 - `IS_KIO_PRIME` *(optional)* — a zero-byte regular file (no trailing newline) asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../specs/prime.md). The contract is **biconditional**: the marker exists iff there is at least one regular module and every selected module parses as Kio'. Count tracked modules, including remapped dependencies. Skip the saved originals in each package's `deps/orig/`. For a draft with no tracked files, check all candidate modules. Verified by the [source check](../ci/src/checks/source/prime.rs), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../ci/infra/kio-prime-check-rs/) as an oracle. Use `kio-ci test update-sources SUITE/CASE` to bring markers into agreement after a parser change. This also formats sources and refreshes applicable dependency trees.
 - `SKIP_KIO_PRIME_RUN` *(optional)* — the file's presence excludes a case
   from the `kio-prime` execution group. The `IS_KIO_PRIME` source check still
@@ -279,7 +280,7 @@ Each case is a directory containing:
   public bridge. It reports a missing marker even if the case directory
   has been renamed. The script still runs as written. A guest program
   uses `DYN_LOAD_PRIME` instead.
-- `DYN_LOAD_PRIME` *(optional)* — empty marker opting a `00_success` case into the `dyn_load_prime` interpreter differential (the `dyn-load-prime` group; [`TESTING.md`](../TESTING.md) § Test layers). The marker is **derived, not curated**: `repo-lint/dyn-load-prime-coverage` recomputes each case's eligibility from its standard `run.args` path, successful expected exit, root manifest build block, and the shared protocol registry's exact dyn-load-prime support classification. `compile-only` needs only a loadable image; `construct-only` instantiates the exact empty-host package without an export; main protocols instantiate the selected exact host contract and invoke `main` in its exact declaring module; supported export protocols instantiate the same way and drive their surface scripts. Exact entry and contract compatibility are checked at runtime. The lint fails when an eligible case lacks the marker, an ineligible case carries one, or a marked case's manifest lacks a `target kio-prime` block.
+- `DYN_LOAD_PRIME` *(optional)* — marker opting a `00_success` case into the `dyn_load_prime` interpreter differential (the `dyn-load-prime` group; [`TESTING.md`](../TESTING.md) § Test layers). The marker is **derived, not curated**: `repo-lint/dyn-load-prime-coverage` recomputes each case's eligibility from its standard `run.args` path, successful expected exit, root manifest build block, and the shared protocol registry's exact dyn-load-prime support classification. `compile-only` needs only a loadable image; `construct-only` instantiates the exact empty-host package without an export; main protocols instantiate the selected exact host contract and invoke `main` in its exact declaring module; supported export protocols instantiate the same way and drive their surface scripts. Exact entry and contract compatibility are checked at runtime. The lint fails when an eligible case lacks the marker, an ineligible case carries one, or a marked case's manifest lacks a `target kio-prime` block.
 - `SKIP_DYN_LOAD_PRIME` *(optional)* — opts an **eligible** case out of the differential. Unlike the other skip markers it must not be empty: its content states the reason, and the coverage lint rejects an empty one. Excessively expensive interpreted stress workloads may use this exception while retaining compact dynamic semantic coverage and full stress coverage on applicable backends; name that coverage in the reason and follow [Stress and semantic coverage](../TESTING.md#stress-and-semantic-coverage). It is not a way to hide an interpreter defect. A case that is mechanically ineligible needs no skip file — ineligibility is derived.
 - `UNKNOWN_BUILD_TARGET` *(optional)* — empty marker for a custom `run.sh`
   whose subject is the build error from an unrecognized target. Requires
@@ -297,8 +298,8 @@ Each case is a directory containing:
   unknown properties, machine sizes and timings. Reassess each property
   when the case changes. Delete the file when neither property applies.
   These hints leave selection, verdicts and report order unchanged.
-- `SKIP_KIO_FMT_CHECK` *(optional)* — empty marker opting out of the
-  per-case canonical-format check. Use only when the case's subject is
+- `SKIP_KIO_FMT_CHECK` *(optional)* — skips the canonical-format check.
+  The file can explain why. Use only when the case's subject is
   deliberately non-canonical input, such as formatter round-trip or
   parser-acceptance fixtures. Cases expecting compiler exit 11 are checked one file
   at a time so a deliberate syntax error does not hide other files that

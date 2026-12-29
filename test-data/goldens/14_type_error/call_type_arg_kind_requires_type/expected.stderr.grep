@@ -1,1 +1,1 @@
-type argument `Box` has kind `\*→\*`, but type parameter `A` requires kind `\*`
+type parameter `\[A\]` expects an ordinary type, but `Box` is a type constructor taking one ordinary type

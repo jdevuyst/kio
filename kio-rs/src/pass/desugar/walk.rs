@@ -6,12 +6,12 @@
 //! implementations that clone-and-recurse via `self.walk_*`.
 //! Variants uninhabited at Desugared — `Expr::Tuple`,
 //! `Expr::FnPlaceholder`, `Expr::BlockCall`, `Item::Op`,
-//! `Item::Fold`, and `Item::LiteralAlias` — have no default
+//! `Item::VariadicOperator`, and `Item::LiteralAlias` — have no default
 //! `rewrite_*` methods that the implementer must provide.
 //!
 //! `walk_item` returns `Vec<Item<Desugared>>` so an implementer
 //! may drop items (e.g., [`crate::pass::desugar`] drops `Item::Op`,
-//! `Item::Fold`, and `Item::LiteralAlias` declarations after
+//! `Item::VariadicOperator`, and `Item::LiteralAlias` declarations after
 //! consuming them into the lowering state).
 //!
 //! Inputs are taken owned (matching desugar's existing API). The
@@ -75,7 +75,7 @@ pub trait SurfaceToDesugared {
     /// drops these after consuming the operator table.
     fn rewrite_item_op(&mut self, d: Op<Surface>) -> Result<Vec<Item<Desugared>>, Error>;
 
-    /// `Item::Fold` is surface-only and may be dropped after the
+    /// `Item::VariadicOperator` is surface-only and may be dropped after the
     /// operator-fold pass has consumed it.
     fn rewrite_item_fold(
         &mut self,

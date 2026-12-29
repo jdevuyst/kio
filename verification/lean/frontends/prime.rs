@@ -63,7 +63,11 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
                 CHECK,
                 14,
                 "",
-                &["error[type-error]", "has kind `*`", "kind-`*→*`"],
+                &[
+                    "error[type-error]",
+                    "expects a type constructor taking one ordinary type",
+                    "is an ordinary type",
+                ],
             )?;
         }
     }

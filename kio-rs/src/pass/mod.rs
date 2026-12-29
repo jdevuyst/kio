@@ -39,6 +39,7 @@ pub(crate) mod binder_presentation;
 pub mod capabilities;
 #[doc(hidden)]
 pub mod contract;
+mod enriched_type;
 pub mod lexer;
 #[cfg(any(feature = "surface", feature = "prime"))]
 pub(crate) mod nominal_declarations;

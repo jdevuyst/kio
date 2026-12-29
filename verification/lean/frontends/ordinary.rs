@@ -106,7 +106,10 @@ fn diagnostic(name: &str) -> Result<&'static [&'static str]> {
         "strict" => &["__type_view__", "inspected unresolved type information"],
         "let-boundary" => &["cannot infer type argument `T`"],
         "abstract-missing" => &["cannot synthesize the type", "parameter `x`"],
-        "abstract-kind" => &["has kind", "matching expected forall parameter"],
+        "abstract-kind" => &[
+            "type parameter `F` stands for a type constructor taking one ordinary type",
+            "the function signature expects an ordinary type",
+        ],
         "abstract-incomplete" => &["must bind a complete function scheme"],
         "abstract-annotation" => &["type mismatch", "expected `.`", "found `. -> .`"],
         "no-anchor" => &["cannot infer type argument `T`"],

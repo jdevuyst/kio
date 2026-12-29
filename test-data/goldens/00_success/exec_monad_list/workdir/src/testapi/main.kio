@@ -8,15 +8,8 @@ import testapi/io { fn print }
 import testapi/iter { fn loop }
 import testapi/text { fn string_concat }
 
-// A recursive non-canonical brand: payload `. | (A & List(A))`
-// does not equal the bare type-parameter, so the brand-crossing is
-// not a runtime identity. `List` is a kind-`*→*` brand, so a
-// `Monad[*F]` instance can be instantiated for it; the instance
-// below mediates every brand crossing through `List`'s own `mk` /
-// `get` members, with `loop` walking the recursive payload.
 pub rec type { List[A]: . | (A & List[A]) { pub mk; pub get } }
 
-// Convenience constructors over the underlying sum.
 fn nil[A]() -> List[A] { List.mk(widen_sum(())[. | (A & List[A])]) }
 
 fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & List[A])]) }
@@ -63,18 +56,10 @@ fn prepend_reversed[A](src: List[A], dst: List[A]) -> List[A] {
   loop(.(state: List[A] & List[A]) { prepend_reversed_step(state) }, (src, dst));
 }
 
-// A `Monad[*F]` instance with a polymorphic-function payload —
-// shared shape across the corpus. Each concrete brand provides
-// its own bind operation body at the instance site.
 pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 
-// `List`'s monad instance — the bind operation is concatMap. Walk `m` with
-// `loop`; for each element call the continuation `k`, prepend
-// the resulting `List(B)` onto a reversed accumulator. After
-// the outer walk completes, reverse the accumulator to restore
-// input-order. The brand crossings (`m` arriving as `F(A) =
-// List(A)`, the result leaving as `F(B) = List(B)`) go through
-// `List.mk` / `List.get`.
+// Each step prepends the continuation’s results in reverse order.
+// One final reversal restores the order of both lists.
 fn list_monad() -> Monad[List] {
   Monad.mk[List] (
     , .[A][B](m, k) {
@@ -104,9 +89,6 @@ fn list_monad() -> Monad[List] {
     );
 }
 
-// Walk a `List(String)` and join the elements with "," followed
-// by a trailing "\n". Used to surface the bind result as a single
-// printable line.
 fn join_step(state: List[String] & String) -> (List[String] & String) | String {
   match (state) {
     .(remaining: List[String], acc: String) {

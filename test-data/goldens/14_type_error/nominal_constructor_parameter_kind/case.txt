@@ -1,0 +1,3 @@
+Box and Functor each take one argument. Box accepts an ordinary type,
+while Functor accepts a type constructor. Show that difference when
+rejecting Functor as its own argument.

@@ -1472,13 +1472,6 @@ enum ChainKind {
     Pipe,
 }
 
-/// Discriminator for the leading-operator inside a `(` … `)`
-/// type expression: a product or sum chain op.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LeadingOp {
-    Chain(ChainKind),
-}
-
 /// A repeated separator is one punctuation word. Dots and brackets
 /// always begin a separate token, including in compact types such as `.&.`.
 fn is_amp_chain_sep(t: &TokenKind) -> bool {
@@ -4698,11 +4691,9 @@ impl<'a> Parser<'a> {
         Ok((version, Span::new(start, end)))
     }
 
-    /// One `v(<N>) { breaking { … } nonbreaking { … } }` block, with an
-    /// optional leading `///` doc-comment (the version's changelog
-    /// message). The `breaking` section comes first and each section is
-    /// omitted when empty; the presence of `breaking { … }` is the
-    /// version's breaking-ness.
+    /// A version block and its optional changelog comment. The sections
+    /// can appear in any order. At least one of `breaking` and `nonbreaking`
+    /// must be present.
     fn sig_version_block(&mut self) -> Result<SigVersion, Error> {
         let mut leading = self.peek_leading_trivia();
         let doc = extract_doc_comment(&mut leading);
@@ -5129,10 +5120,8 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `pub fn f(p0: T) -> R;` — a body-less export-fn signature. Reuses
-    /// the host-fn signature shape (`host_fn_rest` minus the `host`
-    /// keyword); a stray `{ … }` body where the `;` is expected gets a
-    /// sig-context diagnostic.
+    /// An exported function in a signature file has no body. Its value
+    /// parameters may discard their names with `_: T`.
     fn sig_export_fn(&mut self, vis_pub: bool, purity: Purity) -> Result<SigExportFn, Error> {
         if !vis_pub {
             return Err(self.err_here(
@@ -5153,7 +5142,7 @@ impl<'a> Parser<'a> {
         // diagnostic rather than the bare "expected `;`".
         if matches!(self.peek(), Some(TokenKind::LBrace)) {
             return Err(self.err_here(
-                "a signature-file `fn` records a body-less signature — write `pub fn f(p) -> R;`, not a `{ … }` body",
+                "a signature file records only the function signature. Replace the body with `;`, as in `pub fn f() -> .;`",
             ));
         }
         let semi_end = self.syntax_end;
@@ -8216,7 +8205,9 @@ impl<'a> Parser<'a> {
                 break;
             }
             let (separator, _) = self.type_chain_separator_trivia(kind);
-            if !self.peek_starts_type_atom() {
+            // A compact declaration can have a nominal group as an
+            // operand. An ordinary type chain ends before a body.
+            if !self.peek_starts_type_operand() && !matches!(self.peek(), Some(TokenKind::LBrace)) {
                 attach_nominal_rhs_trivia(
                     operands.last_mut().expect("first RHS operand"),
                     arms,
@@ -8277,23 +8268,16 @@ impl<'a> Parser<'a> {
             return Err(self
                 .err_here("parenthesize a polymorphic type operand in a compact declaration RHS"));
         }
-        let group_end = match self.cursor.remaining_current_frame().first() {
-            Some(SkeletonNode::Group {
-                kind: crate::pass::tree_skeleton::GroupKind::Paren,
-                close: Some(close),
-                ..
-            }) => Some(close.span.end),
-            _ => None,
-        };
         let mut ty = self.with_type_parameters(
             owner,
             ScopeOwnerKind::Declaration,
             owner_params,
             Self::type_atom,
         )?;
-        if group_end.is_some_and(|end| ty.span().end > end) {
+        if self.at_sym_prefix("->") {
+            let arrow = self.expect_fn_arrow()?;
             return Err(self.err(
-                ty.span(),
+                arrow,
                 "parenthesize the complete function type operand in a compact declaration RHS",
             ));
         }
@@ -9214,35 +9198,26 @@ impl<'a> Parser<'a> {
         if self.peek_starts_type_param() {
             return self.type_prefix_signature();
         }
+        let start = self.peek_span().start;
         let (lhs, lhs_is_chain) = self.type_chain_expr()?;
         if lhs_is_chain && !allow_chain {
             return Err(self.err(
-                lhs.span(),
+                Span::new(start, self.syntax_end),
                 "product and sum types on the right of `->` must be parenthesized; \
                  write `A -> (B & C)` or `A -> (B | C)`",
             ));
         }
         if self.at_sym_prefix("->") {
             if lhs_is_chain {
-                return Err(self.err_here(
+                let arrow = self.expect_fn_arrow()?;
+                return Err(self.err(
+                    arrow,
                     "product and sum types on the left of `->` must be parenthesized; \
                      write `(A & B) -> R` or `(A | B) -> R`",
                 ));
             }
             let ret = self.type_arrow_return()?;
-            let ret_end = ret.span().end;
-            let span = Span::new(lhs.span().start, ret_end);
-            return Ok(Type::synth_function(vec![lhs], ret, span));
-        }
-        Ok(lhs)
-    }
-
-    fn type_arrow_expr(&mut self) -> Result<Type, Error> {
-        let lhs = self.type_atom()?;
-        if self.at_sym_prefix("->") {
-            let ret = self.type_arrow_return()?;
-            let ret_end = ret.span().end;
-            let span = Span::new(lhs.span().start, ret_end);
+            let span = Span::new(start, self.syntax_end);
             return Ok(Type::synth_function(vec![lhs], ret, span));
         }
         Ok(lhs)
@@ -9291,7 +9266,7 @@ impl<'a> Parser<'a> {
         };
 
         if let Some(kind) = leading_kind
-            && !self.peek_starts_type_atom()
+            && !self.peek_starts_type_operand()
         {
             if matches!(self.peek(), Some(t) if match kind {
                 ChainKind::Amp => is_pipe_chain_sep(t),
@@ -9316,7 +9291,7 @@ impl<'a> Parser<'a> {
         if leading_kind.is_some() {
             append_relocated_trivia(&mut leading_trivia, self.peek_leading_trivia());
         }
-        let mut first = self.type_arrow_expr()?;
+        let mut first = self.type_atom()?;
         inject_meta_trivia(first.meta_mut(), leading_trivia);
 
         // Determine chain operator: from leading run if seen, else
@@ -9347,7 +9322,7 @@ impl<'a> Parser<'a> {
             };
             if is_match {
                 let (mut leading, _) = self.type_chain_separator_trivia(chain_kind);
-                if !self.peek_starts_type_atom() {
+                if !self.peek_starts_type_operand() {
                     append_relocated_trivia(
                         &mut chain.last_mut().unwrap().meta_mut().trailing_trivia,
                         leading,
@@ -9407,29 +9382,21 @@ impl<'a> Parser<'a> {
         (leading, end)
     }
 
-    /// True iff the next token can begin a `type_atom`. Used by
-    /// the chain loop to recognize a trailing-operator run that
-    /// absorbs into the chain's terminator (mirrors the inside-
-    /// paren rule from `language.md` § Comma-separated lists and
-    /// operator chains).
-    fn peek_starts_type_atom(&self) -> bool {
+    /// Distinguish another operand from a trailing separator. Include
+    /// a bare generic prefix so the operand parser can point out the
+    /// missing parentheses at the opening bracket.
+    fn peek_starts_type_operand(&self) -> bool {
         self.at_sym(".")
             || self.at_sym("!")
             || self.peek_starts_type_param()
             || matches!(
                 self.peek(),
-                Some(TokenKind::Ident(_))
-                    | Some(TokenKind::Slot1)
-                    | Some(TokenKind::LParen)
-                    | Some(TokenKind::LBrace)
+                Some(TokenKind::Ident(_)) | Some(TokenKind::Slot1) | Some(TokenKind::LParen)
             )
     }
 
-    /// Single-atom type production: bottom (`!`), `_`, path, or
-    /// parenthesized type forms. Used as the chain element for the
-    /// chain-aware `type_expr`, and directly inside `type_paren`'s
-    /// explicit-paren chain logic where
-    /// the mixing rule must be enforced at each chain step.
+    /// An atom stops at its closing delimiter. Only the enclosing
+    /// type expression can combine it with a following arrow.
     fn type_atom(&mut self) -> Result<Type, Error> {
         match self.peek() {
             Some(k) if k.is_sym(".") => Ok(Type::Unit {
@@ -9443,7 +9410,7 @@ impl<'a> Parser<'a> {
                 })
             }
             // `_` placeholder: a position the typer should infer.
-            // Surface-only — kio-prime rejects via `prime::lower::lower_type`.
+            // Prime lowering rejects it in `rewrite_type_infer`.
             // The placeholder has no children; `_(args)` and dotted
             // `_.foo` / `m._` forms are rejected naturally because
             // the next token after consuming `_` is `(`/`.` and the
@@ -9457,7 +9424,9 @@ impl<'a> Parser<'a> {
                 })
             }
             Some(TokenKind::Ident(_)) => self.type_path(),
-            Some(_) if self.peek_starts_type_param() => self.type_prefix_signature(),
+            Some(_) if self.peek_starts_type_param() => Err(self.err_here(
+                "parenthesize the whole generic type in a product or sum, for example `A & ([X] X)` or `A | ([X] X)`",
+            )),
             Some(TokenKind::LParen) => self.type_paren(),
             Some(TokenKind::StrLit(_) | TokenKind::IntLit { .. } | TokenKind::FloatLit { .. }) => {
                 Err(self.err_here("expected a type, found a value literal"))
@@ -9612,295 +9581,39 @@ impl<'a> Parser<'a> {
         Ok(acc)
     }
 
-    /// Collect an `&`- or `|`-chained type list inside outer parens —
-    /// e.g., `(A & B & C)` builds `[A, B, C]`. The first element is
-    /// passed in (already parsed), and the matching operator is given
-    /// in `op_kind`. Mixing `&` and `|` in one chain is a parse error
-    /// (per spec: the two operators bind at different precedences;
-    /// users wanting both must explicitly parenthesize).
-    ///
-    /// The chain accepts any number of `op_kind` tokens between items
-    /// and a trailing run before `)` — these all collapse to the same
-    /// AST as the canonical one-operator-per-separator layout. The
-    /// formatter relies on this to emit the leading-operator multi-
-    /// line style (`(\n  & A\n  & B\n  )`) without distinguishing it
-    /// from the inline shape at the AST level.
-    fn collect_type_chain(&mut self, first: Type, kind: ChainKind) -> Result<Vec<Type>, Error> {
-        let mut chain = vec![first];
-        // Consume the first operator (and any immediate repeats).
-        debug_assert!(self.peek().is_some_and(match kind {
-            ChainKind::Amp => is_amp_chain_sep,
-            ChainKind::Pipe => is_pipe_chain_sep,
-        }));
-        let (mut leading, _) = self.type_chain_separator_trivia(kind);
-        // The chain has at least two items: `first` plus what follows
-        // the first operator. Accept any number of chain-op tokens
-        // (each all-`&` / all-`|` `SymbolRun` counts as one
-        // separator) in any position between items; trailing runs
-        // absorb into the closer.
-        //
-        // Each chain element is parsed as a single atom (not a
-        // bare chain) so the mixing rule fires immediately on
-        // `(A & B | C)` rather than letting the inner chain
-        // swallow `B | C` as a sum.
-        loop {
-            // We've just consumed one or more chain ops. If we've
-            // landed on the closer, the trailing run terminates.
-            if matches!(self.peek(), Some(TokenKind::RParen)) {
-                append_relocated_trivia(
-                    &mut chain.last_mut().unwrap().meta_mut().trailing_trivia,
-                    leading,
-                );
-                break;
-            }
-            append_relocated_trivia(&mut leading, self.peek_leading_trivia());
-            let mut operand = self.type_atom()?;
-            inject_meta_trivia(operand.meta_mut(), leading);
-            chain.push(operand);
-            // After an item, expect one or more chain-op tokens (or
-            // the closer). A different chain operator is the
-            // explicit-paren mixing rule.
-            let next = self.peek();
-            let is_match = match kind {
-                ChainKind::Amp => next.is_some_and(is_amp_chain_sep),
-                ChainKind::Pipe => next.is_some_and(is_pipe_chain_sep),
-            };
-            let is_other = match kind {
-                ChainKind::Amp => next.is_some_and(is_pipe_chain_sep),
-                ChainKind::Pipe => next.is_some_and(is_amp_chain_sep),
-            };
-            if is_match {
-                (leading, _) = self.type_chain_separator_trivia(kind);
-            } else if is_other {
-                return Err(self.err_here(
-                    "mixing `&` and `|` requires explicit parentheses; \
-                     e.g., `(A & (B | C))` or `((A & B) | C)`",
-                ));
-            } else {
-                break;
-            }
-        }
-        Ok(chain)
-    }
-
-    /// Handles a type expression that opens with `(`. Possibilities:
-    /// - `(T)` → parenthesized type, or `T -> R` function type with domain `T`.
-    /// - `(T & U [& V …])` → right-folded product chain.
-    /// - `(T | U [| V …])` → right-folded sum chain.
     fn type_paren(&mut self) -> Result<Type, Error> {
         let group = self.cursor.remaining_current_frame().first();
-        let mut ty = self.type_paren_inner().map_err(|error| {
+        let ty = self.type_paren_inner().map_err(|error| {
             group
                 .and_then(|group| value_shaped_type_error(group, &error))
                 .unwrap_or(error)
         })?;
-        if let Some(SkeletonNode::Group {
-            children,
-            close: Some(close),
-            ..
-        }) = group
-        {
-            fn token(node: &SkeletonNode) -> &Token {
-                match node {
-                    SkeletonNode::Leaf(token) | SkeletonNode::Group { open: token, .. } => token,
-                }
-            }
-            let separator = |node: &SkeletonNode| {
-                matches!(node, SkeletonNode::Leaf(Token {
-                    kind: TokenKind::SymbolRun(run), ..
-                }) if run.bytes().all(|byte| byte == b'&')
-                    || run.bytes().all(|byte| byte == b'|'))
-            };
-            let prefix = children.iter().take_while(|node| separator(node)).count();
-            let mut leading = Vec::new();
-            for node in children.iter().take(prefix + 1) {
-                append_relocated_trivia(&mut leading, token(node).leading_trivia.clone());
-            }
-            let mut trailing = Vec::new();
-            if prefix < children.len() {
-                append_relocated_trivia(&mut trailing, close.leading_trivia.clone());
-            } else {
-                append_relocated_trivia(&mut leading, close.leading_trivia.clone());
-            }
-            let grouped = if ty.span().end > close.span.end {
-                let Type::Function { param, .. } = &mut ty else {
-                    unreachable!("a type group consumes its following arrow as a function domain")
-                };
-                param.as_mut()
-            } else {
-                &mut ty
-            };
-            append_relocated_trivia(
-                &mut leading,
-                std::mem::take(&mut grouped.meta_mut().leading_trivia),
-            );
-            grouped.meta_mut().leading_trivia = leading;
-            append_relocated_trivia(&mut grouped.meta_mut().trailing_trivia, trailing);
-        }
         Ok(ty)
     }
 
     fn type_paren_inner(&mut self) -> Result<Type, Error> {
         let start = self.peek_span().start;
         self.expect_kind(TokenKind::LParen, "`(`")?;
-
-        // Look for a leading operator that signals which chain shape
-        // we're in. A leading `&` / `|` means a product / sum chain in
-        // the formatter's multi-line layout (`(\n  & A\n  & B\n  )`).
-        // Each leading token is consumed plus any immediate repeats.
-        let leading_chain_op: Option<LeadingOp> = match self.peek() {
-            Some(t) if is_amp_chain_sep(t) => {
-                self.skip_chain_ops(ChainKind::Amp);
-                Some(LeadingOp::Chain(ChainKind::Amp))
-            }
-            Some(t) if is_pipe_chain_sep(t) => {
-                self.skip_chain_ops(ChainKind::Pipe);
-                Some(LeadingOp::Chain(ChainKind::Pipe))
-            }
-            Some(TokenKind::Comma) => {
-                return Err(tuple_type_error(self.peek_span()));
-            }
-            _ => None,
-        };
-
-        // Empty product and sum chains use their identity types.
-        // Without a leading chain operator, parentheses are only
-        // grouping and must contain a type.
         if matches!(self.peek(), Some(TokenKind::RParen)) {
-            let close_end = self.peek_span().end;
-            self.advance();
-            return match leading_chain_op {
-                Some(LeadingOp::Chain(ChainKind::Amp)) => Ok(Type::Unit {
-                    meta: Meta::new(Span::new(start, close_end)),
-                }),
-                Some(LeadingOp::Chain(ChainKind::Pipe)) => Ok(Type::Bottom {
-                    meta: Meta::new(Span::new(start, close_end)),
-                }),
-                None => Err(self.err(
-                    Span::new(start, close_end),
-                    "expected type expression inside parentheses",
-                )),
-            };
-        }
-
-        if let Some(LeadingOp::Chain(kind)) = leading_chain_op
-            && matches!(self.peek(), Some(t) if match kind {
-                ChainKind::Amp => is_pipe_chain_sep(t),
-                ChainKind::Pipe => is_amp_chain_sep(t),
-            })
-        {
-            return Err(self.err_here(
-                "mixing `&` and `|` requires explicit parentheses; \
-                 e.g., `(A & (B | C))` or `((A & B) | C)`",
+            return Err(self.err(
+                Span::new(start, self.peek_span().end),
+                "expected type expression inside parentheses",
             ));
         }
-
-        if let Some(LeadingOp::Chain(kind)) = leading_chain_op
-            && !self.peek_starts_type_atom()
-        {
-            if matches!(self.peek(), Some(TokenKind::Comma)) {
-                return Err(tuple_type_error(self.peek_span()));
-            }
-            return match kind {
-                ChainKind::Amp => Ok(Type::Unit {
-                    meta: Meta::new(Span::new(start, self.peek_span().start)),
-                }),
-                ChainKind::Pipe => Ok(Type::Bottom {
-                    meta: Meta::new(Span::new(start, self.peek_span().start)),
-                }),
-            };
+        if matches!(self.peek(), Some(TokenKind::Comma)) {
+            return Err(tuple_type_error(self.peek_span()));
         }
 
-        // Leading `&` / `|` layouts stay in the explicit chain
-        // path below. Their elements are atoms, so a function-typed
-        // element must be parenthesized. Otherwise a parenthesized
-        // item is a full type expression, so `(A -> B)` works naturally.
-        let first = if matches!(leading_chain_op, Some(LeadingOp::Chain(_))) {
-            self.type_atom()?
-        } else {
-            self.type_expr()?
-        };
-
-        // Branch on the leading operator if we saw one — it pins the
-        // chain shape. Otherwise dispatch on what follows `first`.
-        if let Some(op) = leading_chain_op {
-            return match op {
-                LeadingOp::Chain(ChainKind::Amp) => {
-                    let chain = self.collect_type_chain_after_first(first, ChainKind::Amp)?;
-                    let end = self.expect_kind(TokenKind::RParen, "`)`")?.end;
-                    Ok(fold_product_chain(chain, Span::new(start, end)))
-                }
-                LeadingOp::Chain(ChainKind::Pipe) => {
-                    let chain = self.collect_type_chain_after_first(first, ChainKind::Pipe)?;
-                    let end = self.expect_kind(TokenKind::RParen, "`)`")?.end;
-                    Ok(fold_sum_chain(chain, Span::new(start, end)))
-                }
-            };
+        let leading = self.peek_leading_trivia();
+        let mut ty = self.type_expr()?;
+        if matches!(self.peek(), Some(TokenKind::Comma)) {
+            return Err(tuple_type_error(self.peek_span()));
         }
-
-        match self.peek() {
-            Some(t) if is_amp_chain_sep(t) => {
-                let chain = self.collect_type_chain(first, ChainKind::Amp)?;
-                self.finish_paren_chain_or_fn_param(start, chain, ChainKind::Amp)
-            }
-            Some(t) if is_pipe_chain_sep(t) => {
-                let chain = self.collect_type_chain(first, ChainKind::Pipe)?;
-                self.finish_paren_chain_or_fn_param(start, chain, ChainKind::Pipe)
-            }
-            Some(TokenKind::Comma) => Err(tuple_type_error(self.peek_span())),
-            Some(TokenKind::RParen) => {
-                self.advance();
-                if self.at_sym_prefix("->") {
-                    let ret = self.type_arrow_return()?;
-                    let ret_end = ret.span().end;
-                    Ok(Type::synth_function(
-                        vec![first],
-                        ret,
-                        Span::new(start, ret_end),
-                    ))
-                } else {
-                    Ok(first)
-                }
-            }
-            _ => Err(self.err_here("expected `&`, `|`, or `)` in type expression")),
-        }
-    }
-
-    /// After collecting a chain inside `( … )` (no leading op),
-    /// dispatch on what follows the chain:
-    ///
-    /// - `)` — the chain is the parenthesized type expression. May
-    ///   be followed by `-> R` (single-param function type whose
-    ///   sole parameter is the chain).
-    fn finish_paren_chain_or_fn_param(
-        &mut self,
-        outer_start: u32,
-        chain: Vec<Type>,
-        kind: ChainKind,
-    ) -> Result<Type, Error> {
-        match self.peek() {
-            Some(TokenKind::RParen) => {
-                let end = self.peek_span().end;
-                self.advance();
-                let folded = match kind {
-                    ChainKind::Amp => fold_product_chain(chain, Span::new(outer_start, end)),
-                    ChainKind::Pipe => fold_sum_chain(chain, Span::new(outer_start, end)),
-                };
-                if self.at_sym_prefix("->") {
-                    let ret = self.type_arrow_return()?;
-                    let ret_end = ret.span().end;
-                    Ok(Type::synth_function(
-                        vec![folded],
-                        ret,
-                        Span::new(outer_start, ret_end),
-                    ))
-                } else {
-                    Ok(folded)
-                }
-            }
-            Some(TokenKind::Comma) => Err(tuple_type_error(self.peek_span())),
-            _ => Err(self.err_here("expected `)` after type chain")),
-        }
+        let trailing = self.peek_leading_trivia();
+        self.expect_kind(TokenKind::RParen, "`)` after type expression")?;
+        inject_meta_trivia(ty.meta_mut(), leading);
+        append_relocated_trivia(&mut ty.meta_mut().trailing_trivia, trailing);
+        Ok(ty)
     }
 
     /// Parse a single existential type-binder `<A>`. Validates the name follows
@@ -9920,60 +9633,6 @@ impl<'a> Parser<'a> {
             span: Span::new(start, end),
             kind: None,
         })
-    }
-
-    /// Variant of `collect_type_chain` for the leading-operator entry
-    /// path: the leading run was already consumed, so we don't expect
-    /// a `op_kind` immediately. The first element has already been
-    /// parsed; we accept any number of `op_kind` tokens between items
-    /// and a trailing run before `)`.
-    fn collect_type_chain_after_first(
-        &mut self,
-        first: Type,
-        kind: ChainKind,
-    ) -> Result<Vec<Type>, Error> {
-        let mut chain = vec![first];
-        loop {
-            // After an item: zero or more chain ops, then either an
-            // item or the closer.
-            let next = self.peek();
-            let is_match = match kind {
-                ChainKind::Amp => next.is_some_and(is_amp_chain_sep),
-                ChainKind::Pipe => next.is_some_and(is_pipe_chain_sep),
-            };
-            let is_other = match kind {
-                ChainKind::Amp => next.is_some_and(is_pipe_chain_sep),
-                ChainKind::Pipe => next.is_some_and(is_amp_chain_sep),
-            };
-            if is_match {
-                let (mut leading, _) = self.type_chain_separator_trivia(kind);
-                if matches!(self.peek(), Some(TokenKind::RParen)) {
-                    append_relocated_trivia(
-                        &mut chain.last_mut().unwrap().meta_mut().trailing_trivia,
-                        leading,
-                    );
-                    break;
-                }
-                append_relocated_trivia(&mut leading, self.peek_leading_trivia());
-                let mut operand = self.type_atom()?;
-                inject_meta_trivia(operand.meta_mut(), leading);
-                chain.push(operand);
-            } else if matches!(next, Some(TokenKind::RParen)) {
-                break;
-            } else if is_other {
-                return Err(self.err_here(
-                    "mixing `&` and `|` requires explicit parentheses; \
-                     e.g., `(A & (B | C))` or `((A & B) | C)`",
-                ));
-            } else {
-                let label = match kind {
-                    ChainKind::Amp => "&",
-                    ChainKind::Pipe => "|",
-                };
-                return Err(self.err_here(format!("expected `{label}` or `)` in type chain")));
-            }
-        }
-        Ok(chain)
     }
 
     // =====================================================================

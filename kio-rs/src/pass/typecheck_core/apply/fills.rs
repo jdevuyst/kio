@@ -308,18 +308,6 @@ impl<'m> MarkedProjection<'m> {
         frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
         tcx: &mut super::TypeCtx<'m, '_, crate::ast::Lowered>,
     ) -> Result<ProjectedHeaderAdvance<'m>, crate::error::Error> {
-        if self.header_cursor.phase == ProjectedHeaderPhase::Prepare
-            && self.header_cursor.source == 0
-        {
-            assert!(self.sources.windows(2).all(|sources| {
-                let [left, right] = sources else {
-                    unreachable!("a source-order window has exactly two entries")
-                };
-                left.layer < right.layer
-                    || left.layer == right.layer
-                        && left.expanded_start + left.expanded_width <= right.expanded_start
-            }));
-        }
         loop {
             if let Some(traversal) = self.callbacks.as_mut() {
                 if !traversal.seek() {
@@ -4982,6 +4970,25 @@ fn contains_unselected_direct_header(operand: &StagedOperand<'_>) -> bool {
     }
 }
 
+fn select_expected_lambda_header<'m>(
+    continuation: super::OrdinaryChildContinuation<'m>,
+    leaf: Option<ProjectedLeaf>,
+    frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
+    tcx: &mut super::TypeCtx<'m, '_, crate::ast::Lowered>,
+) -> Result<StagedOperand<'m>, crate::error::Error> {
+    let mut selected = prepare_staged_lambda_header(
+        continuation,
+        leaf,
+        super::frontier::FrontierMode::ExpectedOnly,
+        frontier,
+        tcx,
+    )?;
+    if let StagedOperand::Lambda(lambda, _) = &mut selected {
+        prepare_independent_callback_body(lambda, frontier, tcx)?;
+    }
+    Ok(selected)
+}
+
 fn select_unselected_direct_headers<'m>(
     state: StagedOperand<'m>,
     frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
@@ -5005,17 +5012,7 @@ fn select_unselected_direct_headers<'m>(
             Ok(StagedOperand::Pair(pair))
         }
         StagedOperand::Ordinary(continuation, leaf) => {
-            let mut selected = prepare_staged_lambda_header(
-                continuation,
-                leaf,
-                super::frontier::FrontierMode::ExpectedOnly,
-                frontier,
-                tcx,
-            )?;
-            if let StagedOperand::Lambda(lambda, _) = &mut selected {
-                prepare_independent_callback_body(lambda, frontier, tcx)?;
-            }
-            Ok(selected)
+            select_expected_lambda_header(continuation, leaf, frontier, tcx)
         }
         _ => unreachable!("an unselected direct header changed source family"),
     }
@@ -5155,7 +5152,8 @@ const _: () = {
     assert!(std::mem::size_of::<StagedOperand<'static>>() == 888);
     assert!(std::mem::size_of::<Option<StagedOperand<'static>>>() == 888);
 };
-#[cfg(all(target_pointer_width = "64", test))]
+#[cfg(test)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(std::mem::size_of::<StagedLambda<'static>>() == 904);
     assert!(std::mem::size_of::<StagedOperand<'static>>() == 920);
@@ -5701,6 +5699,13 @@ pub(super) enum ProjectedDescentGate<'m> {
     Ordinary(super::SelectingOrdinaryCallAdvance<'m>),
 }
 
+fn assert_projected_source_order(previous_end: (usize, usize), next_start: (usize, usize)) {
+    assert!(
+        previous_end <= next_start,
+        "projected sources must follow layer order without overlapping within a layer"
+    );
+}
+
 pub(super) fn stage_projected_descent<'m>(
     advance: super::SelectingOrdinaryCallAdvance<'m>,
     projection: &mut MarkedProjection<'m>,
@@ -5791,6 +5796,15 @@ pub(super) fn stage_projected_descent<'m>(
             ProjectedTemplateSlot::default,
         );
         capture_completed_pair_sources(root, &mut projection.template_slots, frontier, tcx)?;
+    }
+    if let Some(previous) = projection.sources.last() {
+        assert_projected_source_order(
+            (
+                previous.layer,
+                previous.expanded_start + previous.expanded_width,
+            ),
+            (layer, expanded_start),
+        );
     }
     projection.sources.push(RetainedProjectedSource {
         state: Some(state),
@@ -6991,16 +7005,13 @@ fn projected_current_call_header_result(
     PROJECTED_HEADER_OBSERVER_CALLS.with(|calls| calls.set(calls.get() + 1));
     match call {
         super::OrdinaryCallContinuation::Advancing(advancing) => Ok(Some(advancing.result.clone())),
-        super::OrdinaryCallContinuation::AdvancingLayer(layer) => {
-            let effective_remaining = super::effective_rec_order_args(&layer.remaining, tcx);
-            projected_written_type_tail(
-                layer.advancing.result.clone(),
-                effective_remaining.as_deref().unwrap_or(&layer.remaining),
-                source_span,
-                frontier,
-                tcx,
-            )
-        }
+        super::OrdinaryCallContinuation::AdvancingLayer(layer) => projected_written_type_tail(
+            layer.advancing.result.clone(),
+            &layer.remaining,
+            source_span,
+            frontier,
+            tcx,
+        ),
         super::OrdinaryCallContinuation::Successor(_) => Ok(None),
         super::OrdinaryCallContinuation::AwaitingExpected(completed)
         | super::OrdinaryCallContinuation::AwaitingReturnedForall { completed, .. } => {
@@ -7021,31 +7032,16 @@ fn projected_current_call_header_result(
             let result = frontier
                 .store()
                 .scoped_type(selecting.call.owner, result, source_span)?;
-            let effective_candidates = super::effective_rec_order_args(&selecting.candidates, tcx);
-            let candidates = effective_candidates
-                .as_deref()
-                .unwrap_or(&selecting.candidates);
+            let candidates = &selecting.candidates;
             if candidates.is_empty() {
                 return Ok(Some(result));
             }
-            let successor = super::SemanticCallCursor::from_type(result.ty(), tcx);
-            if successor.is_none()
-                && candidates.len() > 1
+            if candidates.len() > 1
                 && matches!(result.ty().as_type(), crate::ast::Type::Goal { .. })
             {
                 return Ok(None);
             }
-            let has_later_type_binders = successor
-                .as_ref()
-                .is_some_and(|successor| !successor.binders.is_empty());
-            let decoded = super::decode_application_packet(
-                &[],
-                candidates,
-                selecting.value_slots,
-                has_later_type_binders,
-                source_span,
-                tcx,
-            )?;
+            let decoded = super::decode_application_packet(&[], candidates, source_span, tcx)?;
             if decoded.selected_source_count == 0 {
                 return Ok(None);
             }
@@ -7138,17 +7134,7 @@ pub(super) fn projected_written_type_tail(
         if remaining.is_empty() {
             return Ok(Some(result));
         }
-        let successor = cursor.successor(&selected, tcx);
-        let decoded = super::decode_application_packet(
-            &[],
-            remaining,
-            selected.width.capacity,
-            successor
-                .as_ref()
-                .is_some_and(|successor| !successor.binders.is_empty()),
-            source_span,
-            tcx,
-        )?;
+        let decoded = super::decode_application_packet(&[], remaining, source_span, tcx)?;
         if decoded.selected_source_count == 0 {
             return Ok(None);
         }
@@ -8317,22 +8303,7 @@ fn select_linked_source_headers<'m>(
                 )
                 .map(|state| (state, true));
             }
-            let mut state = prepare_staged_lambda_header(
-                continuation,
-                leaf,
-                super::frontier::FrontierMode::ExpectedOnly,
-                frontier,
-                tcx,
-            )?;
-            match &mut state {
-                StagedOperand::Lambda(lambda, _) => {
-                    prepare_independent_callback_body(lambda, frontier, tcx)?
-                }
-                StagedOperand::DeferredRecLambda(deferred, _) => {
-                    deferred.public_header = deferred.lambda.expected.clone();
-                }
-                _ => {}
-            }
+            let state = select_expected_lambda_header(continuation, leaf, frontier, tcx)?;
             Ok((state, true))
         }
         _ => unreachable!("linked header selection crossed a selected source"),
@@ -8991,10 +8962,12 @@ impl ProjectedValue {
     }
 
     pub(crate) fn observed_outer_arity(&self, proof: &MarkedComptimeProof) -> Option<usize> {
-        match self.observation_type(proof)?.specialization.ty().as_type() {
-            crate::ast::Type::Forall { param, .. } => Some(param.effective_kind().arity()),
+        let scoped = &self.observation_type(proof)?.specialization;
+        match scoped.ty().as_type() {
             crate::ast::Type::Goal { .. } | crate::ast::Type::Infer { .. } => None,
-            _ => Some(0),
+            ty => Some(crate::normalization::reflected_head_arity(ty, |name| {
+                scoped.rigid_parameter_arity(name)
+            })),
         }
     }
 
@@ -9036,10 +9009,7 @@ pub(crate) enum ProjectedTypeView {
         body: ProjectedValue,
     },
     TypeVar(crate::normalization::ReflectedVariable),
-    TypeName {
-        segments: Vec<String>,
-        param_arities: Vec<usize>,
-    },
+    TypeName(Vec<crate::ast::PathSegment>),
 }
 
 #[derive(Clone, Debug)]
@@ -9073,7 +9043,8 @@ const _: () = {
     assert!(std::mem::size_of::<ProjectedSpecializationOutcome>() == 240);
     assert!(std::mem::size_of::<ProjectedTypeInstantiationOutcome>() == 240);
 };
-#[cfg(all(target_pointer_width = "64", test))]
+#[cfg(test)]
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(std::mem::size_of::<ProjectedSpecializationOutcome>() == 256);
     assert!(std::mem::size_of::<ProjectedTypeInstantiationOutcome>() == 256);
@@ -9493,7 +9464,7 @@ pub(crate) fn projected_type_view(
                 body: ProjectedValue(ProjectedValueKind::Type(body)),
             }
         }
-        crate::ast::Type::Path { segments, args, .. } => {
+        crate::ast::Type::Path { segments, .. } => {
             if let Some(arity) = ty.specialization.projected_rigid_path_arity() {
                 let reflection = ty
                     .closed
@@ -9508,21 +9479,7 @@ pub(crate) fn projected_type_view(
                 debug_assert_eq!(variable.arity(), arity);
                 ProjectedTypeView::TypeVar(variable)
             } else {
-                ProjectedTypeView::TypeName {
-                    segments: segments
-                        .iter()
-                        .map(|segment| segment.name.clone())
-                        .collect(),
-                    param_arities: args
-                        .iter()
-                        .map(|arg| match arg {
-                            crate::ast::Type::Forall { param, .. } => {
-                                param.effective_kind().arity()
-                            }
-                            _ => 0,
-                        })
-                        .collect(),
-                }
+                ProjectedTypeView::TypeName(segments.clone())
             }
         }
         crate::ast::Type::Goal { meta, .. } => {
@@ -13301,6 +13258,25 @@ mod tests {
 
     use super::*;
     mod boundary_reuse_tests;
+
+    #[test]
+    fn projected_source_order_accepts_adjacent_ranges_gaps_and_new_layers() {
+        assert_projected_source_order((1, 5), (1, 5));
+        assert_projected_source_order((1, 5), (1, 9));
+        assert_projected_source_order((1, 5), (2, 0));
+    }
+
+    #[test]
+    #[should_panic(expected = "projected sources must follow layer order")]
+    fn projected_source_order_rejects_overlap() {
+        assert_projected_source_order((1, 5), (1, 4));
+    }
+
+    #[test]
+    #[should_panic(expected = "projected sources must follow layer order")]
+    fn projected_source_order_rejects_earlier_layer_even_at_a_later_offset() {
+        assert_projected_source_order((2, 5), (1, 9));
+    }
 
     use std::{
         path::{Path, PathBuf},
@@ -17667,7 +17643,7 @@ mod tests {
                 .reserve_projected_header_hole(source.span())
                 .expect("reserve open public Path call type");
             let parent = frontier.owner();
-            let continuation = super::super::OrdinaryValueCursor::begin_child(
+            let mut continuation = super::super::OrdinaryValueCursor::begin_child(
                 source,
                 Some(super::super::OwnerBoundType::Retained {
                     owner: parent,
@@ -17704,6 +17680,16 @@ mod tests {
                 ));
                 assert!(!crate::pass::typecheck_core::type_contains_infer(
                     raw_result.as_type()
+                ));
+                let mut child = frontier.ordinary_child_frontier(&mut continuation.child);
+                let header =
+                    observed_cursor_header_result(&mut continuation.cursor, &mut child, &tcx)
+                        .expect("observe the pending call")
+                        .expect("fixed(value) already declares its result before checking value");
+                assert!(matches!(
+                    header.ty().as_type(),
+                    crate::ast::Type::Path { segments, .. }
+                        if segments.last().is_some_and(|segment| segment.name == "String")
                 ));
             }
             assert_eq!(

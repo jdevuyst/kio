@@ -7,12 +7,7 @@ import testapi/io { fn print }
 import testapi/iter { fn loop }
 import testapi/text { fn string_concat }
 
-// A recursive non-canonical brand: payload `. | (A & List(A))`
-// does not equal the bare type-parameter, so the brand-crossing is
-// not a runtime identity. `List` is a kind-`*→*` brand, so a
-// `Functor[*F]` instance can be instantiated for it; the instance
-// below crosses the brand through `List.mk` / `List.get`,
-// walking the recursive payload with `loop`.
+// Mapping changes the element type while preserving the recursive list shape.
 pub rec type { List[A]: . | (A & List[A]) { pub mk; pub get } }
 
 // Convenience constructors over the underlying sum.
@@ -20,8 +15,6 @@ fn nil[A]() -> List[A] { List.mk(widen_sum(())[. | (A & List[A])]) }
 
 fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & List[A])]) }
 
-// In-order reverse via `loop`. Used twice by `list_functor` so the
-// mapped output ends up in input order.
 fn reverse_step[A](state: List[A] & List[A]) -> (List[A] & List[A]) | List[A] {
   match (state) {
     .(remaining: List[A], output: List[A]) {
@@ -41,17 +34,9 @@ fn reverse[A](xs: List[A]) -> List[A] {
   loop(.(state: List[A] & List[A]) { reverse_step(state) }, (xs, nil[A](())));
 }
 
-// `Functor[*F]` instance with the polymorphic-function payload —
-// same shape as in `exec_functor_maybe` / `exec_functor_identity`,
-// instantiated here at `List`.
 pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 
-// `List`'s functor instance. The body walks `xs : List(A)` with
-// `loop`, applying the user's step function `s` to each element
-// and accumulating a reversed `List(B)`. A second `loop` then
-// restores input order. The brand crossings — `xs` arriving as
-// `F(A) = List(A)` and the result leaving as `F(B) = List(B)` —
-// go through `List`'s own `mk` / `get` members.
+// Map the elements into a reversed `List[B]`, then restore their original order.
 fn list_functor() -> Functor[List] {
   Functor.mk[List] (
     , .[A][B](s, xs) {
@@ -78,9 +63,7 @@ fn list_functor() -> Functor[List] {
     );
 }
 
-// Walk a `List(String)` and join the elements with "," followed
-// by a trailing "\n". Used to surface the mapped list as a single
-// printable line.
+// Terminate the last element with a newline instead of a comma.
 fn join_step(state: List[String] & String) -> (List[String] & String) | String {
   match (state) {
     .(remaining: List[String], acc: String) {

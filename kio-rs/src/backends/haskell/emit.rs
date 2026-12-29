@@ -5118,7 +5118,7 @@ impl<'a, 'p> RankNPatternRenderer<'a, 'p> {
             let binder = &self.binders[index];
             if binder.kind != kind {
                 return Err(EmitError::unsupported(format!(
-                    "Haskell boundary pattern head `{key}` was observed at incompatible kinds {} and {kind}",
+                    "Haskell boundary pattern head `{key}` was used as both {} and {kind}",
                     binder.kind
                 )));
             }

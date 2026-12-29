@@ -16,7 +16,7 @@ Pre-req: `cargo-mutants` (`kio-ci toolchain install rust --helpers=cargo:cargo-m
 
 ## 1. Scope review — the target list still matches the charter
 
-The harness's reach is `TARGETS` and the semantic normalizer inventory in [the scope](../../../../ci/src/reports/mutation/scope.rs). Mutate the **semantic core** — the passes and algorithms where a subtle behavioral change is a soundness or normalization bug that fuzz, the golden corpus, the Prime verifier, and the backend coverage matrix would not reliably catch. The target list rots silently (a pass is added, a file moves out from under a glob), so each audit run starts by re-deriving it:
+The broad report passes the files listed by `--print-production-sources` to cargo-mutants. In [the scope check](../../../../ci/src/reports/mutation/scope.rs), `TARGETS` and the semantic normalizer inventory must cover those files. Mutate the **semantic core** — the passes and algorithms where a subtle behavioral change is a soundness or normalization bug that fuzz, the golden corpus, the Prime verifier, and the backend coverage matrix would not reliably catch. The target list rots silently (a pass is added, a file moves out from under a glob), so each audit run starts by re-deriving it:
 
 1. Run `kio-ci report run mutation --scope-self-test`. It derives the claimed production source inventory, checks the normalizer list against the discovered semantic sources, and proves every claimed source is reached by a target. It also compares the optimizer firing inventory with the actual catalog in `optimize_expr_in_mode`.
 2. Inspect the inventories with `kio-ci report run mutation --print-targets`, `--print-production-sources`, and `--print-firing-sites`. Also enumerate the surrounding pass/algorithm modules (`ls kio-rs/src/pass/ kio-rs/src/prime/`) so a new semantic component outside the existing claimed roots is still classified deliberately.
@@ -31,6 +31,8 @@ Settled sub-decisions, recorded so they are not re-litigated each run:
 - Lexer + parser — **out**. `kio-ci report run fuzz` owns the front end.
 - Name resolution (`src/pass/resolve.rs`) — **out**. Binding changes surface as type errors or changed output across the golden corpus.
 - Backend-neutral optimization (`src/pass/optimize.rs`) — **in**. Its catalog is behavior-preserving performance machinery, and its private firing can disappear without changing the behavioral output that other layers observe. The scope self-test derives the exact catalog arms, while the report-tool smoke checks those functions against cargo-mutants' real candidate list.
+
+Check that test code stays out of the report. In the targeted files, put `#[cfg(test)]` on its own above any other condition on a test module or helper. The mutation tool can miss `test` inside `cfg(all(…))`. It can also change a counter or a test hook inside a production function. Inspect the sampled edits, including the ones the tests caught. Report edits to test code separately and keep the surrounding production function in scope.
 
 A scope change edits `ci/src/reports/mutation/scope.rs` (target list, claimed production roots, firing inventory, and charter comment together, so they never disagree). `kio-ci test run smoke-reports` always runs the dependency-free scope check and, when cargo-mutants is installed, validates one real combined candidate manifest. Report scope drift as a finding; under a fix-it directive, land it.
 
@@ -115,7 +117,7 @@ the saved copies before doing any more work in this checkout.
 For a broad run, use the printed directory under `scratchpad/reports/mutation/run-*/`. For a deterministic shard, use its explicit output directory. Look for these files relative to that directory.
 
 - `mutants.out/missed.txt` — mutants that the test suite did NOT catch (survivors). One mutant per line: `<file>:<line>:<column>: <mutant-description>`.
-- `mutants.out/caught.txt` — mutants that were caught. Not interesting for this audit.
+- `mutants.out/caught.txt` — changes detected by the tests. Separate edits to test code before counting changes to compiler behavior.
 - `mutants.out/timeout.txt` — mutants whose test run exceeded the per-mutant timeout. Treat as unresolved until analysis distinguishes a slow failure, a surviving behavior change, or a genuine timeout-class change such as an infinite loop.
 - `mutants.out/unviable.txt` — mutants that did not compile or otherwise could not run. They are non-caught outcomes and need classification in a deterministic campaign.
 - `mutants.out/diff/<n>.diff` — per-mutant diff showing the source edit. Use this for classification.

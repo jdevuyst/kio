@@ -5,11 +5,10 @@ This case study follows the
 higher-kinded types with explicit operation dictionaries. The definitions
 below are the program's own source.
 
-The `hkt` package is a **worked example**, not a drop-in library. Its job is
-to exercise Kio's whole higher-kinded-type vocabulary end to end against two
-arity-1 nominal types acting as *brands*, so you can see every piece — kind-`*→*`
-binders, type-constructor application, first-class instance dictionaries,
-`do` pipelines, and `derive` — running in one small program.
+The `hkt` package is a **worked example**. It uses two wrappers, `Box` and
+`Identity`, to show how the same functions can work with both. You’ll see
+how to pass a type constructor, supply operations in a dictionary, sequence
+steps with `do` and derive an instance with `derive`.
 
 Two companion documents cover the same ground from different angles, and this
 case study links to them rather than restating them:
@@ -40,8 +39,7 @@ POC:
   block exposing the `testapi` host modules
   (`testapi; testapi/**; macros/testapi;`).
 - [`src/testapi/main.kio`](../../test-data/poc/hkt/workdir/src/testapi/main.kio) —
-  the program: every type constructor, instance dictionary, brand-generic
-  operation, and the demonstrative `main`.
+  the two wrappers, the dictionaries, the functions that use them and `main`.
 - `src/testapi.kio` and `src/testapi/{io,text,fmt}.kio` — host-boundary scaffolding
   (`host type` / `host fn` declarations) standing in for the capabilities a
   real host supplies. The program uses three of them: `String`, `print`, and
@@ -59,8 +57,8 @@ the runner; `main` prints five lines:
 ```text
 higher-kinded box ok
 higher-kinded identity ok
-brand-generic pipeline over box ok
-brand-generic pipeline over identity ok
+pipeline over Box ok
+pipeline over Identity ok
 derived functor over identity ok
 ```
 
@@ -69,9 +67,8 @@ Each line corresponds to one section below.
 The snippets in this case study thread together — each picks up where the
 previous one left off — and a hidden harness validates them as one growing
 program, the same way the POC's `testapi/main` module is one growing module.
-The harness supplies the host shape the POC's `testapi` modules declare
-(`String`, `print`, `string_concat`) and imports the `derive` and `do` macros the
-package bridges:
+The harness supplies `String`, `print` and `string_concat` and imports
+`derive` and `do` from the macro library.
 
 <!--kio {harness=hkt placeholder="__INSERT_CODE_HERE__" accumulate}
 bridge {
@@ -90,10 +87,10 @@ host fn string_concat(p0: String, p1: String) -> String;
 __INSERT_CODE_HERE__
 -->
 
-## Brands: two arity-1 nominal types
+## Two wrappers for the same value
 
-The package's two type constructors are both **canonical** — each an arity-1
-nominal type whose payload is exactly its type parameter:
+Both `Box` and `Identity` take one type argument. Each stores a single
+value of that type.
 
 ```kio {@hkt}
 pub type { Box[A]: A { pub mk; pub get } }
@@ -101,23 +98,16 @@ pub type { Box[A]: A { pub mk; pub get } }
 pub type { Identity[A]: A { pub mk; pub get } }
 ```
 
-`Box[A]` and `Identity[A]` are the same value-level shape — a thin
-wrapper around `A` — but they are **nominally distinct** type constructors.
-The POC treats them as *brands*: their job is to carry a type-system
-identity. Constructing with `Box.mk` and then projecting with `Box.get`
-preserves the payload. Their runtime representation and
-conversion costs follow the [backend contracts](../../specs/backends/README.md),
-not a universal runtime-identity rule.
+`Box.mk(s)` and `Identity.mk(s)` wrap the same string in distinct types.
+A function expecting a `Box[String]` rejects an `Identity[String]`.
+A function taking `F[String]` can work with either wrapper if it declares
+`[*F]` and the caller supplies the operations it needs.
 
-Because `Box` and `Identity` differ only by name, they are the cleanest
-possible way to show that brand-generic code distinguishes type constructors
-structurally — the same operation runs against either without source changes,
-and the type checker keeps the two apart.
+`Box.get(Box.mk(s))` gives you `s` back. How a host stores the wrapper
+depends on the [backend](../../specs/backends/README.md).
 
-> The carrier/brand distinction, the kinds of `[A]` and `[*F]`, and what
-> "canonical" means are all in
-> [`higher-kinded-types.md` § Canonical and non-canonical type
-> constructors](../guides/higher-kinded-types.md).
+See [Type constructors](../guides/higher-kinded-types.md#type-constructors)
+for the difference between `[A]` and `[*F]`.
 
 ## Instance dictionaries with polymorphic payloads
 
@@ -135,29 +125,28 @@ pub type { Pure[*F]: [A] A -> F[A] { pub mk; pub get } }
 pub type { Extract[*F]: [A] F[A] -> A { pub mk; pub get } }
 ```
 
-The `[*F]` binder is kind-`*→*`: it stands for a one-argument type
-constructor, applied as `F[A]` and `F[B]` inside each payload. The payload is
+`[*F]` stands for a constructor that takes one ordinary type. The payloads
+use `F[A]` and `F[B]`. Each payload is
 itself polymorphic — `Monad`'s `[A][B]` are bound at construction time inside
 the lambda literal that goes into `Monad.mk`, and the projector preserves
 that polymorphism. So `Monad.get(monad)` yields a value whose remaining
 `[A][B]` polymorphism is intact, and one instance handles every carrier pair.
 
-`Pure[F]` lifts a bare `A` into `F[A]`; `Extract[F]` peels an `F[A]` back to
-`A`. These two exist because a brand-*generic* body has no brand-crossing
-primitive over an opaque `F` — there is no way to call `Box.mk` when all
-you know is "some `F`." Generic code threads `Pure[F]` / `Extract[F]`
-instances and dispatches through their members instead.
+`Pure[F]` supplies a function from `A` to `F[A]`. `Extract[F]` supplies
+one from `F[A]` to `A`. A function that takes `[*F]` cannot use `Box.mk`
+to produce an `F[A]`. The caller might have chosen `Identity`.
+The dictionaries give it the operations for the caller’s choice.
 
 > Why a nominal payload may be a polymorphic function is explained in
 > [`higher-kinded-types.md` § Polymorphic nominal payloads](../guides/higher-kinded-types.md).
 > For host-side storage and projection, see the [host guides](../README.md#host-integrations)
 > and [`specs/backends/README.md` § Polymorphic newtype payloads](../../specs/backends/README.md#polymorphic-newtype-payloads).
 
-## Concrete instances per brand
+## Dictionaries for `Box` and `Identity`
 
-Each brand gets its instances built from its own `mk` / `get` members. The
-instance bodies are where the concrete brand crossing happens — `Box` lifts
-and projects through `Box.mk` / `Box.get`, `Identity` through its own:
+The dictionaries for each wrapper use its `mk` and `get` members.
+For example, `box_functor` applies `step` to the value inside a `Box`
+and wraps the result in another `Box`.
 
 ```kio {@hkt}
 fn box_monad() -> Monad[Box] {
@@ -193,72 +182,49 @@ fn identity_extract() -> Extract[Identity] {
 }
 ```
 
-The `Monad` and `Functor` payload literals are polymorphic in `[A][B]`,
-matching each dictionary's payload shape; `Pure` and `Extract` are
-polymorphic in `[A]`. The bodies peel via `get`, apply the operation, and
-re-wrap via `mk` where needed. The `Identity` instances are byte-for-byte
-the same shape as the `Box` ones with `Identity` in place of `Box` — the only
-thing that differs between the two brands' instances is which nominal type's
-members they name.
+Both `Monad` dictionaries unwrap the input before calling `k`.
+The continuation already returns a wrapped result, so the dictionary
+can return it directly. The `Functor` dictionaries take an ordinary
+function instead and have to wrap its result.
 
-Note that none of these construction sites spell explicit type arguments —
-`Box.mk(x)`, `Box.get(m)`, `k(...)` — even though the members are
-type-parameterized. The carrier types are inferred from the surrounding
-context (the instance's declared return type and the lambda's binders). The
-POC leans on inference everywhere it can, which is what a user would
-naturally write.
+## Unwrap and wrap again
 
-## Concrete brand crossing: `rebrand`
-
-The first two output lines come from round-tripping a value through a brand:
-build the branded value with the nominal type's own constructor, peel and re-lift
-through threaded instances, then project back out. The brand-generic part is
-`rebrand`, which is parametric over `[*F]` — it works against any brand whose
-`Pure` and `Extract` instances you hand it:
+`rewrap` works with either wrapper. It extracts an `A` from its
+argument, then wraps that value in the same type of container.
 
 ```kio {@hkt}
-// `[*F]`-generic: there is no brand-crossing primitive over an opaque
-// `F`, so the body threads the two instances and dispatches through their
-// members. Peel `x : F[A]` down to `A`, then re-lift back up to `F[A]`.
-fn rebrand[*F][A](pur: Pure[F], ext: Extract[F], x: F[A]) -> F[A] {
+fn rewrap[*F][A](pur: Pure[F], ext: Extract[F], x: F[A]) -> F[A] {
   Pure.get(pur)(Extract.get(ext)(x));
 }
 ```
 
-`Extract.get(ext)` projects the `Extract[F]` dictionary to its underlying
-`F[A] -> A` function; `Pure.get(pur)` projects `Pure[F]` to `A -> F[A]`.
-Composing them is the type-constructor-generic identity on `F[A]`. The body
-never names `Box` or `Identity` — it cannot, since `F` is abstract — so the
-same compiled body serves both brands.
+For any `F`, the types tell us that `rewrap` takes an `F[A]` and returns
+an `F[A]`. Whether it returns the same value depends on the dictionaries.
+For `Box`, `box_extract` unwraps the value with `Box.get` and `box_pure`
+wraps it again with `Box.mk`. The two operations undo each other. The
+`Identity` dictionaries have the same property.
 
-The two drivers pick a brand at the call site, build the branded value with
-the *concrete* nominal type's constructor, and supply that brand's instances:
+The first two lines of output come from these calls. Each passes
+the dictionaries for the wrapper it uses.
 
 ```kio {@hkt}
 fn run_box(s: String) -> String {
-  let branded = Box.mk(s);
-  let rebranded = rebrand(box_pure(), box_extract(), branded);
-  Box.get(rebranded);
+  let wrapped = Box.mk(s);
+  let rewrapped = rewrap(box_pure(), box_extract(), wrapped);
+  Box.get(rewrapped);
 }
 
 fn run_identity(s: String) -> String {
-  let branded = Identity.mk(s);
-  let rebranded = rebrand(identity_pure(), identity_extract(), branded);
-  Identity.get(rebranded);
+  let wrapped = Identity.mk(s);
+  let rewrapped = rewrap(identity_pure(), identity_extract(), wrapped);
+  Identity.get(rewrapped);
 }
 ```
 
-`run_box` and `run_identity` differ only in which brand and instances they
-name — the `rebrand` call in the middle is identical. This is the headline
-point of the concrete-crossing half of the POC: a `[*F]`-generic operation
-applied at two distinct brands.
+## One `do` block for both wrappers
 
-## Abstract brand crossing in a `do` block: `pipeline`
-
-The next two lines exercise the same generic abstraction in a richer body.
-`pipeline` is `[*F]`-generic over a `Monad[F]` dictionary, a `Pure[F]`
-dictionary, and a branded seed; it threads two bind steps interleaved with a
-pure `let`, all via imported `do` with the *projected* dictionary's `bind`:
+`pipeline` starts with a string wrapped in `F`. It gets the bind
+function from `Monad[F]` and uses `Pure[F]` to wrap each new string.
 
 ```kio {@hkt}
 fn pipeline[*F](monad: Monad[F], pur: Pure[F], seed: F[String]) -> F[String] {
@@ -284,12 +250,9 @@ for `do` against an abstract `F`. Inside the block:
   and binds the next step.
 - the final expression is the block's overall `F[String]` result.
 
-The `do` library applies its projected sequence to `Monad.get(monad)`.
-The sequence contains nested bind calls; the supplied bind expression is
-evaluated exactly once, including when no bind step uses it. Because the whole
-thing is `[*F]`-generic and lifts through
-`Pure.get(pur)` rather than any concrete constructor, the same source runs
-against either brand:
+The `do` macro evaluates `Monad.get(monad)` once and uses the
+result for both bind steps. The following functions run the same
+pipeline with different dictionaries.
 
 ```kio {@hkt}
 fn run_box_pipeline(s: String) -> String {
@@ -305,10 +268,8 @@ fn run_identity_pipeline(s: String) -> String {
 }
 ```
 
-Each driver builds the brand's monad and `Pure` instances, seeds the value
-with the concrete constructor, runs the shared `pipeline`, and projects the
-carrier back out. The seed string differs only so the output lines read
-distinctly; the `pipeline` call is identical between the two.
+The two drivers pass different seeds and dictionaries to the same
+`pipeline` function. Each unwraps the result with its own projector.
 
 > Sequence projection and the bind-function contract are specified in
 > [`specs/language.md` § Monadic `do` blocks](../../specs/language.md#monadic-do-blocks);
@@ -318,12 +279,9 @@ distinctly; the `pipeline` call is identical between the two.
 
 ## Deriving an instance with `derive`
 
-The last line shows that an instance need not be hand-written at all. The
-[`derive`](../guides/using-libraries.md) macro — imported
-from the package's `derive` module — constructs a value of a requested target
-type from a tuple of candidate rules, finding the one way they fit. The
-harness imports it the way the POC does (in the POC the module path is
-`macros/derive`):
+The last line of output uses the [`derive`](../guides/using-libraries.md)
+macro to select a functor instance. Both instances are handwritten. The
+harness imports the macro from `derive` (the POC uses `macros/derive`).
 
 ```text
 import derive {macro derive}
@@ -331,7 +289,7 @@ import derive {macro derive}
 
 The POC's use is the simplest possible derivation: pick the right base
 instance out of a candidate tuple. The leading `_` elides the `Candidates`
-type, which is inferred from the tuple listing both brands' functor builders.
+type, which is inferred from the tuple listing the two functor builders.
 The trailing `Target` type argument is omitted and inferred from the function's
 return type:
 
@@ -358,30 +316,28 @@ from the requested goal. Those examples explain how a derivation builds its
 dependencies before applying the outer rule. The precise resolution contract
 is in [`specs/language.md` § The `derive` macro](../../specs/language.md#the-derive-macro).
 
-The derived instance is used exactly like a hand-written one — project it
-with `Functor.get`, apply the mapping function over a branded value, and
-project the carrier back out:
+`run_derived_functor` uses `Functor.get` to obtain the mapping function.
+It appends text to a string inside an `Identity`, then calls `Identity.get`
+to return the resulting string.
 
 ```kio {@hkt}
 fn run_derived_functor(s: String) -> String {
   let functor = derived_identity_functor();
-  let branded = Identity.mk(s);
+  let wrapped = Identity.mk(s);
   let mapped =
     Functor.get(functor)[String][String] (
       , .(value) { string_concat(value, " ok\n"[String]) }
-      , branded
+      , wrapped
       );
   Identity.get(mapped);
 }
 ```
 
-`Functor.get(functor)` projects the dictionary to its `fmap` value; the
-following type group selects the two carriers (`String`, `String`), and the
-value group supplies the mapping function and branded value as one product.
-The dictionary projection, explicit instantiation and value application are
-separate written stages. Leading commas format the multi-line value group.
+`Functor.get(functor)` returns the mapping function. The first `[String]`
+selects the input type and the second selects the output type. The value
+group supplies the transformation and the value to transform as one product.
 
-## The demonstrative `main`
+## Running the example
 
 `main` is the package's only `pub fn`. It runs the five drivers in order and
 prints each result, matching the five output lines verbatim:
@@ -390,46 +346,37 @@ prints each result, matching the five output lines verbatim:
 pub fn main() {
   print(run_box("higher-kinded box ok\n"[String]));
   print(run_identity("higher-kinded identity ok\n"[String]));
-  print(run_box_pipeline("brand-generic pipeline over box"[String]));
-  print(run_identity_pipeline("brand-generic pipeline over identity"[String]));
+  print(run_box_pipeline("pipeline over Box"[String]));
+  print(run_identity_pipeline("pipeline over Identity"[String]));
   print(run_derived_functor("derived functor over identity"[String]));
 }
 ```
 
-The `rebrand` drivers carry their own `" ok\n"` suffix in the seed string,
-while the `pipeline` and derived-functor drivers append `" ok\n"` inside the
-program, which is why the `main`-level string literals for those three carry
-no trailing newline. The print order is the source order, and it is exactly
-the five-line output the package snapshots.
+The first two calls already contain `" ok\n"` in their input.
+The pipeline and the derived functor append it themselves.
 
-## On laws
+## What the example checks
 
-The optics POC ships `equiv` blocks that discharge its lens / prism / iso
-laws, and [a faithful read-through of that package](optics.md) devotes a whole
-section to them. The `hkt` package carries **no `equiv` blocks**: it is a
-surface-and-execution demonstration, not an algebraic library, so there is no
-behavioral law for `kio test` to discharge here. The functor and monad laws
-that *would* apply to these instances (identity, composition, left/right
-identity, associativity) are the standard ones; this POC demonstrates the
-*surface* that would carry them, not the law discharge. For the general syntax
-and workflow for writing and running `equiv` laws, see
-[Testing with `equiv`](../guides/equiv.md).
+The five lines show what these dictionaries do on particular inputs.
+The package does not declare any `equiv` laws. For an example that
+checks laws, see [Optics](optics.md) and [Testing with `equiv`](../guides/equiv.md).
 
 ## Adopting the package
 
 To reuse the HKT pieces in your own package:
 
-1. Copy the instance nominal types you need (`Monad`, `Functor`, `Pure`,
-   `Extract`) and any brands (`Box`, `Identity`, or your own arity-1
-   nominal types) into a module of your package.
+1. Copy the instance types you need (`Monad`, `Functor`, `Pure`, `Extract`)
+   and the wrappers they operate on. `Box` and `Identity` each take one
+   ordinary type argument.
 2. Supply a host that provides `String`, `print`, and `string_concat` (or
    adjust the program to your host's capabilities), replacing the `testapi`
    scaffolding.
-3. To use `derive`, follow the [macro library setup](macros.md#adopting-the-macros).
-   After fetching the dependency, add `import macros/derive {macro derive}`.
+3. Follow the [macro library setup](macros.md#adopting-the-macros).
+   Import `macros/derive { macro derive }` for the derived instances and
+   `macros/sequence { macro do }` for the pipeline.
 
-The generic operations work with another arity-1 type constructor when you
-can supply the dictionaries each operation requires. `rebrand` needs `Pure`
+For a wrapper declared as `Maybe[A]`, pass `Maybe` as the constructor.
+You still need the dictionaries for the operation you choose. `rewrap` needs `Pure`
 and `Extract`; `pipeline` needs `Monad` and `Pure`. The two canonical wrappers
 here support all four dictionaries. An optional container, for example, cannot
 generically supply `Extract[F]`: an absent value contains no `A` to return.

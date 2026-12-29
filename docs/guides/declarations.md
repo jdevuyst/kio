@@ -362,6 +362,6 @@ use the ordinary type rules and may mention `host type`s, aliases, nominal types
 any other type in scope, as `keep_int` does above. Types do not themselves have
 a purity classification.
 
-`pure` applies only to an ordinary `fn`; it is rejected on `type`, `macro`, `op`, `fold`, `lit`, `equiv`, host declarations, and
+`pure` applies only to an ordinary `fn`; it is rejected on `type`, `macro`, `op`, `op_macro`, `op_var`, `lit`, `equiv`, host declarations, and
 `rec(loop)` groups or members. Visibility is orthogonal: `pub pure fn` is both
 exported and pure, while a private `pure fn` remains module-local.

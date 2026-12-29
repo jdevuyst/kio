@@ -167,6 +167,9 @@ Grouped entries and synonym routes count: do not require one entry per heading.
 Then compare glossary entries with their current contract and teaching links,
 and flag textbook material, duplication or peripheral implementation detail.
 Correct existing entries and working links alone do not establish coverage.
+Read the explanation without any formal aside. Can the reader tell what
+to write and why it works? Check the same distinction in guides, examples
+and generated documentation. Preserve the target language's own syntax.
 Check explanations of macros, elaboration and normalization against the
 terminology owner: macros construct checked code, elaboration translates the
 surface, and the shared evaluator can execute prepared pure macro

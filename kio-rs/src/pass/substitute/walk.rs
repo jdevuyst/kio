@@ -11,7 +11,7 @@
 //! one via a `rewrite_*` method.
 //!
 //! The Lowered phase has already stripped the early surface-only
-//! variants (`Tuple`, `FnPlaceholder`,
+//! variants (`Tuple`, `FnPlaceholder`, `Ufcs`,
 //! `Labels`, `Op`, and `LiteralAlias`), so
 //! those variants discharge via `match *ext {}` in the
 //! dispatchers and never reach a method.
@@ -59,8 +59,6 @@ pub(super) trait LoweredToPrePrime {
     -> Result<Expr<PrePrime>, Error>;
 
     fn rewrite_expr_user_macro(&mut self, e: &Expr<Lowered>) -> Result<Expr<PrePrime>, Error>;
-
-    fn rewrite_expr_ufcs(&mut self, e: &Expr<Lowered>) -> Result<Expr<PrePrime>, Error>;
 
     fn rewrite_type_infer(&mut self, meta: &Meta<Lowered>) -> Result<Type<PrePrime>, Error>;
 
@@ -315,11 +313,11 @@ pub(super) trait LoweredToPrePrime {
         })
     }
 
-    /// Walk a literal's `(Type)` annotation to its now-mandatory Kio'
+    /// Walk a literal's `[Type]` annotation to its now-mandatory Kio'
     /// form. The typer's literal selection — recorded keyed by the
     /// literal's occurrence — is baked in here, so every `PrePrime` literal
     /// carries its concrete host type: `specs/grammar.md` § Kio'
-    /// grammar mandates a `(Type)` on every literal, so the container
+    /// grammar mandates a `[Type]` on every literal, so the container
     /// is a bare `Type<PrePrime>`, not an `Option`.
     fn walk_literal_annotation(
         &mut self,
@@ -337,7 +335,7 @@ pub(super) trait LoweredToPrePrime {
         }
         unreachable!(
             "literal at {span:?} reached Lowered → PrePrime with no recorded resolution, \
-             no concrete `(Type)` annotation; \
+             no concrete `[Type]` annotation; \
              the typer must pin every literal's host type before substitution"
         )
     }
@@ -716,9 +714,8 @@ pub(super) trait LoweredToPrePrime {
             Expr::RecQuote { .. } => self.rewrite_expr_rec_quote(e),
             Expr::ComptimeLiteral { .. } => self.rewrite_expr_comptime_literal(e),
             Expr::UserMacro { .. } => self.rewrite_expr_user_macro(e),
-            Expr::Ufcs { .. } => self.rewrite_expr_ufcs(e),
-            // Statically uninhabited at Lowered (`label_elab` /
-            // `desugar` stripped these at earlier boundaries).
+            // These forms are already uninhabited at Lowered.
+            Expr::Ufcs { ext, .. } => match *ext {},
             Expr::Tuple { ext, .. } => match *ext {},
             Expr::FnPlaceholder { ext, .. } => match *ext {},
             Expr::OpChain { ext, .. } => match *ext {},

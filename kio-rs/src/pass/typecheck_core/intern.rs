@@ -278,7 +278,8 @@ where
             .clone()
     }
 
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) fn fresh_for_package(
         package: &crate::pass::resolve::Package<P>,
         type_interner: Arc<TypeInterner<P>>,
@@ -325,7 +326,8 @@ where
         )
     }
 
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) fn fresh_for_normalized_standalone_module(
         module: &crate::pass::alpha_normalize::AlphaNormalizedModule<P>,
         type_interner: Arc<TypeInterner<P>>,
@@ -364,7 +366,8 @@ where
         )
     }
 
-    #[cfg(all(feature = "lsp", test))]
+    #[cfg(test)]
+    #[cfg(feature = "lsp")]
     fn for_package_cache(
         package: &crate::pass::resolve::Package<P>,
         cache: Arc<PackageTypecheckCache<P>>,

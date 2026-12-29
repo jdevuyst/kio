@@ -9,12 +9,9 @@
 //!   call's leading type arguments are omitted; the typer's
 //!   intrinsic-type-arg inference recovers them from value-arg types.
 //! - [`Expr::FnPlaceholder`] → plain `Expr::FnExpr` with hygienic
-//!   value-param names. The parser stamped each `#N` / bare `#` in
-//!   the body as an internal sentinel `Expr::Path { __pN__ }`; the
-//!   desugar walks the body, picks fresh `p1`, `p2`, … names that
-//!   don't shadow anything already in scope inside the body (bumping
-//!   to `pN_2`, `pN_3`, … as needed), rewrites the sentinels, and
-//!   wraps the body in `.(p1, …, pN) { body }`.
+//!   parameter names. Placeholder classification identifies references
+//!   to each slot. Desugaring gives each slot a fresh name that avoids
+//!   capture and rewrites all references to that name.
 //!
 //! When the desugared module emits an intrinsic call site, the pass
 //! auto-injects `import __intrinsics__;` at the top of the module if it

@@ -2,7 +2,7 @@
 
 This document is the source of truth for Kio's **syntax and semantics**. It describes only what is settled. The canonical grammar productions live in [`grammar.md`](grammar.md) — this document narrates *what each form means and how it desugars*; that one pins *what parses*.
 
-Kio is layered. The small subset **Kio'** — described in [`prime.md`](prime.md) — carries the formal semantics and is the target for self-hosting; this document describes the full surface, which adds sugar and macro calls on top of Kio'. Macro calls are resolved through explicit imports. Compile-time reflection/helpers are imported only through the compiler-provided `import __comptime__;` block. Every feature here is either already in Kio' or expands into Kio' as noted inline.
+Kio is layered. The small subset **Kio'** — described in [`prime.md`](prime.md) — carries the formal semantics and is the target for self-hosting; this document describes the full surface, which adds sugar and macro calls on top of Kio'. A macro call selects a declaration by lexical name or through a macro operator. Compile-time reflection/helpers are imported only through the compiler-provided `import __comptime__;` block. Every feature here is either already in Kio' or expands into Kio' as noted inline.
 
 ## Overview
 
@@ -178,7 +178,7 @@ A macro implementation produces checked Kio' terms through its
 compile-time interface rather than making a runtime call. Those terms replace
 the macro call at the Lowered → Prime boundary.
 
-**Surface forms reduce to standard call shapes.** UFCS, tuple literals, and macro calls reduce to ordinary Kio' trees. `r.>f[T](x)` records the same call plan as `f[T](r, x)`; `(a, b)` becomes `__pair__(a, b)`. A block macro call projects its declared blocks into ordinary value arguments and invokes its resolved implementation. The reference library supplies `if`, `match`, `scope`, and `do`; these names have no compiler-owned control semantics. Macro calls and dot-splices retain boundary-local elaborations until their Kio' terms or normalized calls are substituted at the Lowered → Prime boundary.
+**Surface forms reduce to standard call shapes.** UFCS, tuple literals, and macro calls reduce to ordinary Kio' trees. `r.>f[T](x)` records the same call plan as `f[T](r, x)`; `(a, b)` becomes `__pair__(a, b)`. A block macro call projects its declared blocks into ordinary value arguments and invokes its resolved implementation. The reference library supplies `if`, `match`, `scope`, and `do`; these names have no compiler-owned control semantics. Receiver insertion happens before desugaring. Macro calls keep their elaborations until substitution at the Lowered → Prime boundary.
 
 The decidability argument combines PJ-V-W-S with Kio's finite application
 boundary: source-bounded exact instantiation, shallow skolemization, explicit
@@ -206,7 +206,7 @@ So Kio's type system is effectively **System F with disjunction, conjunction, an
 
 **The zero-component product.** The anonymous product with no components has type `.` and the sole value `()`. It is typically used as the return type of a function whose effect happens at the host boundary (`String -> .`). The positional non-collapsing rule still applies: `A & .` is a 2-component product distinct from `A`.
 
-**The bottom type.** The type `!` has no values — no surface syntax constructs one, and no nominal constructor or intrinsic ever produces one. `!` enters a program only as the return type of a host function that does not return (e.g., `fn panic(msg: String) -> !;`) or through the `__absurd__` intrinsic described below. `!` is a lexer token like `.`, not a user identifier, and cannot appear at the value level.
+**The bottom type.** `!` has no values. It can appear in a type wherever an ordinary type is allowed, for example as a function parameter, a type argument or a member of a sum. A call to a host function declared `host fn panic(msg: String) -> !;` has type `!`. The host must never return from such a call. The token `!` names a type and cannot stand for a value.
 
 `!` is the **sum identity at the macro layer**: a macro may absorb `A | ! ↔ A` in either direction. The mirror at the product layer is `()` (the zero-component product): `A & . ↔ A` is likewise a macro-layer absorption. **Neither identity holds at type equality** — `A | !` and `A` are distinct types under structural comparison, just as `A & .` and `A` are; each pair is bridged only at a macro-call site, never by the type checker. Which coercions a particular macro admits is that macro library's contract; see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient).
 
@@ -216,11 +216,11 @@ The asymmetry with type-equality identities is **deliberate**: Kio has no algebr
 
 - For `x : A & B`, project components with the `__fst__` / `__snd__` intrinsics (after `import __intrinsics__;`): `__fst__(x) : A`, `__snd__(x) : B`. For longer products, chain them (`__fst__(__snd__(x))` for the middle component of a three-tuple).
 - For `x : A | B`, discriminate with the `__either__` intrinsic: `__either__(x, handle_a, handle_b)` picks the arm matching the injected branch. Surface pattern matching over `|` is the `match` dispatch macro — see [Pattern matching](#pattern-matching).
-- For `x : !`, the `__absurd__` intrinsic — `__absurd__ : [A](x: !) -> A` — produces a value of any type. The usual shape is `__absurd__(panic("boom"))` at a call site that expects some `T`. There is no introduction form to mirror this — `!` has no values, so there is nothing to construct.
+- For `x : !`, the intrinsic `__absurd__ : [A](x: !) -> A` lets the surrounding expression determine the result type. For example, `__absurd__(panic("boom"))` can be used where a `String` is expected. Evaluating the argument calls `panic`, so the expression never returns a `String`.
 
 **Two modes, scoped narrowly.** Per the bidirectional discipline (see [Bidirectional elaboration](#bidirectional-elaboration)), every typing position runs in either synthesize (⇑) or check (⇓) mode. Synthesize is the default — most positions read an expression and compute its type from its children, with no Hindley-Milner-style global unification and no inference variable that escapes its finite connected application or lexical owner. Check mode fires at specific positions where the surrounding context supplies an expected type: a binding annotation, a parent call's parameter slot, a return-type position, or a `fn` value-parameter or return-type slot. A polymorphic application may retain a blocked immediate argument while other arguments or connected nested results refine that finite local relation, but it does not create a third typing mode or a program-wide constraint problem. Check-mode flow does not cross binders or semicolon-separated block prefixes.
 
-A **macro** is a library-defined type-driven metaprogram declared with `macro`. A **macro call** is an explicit surface macro call that asks a scoped macro implementation to synthesize Kio' glue at that call site rather than relying on ambient inference. The umbrella includes source-to-target coercion macros, the `match` dispatch macro, and the `derive` instance-deriving macro. This document specifies the call **mechanism** here; the rule set a particular macro admits is that library's contract (see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient)).
+A **macro** is a library-defined type-driven metaprogram declared with `macro`. A **macro call** asks the selected macro to build a checked term at compile time. The caller selects the macro by name or through a macro operator. The umbrella includes source-to-target coercion macros, the `match` dispatch macro, and the `derive` instance-deriving macro. This document specifies the call **mechanism** here; the rule set a particular macro admits is that library's contract (see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient)).
 
 At a source-to-target macro position the source type is synthesized from
 the source expression, and the target is normally fixed by a surrounding
@@ -603,9 +603,9 @@ This partial-application rule does not permit a transparent alias reference to o
 
 ### Macros are imported, not ambient
 
-Every macro is an ordinary module item resolved through scoped imports — there is no built-in coercion, no ambient dispatch, and no language-level palette of named forms. An ordinary call writes `name(...)`; a macro with trailing-block descriptors also admits `name (args) { … }` or zero-prefix `name { … }`. Transparent parentheses may group the direct head, including `(name)(args) { body }`. Parsing recognizes either shape without consulting provider declarations; ordinary lexical ownership selects the macro (see [`grammar.md` § Surface item additions](grammar.md#surface-item-additions)). The reference `macros` library supplies `if`, `scope`, `do`, `match`, `derive`, an **algebraic** coercion palette (`iso`, `into`, `onto`, `align`, `ease`, `atom`), and a **spine** palette (`reorder_sum`, `reorder_prod`, `narrow_sum`, `narrow_prod`, `widen_sum`, `widen_prod`, `flatten_sum`, `flatten_prod`, `one_sum`, `one_prod`, `fit`, with natural-result variants `narrow_sum_`, `one_sum_`, and `one_prod_`). These are ordinary Kio declarations, imported explicitly. Their per-form algorithms are documented with the executable library in [`docs/poc/macros.md`](../docs/poc/macros.md); [`docs/poc/optics.md`](../docs/poc/optics.md) demonstrates the spine palette and `match`.
+A macro is an ordinary module item. Kio has no built-in coercion, ambient dispatch or language-level palette of named forms. An ordinary call writes `name(...)`; a macro with trailing-block descriptors also admits `name (args) { … }` or zero-prefix `name { … }`. Transparent parentheses may group the direct head, including `(name)(args) { body }`. Parsing recognizes either shape without consulting provider declarations; ordinary lexical ownership selects the macro (see [`grammar.md` § Surface item additions](grammar.md#surface-item-additions)). The reference `macros` library supplies `if`, `scope`, `do`, `match`, `derive`, an **algebraic** coercion palette (`iso`, `into`, `onto`, `align`, `ease`, `atom`), and a **spine** palette (`reorder_sum`, `reorder_prod`, `narrow_sum`, `narrow_prod`, `widen_sum`, `widen_prod`, `flatten_sum`, `flatten_prod`, `one_sum`, `one_prod`, `fit`, with natural-result variants `narrow_sum_`, `one_sum_`, and `one_prod_`). These are ordinary Kio declarations, imported explicitly. Their per-form algorithms are documented with the executable library in [`docs/poc/macros.md`](../docs/poc/macros.md); [`docs/poc/optics.md`](../docs/poc/optics.md) demonstrates the spine palette and `match`.
 
-**Explicit selection and lexical ownership.** External macros require a tagged
+**Explicit selection and lexical ownership.** Calling an external macro by name requires a tagged
 selector such as `import library {macro build as make}`. The selected export
 must be a visible macro; an ordinary named import or module alias does not
 introduce macro authority. Kind and visibility checks apply even when no body
@@ -615,9 +615,10 @@ is available locally without an import. The nearest ordinary lexical binder,
 including a numbered placeholder owner, shadows an imported macro; resolution
 does not fall back to it based on type or attempted call shape.
 
-A macro is usable only as a direct local named call head, transparently through
-parentheses and UFCS. Bare macro values and qualified macro invocations are
-rejected. A macro's result may be an ordinary function. Declaration inspection
+In an expression, a macro name is usable only as a direct local call head,
+including through parentheses and UFCS. A [macro operator](#operators) selects its own target.
+Importing the operator does not bring the macro's name into scope. Bare macro
+values and qualified macro invocations are rejected. A macro's result may be an ordinary function. Declaration inspection
 continues to accept its ordinary name, alias or fully qualified identity; the
 macro import selector is not a new inspection query form. At statement start,
 native binding syntax owns `let value { body }`; `let (value) { body }` or a
@@ -741,7 +742,7 @@ implementation with an ordinary lexical value path. A bare path may name a
 local function or a selectively imported function. A dotted path may select a
 function through an explicitly imported module alias (`helpers.build`) or a
 constructor/projector on a local or imported nominal type, directly or through an
-identity alias (`Box.make` or `types.Wrapped.make`). Slash-qualified package
+identity alias (`Box.mk` or `types.Wrapped.mk`). Slash-qualified package
 FQNs such as `lib/helpers.build`, calls, and inline lambdas are not
 implementation targets; use an explicit `import` and name an ABI-shaped `pure fn`
 instead.
@@ -848,9 +849,11 @@ operation that needs unresolved inference information raises an uncatchable
 macro error (exit 15); it does not return a route mismatch, diagnostic arm, or
 residual value. Known rigid generic variables are determined information.
 A known product, sum, function, or forall view may return opaque children;
-viewing an unknown child itself fails. Named-head views also require the
-argument-root information they report. Root predicates need only their outer
-constructor; spine folds need each traversed right-spine head, while their
+viewing an unknown child itself fails. For a named type, the outer
+constructor of each supplied argument must be known. The name records the
+arities of all declared parameters in declaration order, independent of
+the supplied arguments. Root predicates need only their outer constructor.
+Spine folds need each traversed right-spine head, while their
 left elements may remain opaque. Applied-argument folds need a known outer
 head. `__type_forall_prefix_fold__` visits the determined leading universal
 binders, outermost first, and returns its accumulator paired with the remaining
@@ -1066,7 +1069,7 @@ operands, transcript order, nor completed result of an existing call.
 
 **Crossing nominal and host boundaries is not a macro's job.** A source-to-target coercion rearranges structural shapes inside `&` and `|`; it never manufactures or discards a nominal wrapper, and never treats a `host type` as structurally equal to its consumer-supplied binding. Cross a nominal boundary with its accessible `mk` and `get` members; cross a `host type` boundary with a host-provided conversion.
 
-Unlike typeclasses, which insert dictionary lookups at every polymorphic call site automatically, a macro only runs where you import its name and write the macro call.
+Type inference never inserts a macro call. A call by name or an application of a macro operator selects the implementation to run.
 
 ### Traits as nominal dictionaries
 
@@ -1156,8 +1159,8 @@ starts with its explicit kind: `fn`, `type`, `lit`, `macro`, `op`, `op_macro`,
 or `op_var`. The kind and name or complete operator grammar are parsed from
 the written tokens without consulting the provider. A qualified import has the
 form `import path/to/module as m;`. Expression references through `m` expose
-functions and types, including nominal members; macros and literal aliases
-require selective imports. A provider may export macros or literals without
+functions and types, including nominal members. Import external macro names
+and literal aliases selectively. A provider may export macros or literals without
 invalidating its qualified imports. Builtin block imports have separate fixed
 forms. Selective lists admit semicolon runs at either edge and between
 selectors; a braced import accepts at most one redundant outer semicolon.
@@ -1257,7 +1260,7 @@ counts visible roles or searches an ambient candidate pool.
 
 **Host items preserve open-world.** A module's `host` items are part of its contract surface — peers of a function signature. Adding or removing a `host` declaration is a versioning event, not an ordinary module-body edit, and the break (a newly-required host capability) lands on the host at its recompile against the regenerated interface, caught by the type system at the boundary. No ordinary `pub fn` / `type` added to any other module body can change which host capabilities an existing bridge requires.
 
-**Purity preserves open-world.** A pure function is checked only against executable references already resolved in its body. The checker consults an ordinary function declaration's written `pure` metadata; type paths are irrelevant, and it never scans a growing candidate pool. A macro call likewise names one explicitly imported macro, whose implementation and captures are fixed by that declaration; final Prime validation checks only the term that call produced. Adding an unrelated declaration to any module body therefore cannot make an existing pure function impure or change its elaboration. Changing the `pure` modifier on a referenced public function changes that function's contract, the same category as changing its signature.
+**Purity preserves open-world.** A pure function is checked only against executable references already resolved in its body. The checker consults an ordinary function declaration's written `pure` metadata; type paths are irrelevant, and it never scans a growing candidate pool. Each macro call selects one declaration by lexical name or operator binding. That declaration fixes the implementation and permitted captures. Final Prime validation checks the resulting term. Adding an unrelated declaration to any module body therefore cannot make an existing pure function impure or change its elaboration. Changing the `pure` modifier on a referenced public function changes that function's contract, the same category as changing its signature.
 
 **Dependencies preserve open-world.** Declaring a cross-package dependency in a `<local>.dep.kio` file (see [Module system § Dependency roots](#module-system) and [`package.md` § Dependency files](package.md#dependency-files)) only *adds* an importable `<local>/…` module root: the dependency's module tree is re-rooted under the local name, so every dependency lives under its own prefix and adding one cannot change the meaning of an existing module — the consumer's own modules, or another dependency's. The one hazard to monotonicity is a local name shadowing one of the consumer's existing root modules, which would make `import <local>/module as m;` ambiguous; the collision rule (**a dependency's local name must not equal the first path segment of any of the consumer package's own modules**) rules that out, so an `import` path's first segment resolves to exactly one of a declared dependency or a local module. Adding a dependency is therefore monotonic on the consumer's existing code. (A dependency's *contract surface* — the env it requires of the host, folded into the consumer's surface — is a versioning concern, the same carve-out as the **Scope** paragraph above, not a module-body open-world hole.)
 
@@ -1477,7 +1480,7 @@ The top level of a module supports these declaration forms:
 - **`rec(loop)`** — surface-only recursive function groups that lower to an ordinary loop function (see [Recursive functions](#recursive-functions)).
 - **`type`** — transparent type aliases (see [Type and literal aliases](#type-and-literal-aliases)).
 - **`lit`** — literal aliases, a surface-only way to name unannotated literals (see [Type and literal aliases](#type-and-literal-aliases)).
-- **`macro`** — user-defined macros selected explicitly and called by local name (see [Macro calls and imports](#macros-are-imported-not-ambient)).
+- **`macro`** — user-defined macros called by local name or through `op_macro` (see [Macro calls and imports](#macros-are-imported-not-ambient)).
 - **`op`, `op_macro` and `op_var`** — user-defined fixed and variadic operator bindings (see [Operators](#operators)).
 - **`equiv`** — compile-time equivalence checks consumed by `kio test` (see [Equivalence claims](#equivalence-claims-equiv)).
 
@@ -2285,7 +2288,17 @@ A function type has the same grouped shape as a `fn` header without names. Produ
 [A] A -> A
 ```
 
-Single-parameter function types may also be written with a parenthesized domain `(Int) -> Int`. The formatter still emits the canonical bare unary form `Int -> Int`, so write the bare form in examples and committed source. Compound parameter types remain parenthesized: write `(A & B) -> C` or `(A | B) -> C`, not `A & B -> C` or `A | B -> C`.
+A function type needs parentheses when it is part of a product or sum.
+The position of the parentheses determines what the function takes.
+
+- `(A & B) -> C` is a function that takes a pair.
+- `A & (B -> C)` is a pair whose second component is a function.
+
+Both `A & B -> C` and `A & (B) -> C` are invalid. The same rule applies to
+`|` and to chains with leading, repeated or trailing separators. For
+example, write `& (B -> C)` even if the function is the only component.
+In a standalone function type, `(Int) -> Int` and `Int -> Int` mean the
+same thing. The formatter prints `Int -> Int`.
 
 A direct product or sum result also requires parentheses: `A -> (B & C)`
 or `A -> (B | C)`, never `A -> B & C` or `A -> B | C`. This includes
@@ -2296,6 +2309,12 @@ type-expression rule (`fn factory() -> A -> (B & C)`). Arrow-only chains
 remain right-associative: `A -> B -> C` means `A -> (B -> C)`. A prefix
 forall keeps its own body scope, so `A -> [B] B & B` is a function returning
 a universally quantified product, not a direct product result.
+
+To bind a type parameter in just one member of a product or sum, put
+parentheses around that member. In `([X] X) & A`, the binder belongs to
+the first member. In `[X] X & A`, it scopes over the whole product.
+Write `A | ([X] X)` for a sum with a generic second member. The form
+`A | [X] X` is invalid.
 
 ### Conditionals
 
@@ -2355,7 +2374,7 @@ behavior by their spelling.
 
 ### Pattern matching
 
-*Surface only; desugars to Kio'.* Pattern matching is the `match` dispatch macro, imported like any other macro (see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient)). It is a macro because compile-time code synthesizes branch-selection glue at the call site; it is not a source-to-target coercion. The Kio' form `let`-binds the combined scrutinee and clauses once, projects them, discriminates the scrutinee's sums with nested `__either__` calls, and projects products with `__fst__` / `__snd__` / projector-member calls — see § Desugaring below.
+*Surface only; desugars to Kio'.* Pattern matching is the `match` dispatch macro from the reference library (see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient)). It is a macro because compile-time code synthesizes branch-selection glue at the call site; it is not a source-to-target coercion. The Kio' form `let`-binds the combined scrutinee and clauses once, projects them, discriminates the scrutinee's sums with nested `__either__` calls, and projects products with `__fst__` / `__snd__` / projector-member calls — see § Desugaring below.
 
 ```kio
 import macros/match {macro match}
@@ -2470,7 +2489,7 @@ macro. It never searches visible declarations, so adding an unrelated
 module-body declaration cannot add an occurrence, change the common result, or
 alter dispatch.
 
-`match` takes an explicit scrutinee/domain value, checks coverage and reachability against that scrutinee's DNF, binds polymorphic clause type parameters from each concrete branch, and returns the common selected-clause result type. It is imported explicitly like any other macro (see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient)).
+`match` takes an explicit scrutinee/domain value, checks coverage and reachability against that scrutinee's DNF, binds polymorphic clause type parameters from each concrete branch, and returns the common selected-clause result type. Call it by name with an explicit `macro` import (see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient)).
 
 ```kio
 import macros/match {macro match}
@@ -2509,7 +2528,7 @@ dispatch-pattern parameters.
 
 *Surface only; desugars to Kio'.*
 
-`derive` constructs a value of a requested **target type** by composing a caller-supplied set of **rule functions**, threading their outputs into one another's parameters until the target is produced. It is imported explicitly like any other macro (see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient)). The motivating use case is building typeclass-like *instances* — most importantly deriving a `Monad` / `Applicative` / `Functor` instance for a composite type constructor (a monad-transformer stack) from base instances plus per-transformer rules — but the form is type-constructor-agnostic: any family of `fn`s whose signatures read as inference rules participates.
+`derive` constructs a value of a requested **target type** by composing a caller-supplied set of **rule functions**, threading their outputs into one another's parameters until the target is produced. Call it by name with an explicit `macro` import (see [§ Macros are imported, not ambient](#macros-are-imported-not-ambient)). The motivating use case is building typeclass-like *instances* — most importantly deriving a `Monad` / `Applicative` / `Functor` instance for a composite type constructor (a monad-transformer stack) from base instances plus per-transformer rules — but the form is type-constructor-agnostic: any family of `fn`s whose signatures read as inference rules participates.
 
 ```kio
 import derive { macro derive }
@@ -2812,13 +2831,13 @@ after all declared blocks are supplied.
 
 **Bidirectional flow through UFCS chains.** A splice step's expected return type — set by the surrounding context (e.g., the next chain step's inserted-argument position, or a `let` binding's expected type when one is present) — propagates down to the step being checked. This is the same expected-type-at-the-position mechanism the typer uses for macro targets and `fn` parameter slots; UFCS chains pick it up through the rewritten call shape, so elided macro targets in chained positions (e.g. `r.>onto.>callee` with `onto`'s target unspoken) get filled from the next callee's required argument type.
 
-**Errors.** Each gets a clear diagnostic:
+**Errors.** Diagnose each of the following cases.
 
-- "dot-splice receiver has no value-argument slot to fill" — the callee has only type slots, or no argument slots at all.
-- "an explicitly empty UFCS argument list is ambiguous" — remove the list for the bare receiver-only form, or replace it with `(())` to pass Unit explicitly.
-- "type mismatch: expected `<T>`, found `<R>`" — the receiver doesn't match its planned value slot.
-- "callee `<path>` is not callable: its type is not a function" — the resolved value isn't a function.
-- "callee `<path>`'s type parameter `[A]` could not be resolved" — the receiver and arguments don't pin every type parameter.
+- The callee has no value slot for the receiver.
+- The selected UFCS argument list is explicitly empty. Explain how to omit the list for a receiver-only call or write `(())` to pass an additional Unit.
+- The receiver has the wrong type for its slot. Give the expected and actual types.
+- The resolved callee is not a function. Identify the callee and its type.
+- The arguments and expected result leave a type parameter undetermined. Identify the parameter and its owner when known.
 
 **No projector fallback.** A name `f` that isn't a free value in scope cannot be reached by UFCS — even when it's a member of a nominal type `F` that is in scope. To call a projector-shaped member receiver-style, bring it in as a free value (`import m {fn f}`) or use the nominal-member spelling (`F.get(r)`).
 
@@ -2847,7 +2866,7 @@ pair.>onto.>shout.>print                  // pair narrowed to String, then chain
                                           // callee's first-param via bidirectional flow.
 ```
 
-Polymorphic callee (type-arg backsolved from the matched conjunct):
+Polymorphic callee with an explicit type argument:
 
 ```kio
 fn id[A](x: A) -> A { x }
@@ -2869,15 +2888,15 @@ m.f(x).<r               // = m.f(x, r)
 m.f(x).<<r              // = m.f(r, x)
 ```
 
-**Lowering.** A block-call splice arranges the receiver in its first or last
-prefix group before block projection. Projection combines the final prefix value and descriptor-selected block
-values into one product application checked against the resolved public type. Other UFCS forms survive through the resolved and
-lowered typing phase: the typer plans value-slot insertion from the actual
-call type and records a normalized prefix call or user-macro expansion. The
-substitute pass swaps these recorded replacements in at the Lowered → Prime
-boundary. No splice or block-call metadata survives into Kio'.
+**Lowering.** Before desugaring, UFCS inserts the receiver into the selected
+argument group, creating a group for the receiver alone if needed. For a
+block call this happens before block projection, which combines the final
+prefix value and the blocks selected by the macro declaration into one product. The resulting prefix call follows the ordinary rules for a function
+or macro. No splice or block-call metadata survives into Kio'.
 
-The Kio' grammar has no UFCS syntax in expression position; the kio-prime backend's parser rejects it the same way it rejects every other Kio-surface-only form. **Surface preservation:** `kio fmt` round-trips the user-authored spelling (UFCS vs prefix, and `.>` / `.>>` / `.<` / `.<<`) for both regular calls and macro call splices — see [`style.md` § UFCS preservation](style.md).
+The standalone Kio' compiler rejects UFCS syntax. `kio fmt` preserves the
+chosen spelling (prefix or UFCS, including the splice direction) for both
+ordinary and macro calls. See [UFCS chains](style.md#ufcs-chains).
 
 **Macro call splices.** Blockless macros use the same written stages as
 ordinary calls. Parentheses on the forward callee hold value arguments;
@@ -2967,8 +2986,8 @@ fn sum_three(x: Int, y: Int, z: Int) -> Int {
 }
 ```
 
-The `impl` field uses the same lexical value-path grammar as every fold
-callable and macro implementation. It may name a local or selectively
+For a function-backed operator, the `impl` field uses the same lexical
+value-path grammar as every fold callable and macro implementation. It may name a local or selectively
 imported function, select through an explicit module alias, or select a
 constructor/projector on a local or imported nominal type, directly or through an
 identity alias. It is not an arbitrary expression and does not admit a
@@ -2986,7 +3005,7 @@ head must precede the `op` or `op_var`. Self-qualification and selective self-im
 do not bypass the declaration-order rule.
 
 Operator syntax is source ordered too: an expression may use an exactly
-imported operator or a local `op` or `op_var` declared before its enclosing item.
+imported operator or a local `op`, `op_macro` or `op_var` declared before its enclosing item.
 Function bodies and recursive-group members do not see operators declared
 later in the module. Deferring a body's parsing does not change that scope.
 
@@ -3237,8 +3256,8 @@ The consumer restates the complete grammar. Its parser installs the written
 pattern without loading any provider declaration, then parses bodies using
 those imports and preceding local declarations. Consequently `kio fmt`, the
 REPL parser, and syntax-only language-server requests can parse operator-bearing
-text without a provider file, package, cache, or declaration catalogue. A
-the explicit kind identifies the operator category, and the following pattern
+text without a provider file, package, cache, or declaration catalogue.
+The explicit kind identifies the operator category, and the following pattern
 or delimiter pair identifies its grammar.
 
 Semantic resolution then checks the exact explicitly named provider's exported
@@ -3248,11 +3267,13 @@ changes the already-written consumer grammar. The selected declaration supplies
 the callable paths, fold mode, and finalizer for lowering. Changing those fields
 does not change the grammar a consumer must write.
 
-The implementation function or macro need not be co-imported. The operator import itself
-is the explicit dependency; lowering records the exact resolved implementation
-and the ordinary qualified imports needed by the resulting calls. A provider's
-callable field reaches another module only through an ordinary selective import
-or explicit module alias, never by a slash-qualified implementation field.
+The operator import supplies the dependency on its implementation. The consumer
+need not import the implementation by name. Lowering preserves the selected
+declaration. Where a cross-module reference is needed, it uses a qualified
+import for a function or nominal member and a fresh selective import for a
+macro. A provider can name a function or nominal member from another module
+through a selective import or module alias. An external macro target requires
+a selective `macro` import. None of these paths may be slash-qualified.
 Visibility is checked on every directly named callable as described above.
 
 **Import aliases.** `import arithmetic {op _ + __ as _ ++ __}` selects the
@@ -3375,7 +3396,7 @@ Variadic keys are the structurally selected markers, including the empty
 marker for bare brackets. No provider census or successful trial parse chooses
 a key.
 
-**Lowering.** The operator-fold pass replaces fixed-operator applications and variadic literals with ordinary calls using the consumer's explicit operator scope. Fixed and variadic declaration records and tagged import selections are consumed before Kio'. Kio' shares the symbol-word lexer and structural delimiters but has no `op` or `op_var` declaration, operator import, or user-operator expression production.
+**Lowering.** The operator-fold pass replaces fixed-operator applications with calls to the selected functions, nominal members or macros. It lowers variadic literals to ordinary calls using the consumer's explicit operator scope. Fixed and variadic declaration records and tagged import selections are consumed before Kio'. Kio' shares the symbol-word lexer and structural delimiters but has no `op`, `op_macro` or `op_var` declaration, operator import, or user-operator expression production.
 
 **Out of scope.** Bare-operator-as-value (`map(+, xs)`) is not supported.
 

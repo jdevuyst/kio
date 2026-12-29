@@ -943,6 +943,30 @@ const TYPE_FORMS: &[TypeForm] = &[
         root_tag: "function",
     },
     TypeForm {
+        id: "product-of-functions",
+        grammar: "TypeChainTail",
+        source: "(Formleft -> Formright) & (Formright -> Formoutput)",
+        root_tag: "product",
+    },
+    TypeForm {
+        id: "sum-with-function",
+        grammar: "TypeChainTail",
+        source: "Formleft | (Formright -> Formoutput)",
+        root_tag: "sum",
+    },
+    TypeForm {
+        id: "product-with-quantified-member",
+        grammar: "TypeChainTail",
+        source: "Formleft & ([Formtype] Formtype)",
+        root_tag: "product",
+    },
+    TypeForm {
+        id: "sum-with-quantified-function",
+        grammar: "TypeChainTail",
+        source: "Formleft | ([Formtype] Formtype -> Formtype)",
+        root_tag: "sum",
+    },
+    TypeForm {
         id: "product-function",
         grammar: "TypeArrowParam",
         source: "(Formleft & Formright) -> Formoutput",
@@ -1059,6 +1083,26 @@ fn type_matrix_source(context: TypeContext, ty: &str) -> String {
         context.id
     );
     format!("mod matrix;\n{}\n", context.item.replace(TYPE_HOLE, ty))
+}
+
+#[test]
+fn quantified_chain_members_need_their_own_parentheses() {
+    for &context in TYPE_CONTEXTS {
+        for operand in ["A & [X] X", "A | [X] X -> X"] {
+            let source = type_matrix_source(context, operand);
+            for error in [
+                parse(&source).expect_err("ungrouped generic member"),
+                parse_lazy(&source)
+                    .and_then(|module| module.force_all())
+                    .expect_err("ungrouped generic member in a lazy body"),
+            ] {
+                assert!(
+                    error.diag().1.contains("parenthesize"),
+                    "{source}: {error:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1875,7 +1919,7 @@ TypeArrowParam ::= TypeAtom
 TypeArrowResult ::= TypeBinderGroup+ TypeArrow | TypeArrowParam ('->' TypeArrowResult)?
 TypeChain ::= TypeAtom TypeChainTail?
 TypeChainTail ::= ('&' TypeAtom)+ | ('|' TypeAtom)+
-TypeAtom ::= '!' | '.' | '(' Type ')' | '(' Type ('|' Type)+ ')' | '(' Type ('&' Type)+ ')' | TypePath
+TypeAtom ::= '!' | '.' | '(' Type ')' | TypePath
 TypeAtom += '_'
 TypePath ::= TypeName TypeArgList* | ModulePath '.' TypeName TypeArgList*
 TypeArgList ::= '[' Type ']'

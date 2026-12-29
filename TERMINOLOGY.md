@@ -75,6 +75,13 @@ See
 
 ## Checking and extension
 
+**Static typing, type safety.** Kio [checks types](docs/guides/typechecking.md)
+before execution, even when the host language is dynamically typed.
+[Type safety](specs/formal/prime.md#4-type-safety) means that evaluation
+preserves types and a well-typed Kio expression cannot get stuck because
+a value has the wrong type. This assumes the
+[host supplies values of the declared types](specs/backends/README.md#11-host-values-satisfy-their-declared-types).
+
 **Kio, Kio', surface, core.** Kio is the full language. Kio' (pronounced
 "Kio prime") is its explicit semantic subset, also called the *core*.
 Surface forms such as tuples, compact type declarations and macro calls are translated

@@ -36,18 +36,11 @@ use super::persistent_exact::{PersistentExactIndex, PersistentExactKey, Persiste
 /// [`AliasCtx::binder_locals`]; it grants no declaration-resolution authority.
 pub(crate) trait AliasBinderLookup {
     fn contains_alias_binder(&self, name: &str) -> bool;
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str));
 }
 
 impl AliasBinderLookup for HashSet<String> {
     fn contains_alias_binder(&self, name: &str) -> bool {
         self.contains(name)
-    }
-
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-        for name in self {
-            visit(name);
-        }
     }
 }
 
@@ -62,20 +55,6 @@ impl AliasBinderLookup for OverlayAliasBinderLookup<'_> {
             || self
                 .ambient
                 .is_some_and(|ambient| ambient.contains_alias_binder(name))
-    }
-
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-        if let Some(ambient) = self.ambient {
-            ambient.for_each_alias_binder(visit);
-        }
-        for name in self.lexical {
-            if !self
-                .ambient
-                .is_some_and(|ambient| ambient.contains_alias_binder(name))
-            {
-                visit(name);
-            }
-        }
     }
 }
 
@@ -192,7 +171,8 @@ impl<P: crate::ast::Phase> Clone for AliasDef<'_, P> {
 }
 impl<P: crate::ast::Phase> Copy for AliasDef<'_, P> {}
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn owner_alias_def<'m, P>(owner: &'m crate::ast::Module<P>, name: &str) -> Option<AliasDef<'m, P>>
 where
     P: crate::ast::Phase,
@@ -284,7 +264,8 @@ impl<P: crate::ast::Phase> Copy for ResolvedAliasDeclarationHead<'_, P> {}
 /// owner applies only to the raw alias body. Caller-owned arguments remain in
 /// [`AliasCtx::source_module`] and must never be canonicalized through this
 /// owner.
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn resolve_alias_declaration_head<'m, P>(
     segments: &[crate::ast::PathSegment],
     ctx: &AliasCtx<'_, 'm, P>,
@@ -719,7 +700,8 @@ pub(crate) struct AliasSourceOccurrenceTransport {
     pub(crate) sources: Vec<AliasSourceOccurrence>,
     binders: Vec<AliasBinderOrigin>,
     pub(crate) outputs: Vec<AliasOutputOccurrence>,
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) contributions: Vec<AliasTransportContribution>,
     /// Materialized `Infer` leaves in the exact left-to-right order of the
     /// emitted ordinary `Type` walk. `None` is the direct source-occurrence
@@ -728,7 +710,8 @@ pub(crate) struct AliasSourceOccurrenceTransport {
     /// id; a dropped source contributes no entry.
     #[cfg(feature = "surface")]
     pub(crate) emitted_infers: Vec<(Option<AliasOutputOccurrenceId>, AliasSourceOccurrenceId)>,
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) root: Option<AliasOutputOccurrenceId>,
 }
 
@@ -1053,11 +1036,13 @@ impl SourceOccurrenceTransportSink {
             sources: self.sources,
             binders: self.binders,
             outputs: self.outputs,
-            #[cfg(all(test, feature = "surface"))]
+            #[cfg(test)]
+            #[cfg(feature = "surface")]
             contributions: self.contributions,
             #[cfg(feature = "surface")]
             emitted_infers: self.emitted_infers,
-            #[cfg(all(test, feature = "surface"))]
+            #[cfg(test)]
+            #[cfg(feature = "surface")]
             root,
         }
     }
@@ -1293,19 +1278,22 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static DEEP_CANONICALIZATION_CALLS: std::cell::Cell<usize> = const {
         std::cell::Cell::new(0)
     };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_deep_canonicalization_calls_for_test() {
     DEEP_CANONICALIZATION_CALLS.with(|calls| calls.set(0));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn deep_canonicalization_calls_for_test() -> usize {
     DEEP_CANONICALIZATION_CALLS.with(std::cell::Cell::get)
 }
@@ -1319,13 +1307,15 @@ fn update_alias_materializer_work(update: impl FnOnce(&mut AliasMaterializerWork
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_alias_materializer_work() {
     ALIAS_MATERIALIZER_WORK.with(|work| work.set(AliasMaterializerWork::default()));
     crate::pass::resolve::reset_nominal_provider_work();
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn alias_materializer_work() -> AliasMaterializerWork {
     let mut work = ALIAS_MATERIALIZER_WORK.with(std::cell::Cell::get);
     let provider = crate::pass::resolve::nominal_provider_work();
@@ -3408,7 +3398,8 @@ where
 /// structural consumers. Resolution, owner restoration, qualification,
 /// capture avoidance and argument saturation are identical; only this policy
 /// retains the transient sidecar.
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn materialize_aliases_with_source_transport<'v, 'a, 'm, P>(
     ty: &'v crate::ast::Type<P>,
     ctx: &AliasCtx<'a, 'm, P>,
@@ -3484,7 +3475,8 @@ where
 
 /// Classify the exact virtual alias frontier as `forall* -> function`
 /// without allocating a substituted/materialized type.
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn analyze_complete_function_scheme_in_scope<'v, 'a, 'm, P>(
     ty: &'v crate::ast::Type<P>,
     ctx: &AliasCtx<'a, 'm, P>,
@@ -3536,7 +3528,8 @@ where
     materializer.complete_function_scheme(root)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn classify_complete_function_scheme_in_scope<'v, 'a, 'm, P>(
     ty: &'v crate::ast::Type<P>,
     ctx: &AliasCtx<'a, 'm, P>,
@@ -3590,16 +3583,6 @@ where
 {
     materialize_alias_root_state(ty, ctx, false)
         .map_or_else(|| ty.clone(), |materialized| materialized.ty)
-}
-
-fn binder_set(binders: Option<&dyn AliasBinderLookup>) -> HashSet<String> {
-    let mut set = HashSet::new();
-    if let Some(binders) = binders {
-        binders.for_each_alias_binder(&mut |name| {
-            set.insert(name.to_owned());
-        });
-    }
-    set
 }
 
 fn canonical_alias_body<P>(
@@ -4268,7 +4251,8 @@ fn canonicalize_deep_for_comparison_with_optional_binder_lookup<P>(
 where
     P: crate::pass::resolve::ExportContractPhase + Clone,
 {
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     DEEP_CANONICALIZATION_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
 
     fn go<P>(
@@ -4847,10 +4831,7 @@ where
         }
     }
 
-    let initial_binders = binder_set(
-        ctx.binder_locals
-            .map(|binders| binders as &dyn AliasBinderLookup),
-    );
+    let initial_binders = ctx.binder_local_names();
     let provider = NominalProvider::new(ctx.source_module, ctx.package);
     let mut state = EquivalenceState {
         ctx: *ctx,
@@ -5054,7 +5035,8 @@ where
     pub newtypes: &'a HashMap<&'m str, &'m crate::ast::Newtype<P>>,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 mod tests {
     use super::super::kind_scheme::CompleteScheme;
     use super::*;
@@ -9365,31 +9347,18 @@ mod tests {
     #[cfg(feature = "surface")]
     #[test]
     fn deep_canonicalization_borrows_ambient_binders_and_visits_alias_frontiers_linearly() {
-        const AMBIENT_BINDERS: usize = 256;
         const ALIAS_FRONTIERS: usize = 64;
-
-        struct CountingBinders {
-            names: HashSet<String>,
-            enumerations: std::cell::Cell<usize>,
-        }
-
-        impl AliasBinderLookup for CountingBinders {
-            fn contains_alias_binder(&self, name: &str) -> bool {
-                self.names.contains(name)
-            }
-
-            fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-                self.enumerations
-                    .set(self.enumerations.get().saturating_add(1));
-                for name in &self.names {
-                    visit(name);
-                }
-            }
-        }
-
-        let owner = parse_module("mod owner; type Keep[A] = A;");
-        let alias = owner_alias_def(&owner, "Keep").expect("owner alias Keep");
-        let local = HashMap::from([("Keep", alias)]);
+        let owner = parse_module("mod owner; type Rigid = .; type Keep[A] = A;");
+        let local = HashMap::from([
+            (
+                "Keep",
+                owner_alias_def(&owner, "Keep").expect("owner alias Keep"),
+            ),
+            (
+                "Rigid",
+                owner_alias_def(&owner, "Rigid").expect("owner alias Rigid"),
+            ),
+        ]);
         let cross_module = HashMap::new();
         let ctx = AliasCtx {
             local: &local,
@@ -9399,18 +9368,7 @@ mod tests {
             package: None,
             binder_locals: None,
         };
-        let binders = CountingBinders {
-            names: (0..AMBIENT_BINDERS)
-                .map(|index| {
-                    if index == 0 {
-                        "Rigid".to_owned()
-                    } else {
-                        format!("Unused{index}")
-                    }
-                })
-                .collect(),
-            enumerations: std::cell::Cell::new(0),
-        };
+        let binders = HashSet::from(["Rigid".to_owned()]);
         let rigid = path("Rigid");
         let input = (0..ALIAS_FRONTIERS).fold(rigid.clone(), |tail, _| {
             product(path_args("Keep", vec![rigid.clone()]), tail)
@@ -9422,7 +9380,6 @@ mod tests {
         let work = alias_materializer_work();
 
         assert!(identity_canonical);
-        assert_eq!(binders.enumerations.get(), 0, "the rigid scope was copied");
         assert_eq!(
             work.materializer_roots, ALIAS_FRONTIERS,
             "each transparent frontier must materialize exactly once"

@@ -32,8 +32,8 @@ pub(super) fn check(subject: &Subject) -> Result {
     for (name, old, new, failure) in [
         (
             "no_arity_consumption",
-            "variable.arity.saturating_sub(args.len())",
-            "variable.arity",
+            "arity.saturating_sub(args.len())",
+            "arity",
             "postcondition not satisfied",
         ),
         (

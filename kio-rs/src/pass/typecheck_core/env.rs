@@ -765,24 +765,28 @@ where
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static NOMINAL_PROVIDER_ITEM_VISITS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_nominal_provider_item_visit() {
     NOMINAL_PROVIDER_ITEM_VISITS.with(|visits| visits.set(visits.get() + 1));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_nominal_provider_item_visits() {
     NOMINAL_PROVIDER_ITEM_VISITS.with(|visits| visits.set(0));
     crate::pass::resolve::reset_nominal_provider_work();
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn nominal_provider_item_visits() -> usize {
     let direct = NOMINAL_PROVIDER_ITEM_VISITS.with(std::cell::Cell::get);
     let provider = crate::pass::resolve::nominal_provider_work();
@@ -825,7 +829,8 @@ pub fn populate_cross_module_imports<'m, P>(
                         continue;
                     };
                     let local = item.as_local_name().expect("named import has a local name");
-                    #[cfg(all(test, feature = "surface"))]
+                    #[cfg(test)]
+                    #[cfg(feature = "surface")]
                     record_nominal_provider_item_visit();
                     if let Some(declaration) = target
                         .scope
@@ -905,7 +910,8 @@ impl fmt::Debug for TypeBinderId {
 }
 
 impl TypeBinderId {
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) const fn for_test(value: u64) -> Self {
         Self(value)
     }
@@ -1007,7 +1013,8 @@ pub struct RetainedLocalType {
     ty: super::ScopedType,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RetainedLocalWork {
     pub allocations: usize,
@@ -1018,7 +1025,8 @@ pub(crate) struct RetainedLocalWork {
     pub proof_slots: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static RETAINED_LOCAL_WORK: std::cell::Cell<RetainedLocalWork> = const {
         std::cell::Cell::new(RetainedLocalWork {
@@ -1027,17 +1035,20 @@ thread_local! {
     };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_retained_local_work() {
     RETAINED_LOCAL_WORK.with(|work| work.set(RetainedLocalWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn retained_local_work() -> RetainedLocalWork {
     RETAINED_LOCAL_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_retained_local_work(update: impl FnOnce(&mut RetainedLocalWork)) {
     RETAINED_LOCAL_WORK.with(|work| {
         let mut value = work.get();
@@ -1232,12 +1243,14 @@ where
         context_id
     }
 
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) fn has_context_id(&self) -> bool {
         self.context_id.get().is_some()
     }
 
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) fn planning_state_fingerprint(&self) -> (bool, u64, usize, usize) {
         (
             self.context_id.get().is_some(),
@@ -1762,7 +1775,8 @@ where
         name: &str,
     ) -> Option<(usize, super::InternedType<P>, Option<Span>)> {
         for (index, l) in self.locals.iter().enumerate().rev() {
-            #[cfg(all(test, feature = "surface"))]
+            #[cfg(test)]
+            #[cfg(feature = "surface")]
             record_retained_local_work(|work| work.lookup_entries += 1);
             match l {
                 Local::Value {
@@ -1895,15 +1909,10 @@ where
             .rev()
             .any(|(bound, _, _)| bound == name)
     }
-
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-        for (name, _, _) in self.in_scope_type_param_bindings() {
-            visit(name);
-        }
-    }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 mod tests {
     use super::*;
     use crate::ast::Lowered;

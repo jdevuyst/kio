@@ -254,7 +254,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 ///   needn't ship the buffer in the save event.
 /// - `hoverProvider = true` — respond to `textDocument/hover` with
 ///   declaration docs, builtin docs, or the synthesized type at the cursor.
-/// - `signatureHelpProvider = { triggerCharacters: ["(", ","] }` —
+/// - `signatureHelpProvider = { triggerCharacters: ["(", ",", "{"] }` —
 ///   respond to `textDocument/signatureHelp` with direct-path callee
 ///   signatures from the latest typed snapshot.
 /// - `definitionProvider = true` — respond to `textDocument/definition`

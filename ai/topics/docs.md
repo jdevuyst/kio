@@ -57,6 +57,13 @@ alone does not make a glossary route unnecessary. Also flag redundant entries,
 generic prerequisite material and peripheral implementation detail. Do not
 require an entry per heading or maintain a separate term registry.
 
+Explain Kio in terms of code the reader can write. For example, show
+what `[*F]` accepts and how `F[A]` uses it. Keep formal kind notation in
+the specifications. Elsewhere it can accompany a self-contained
+explanation as a side note. A diagnostic should make sense without
+learning a second notation. Name the relevant declaration or parameter
+when known and explain the difference that matters at the reported site.
+
 Use *macro* for a library-defined `macro` construct and *type-driven macro*
 when explaining its distinctive checked-code construction. Keep this distinct
 from elaboration (the compiler's surface-to-core translation) and normalization

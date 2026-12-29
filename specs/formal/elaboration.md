@@ -5,7 +5,7 @@ Companion to the prose page [`../language.md`](../language.md) § Type system. T
 The elaborator is the **surface-to-core boundary**. Its contract:
 
 - **Input** — a resolved `Lowered` Kio module. Earlier passes have folded operators, removed tuple, placeholder-lambda, and recursive-call sugar, and normalized nominal declarations. Generic block calls project neutral blocks according to the resolved macro descriptors, after written UFCS receiver insertion. Forms that need typing information remain.
-- **Output** — a checked `Lowered` tree plus boundary-local completion records. The Lowered → Prime substitute pass consumes those records to materialize inferred annotations and arguments, normalize UFCS calls, and replace every type-directed surface form. The assembled Kio'-shaped package is then checked by the standalone Prime checker; no side channel crosses that boundary.
+- **Output** — a checked `Lowered` tree plus boundary-local completion records. The Lowered → Prime substitute pass consumes those records to materialize inferred annotations and arguments and replace every type-directed surface form. The assembled Kio'-shaped package is then checked by the standalone Prime checker; no side channel crosses that boundary.
 - **Discipline** — bidirectional type inference for arbitrary-rank types, following Peyton Jones, Vytiniotis, Weirich, and Shields (2007), *Practical type inference for arbitrary-rank types* (henceforth **PJ-V-W-S**). Source-bounded exact type-argument inference; shallow skolemization; no let-generalization; no backward type flow across a `let` or expression-statement prefix; no expression-level `e : T` annotations.
 - **Decidability** — every quantifier the program needs is written somewhere in the source (signature, type-argument slot, declaration header), so rank-N inference is decidable. See § 10.
 - **One-shot local discipline** — elaboration is syntax-directed. Each
@@ -173,12 +173,12 @@ application-local type goal is open, first-order unification also records its
 required explicit kind and rejects an incompatible solution. This is kind
 checking, not kind inference or higher-order kind solving. It verifies:
 
-1. **Application is kind-consistent.** Every type application consumes one arrow per supplied argument. A head of kind `*→…→*` with `n` arrows applied to `k ≤ n` arguments has kind `*→…→*` with `n − k` arrows; a kind-`*` head applied to any argument, or an over-application (`k > n`), is a kind error. A newtype's kind is read from its declared parameter arity; a binder's kind is its star annotation (`[A]` ⇒ `*`, `[*F]` ⇒ `*→*`, …). A transparent alias reference instead supplies exactly the number of parameters declared by that alias: bare and undersaturated parametric aliases are ill-formed and cannot retain residual alias binders. This exact-arity restriction does not by itself determine the reference's resulting kind. See [`grammar.md` § Kind grammar](../grammar.md#kind-grammar).
+1. **Application is kind-consistent.** Every type application consumes one arrow per supplied argument. A head of kind `*→…→*` with `n` arrows applied to `k ≤ n` arguments has kind `*→…→*` with `n − k` arrows; a kind-`*` head applied to any argument, or an over-application (`k > n`), is a kind error. Each newtype parameter contributes its declared kind to the signature, in order. Given declarations `Box[A]` and `Functor[*F]`, `Box` accepts an ordinary type and `Functor` accepts a constructor of kind `*→*`. The signature `(*→*)→*` describes `Functor`. A binder’s own kind follows from its stars (`[A]` ⇒ `*`, `[*F]` ⇒ `*→*`, …). A transparent alias reference instead supplies exactly the number of parameters declared by that alias: bare and undersaturated parametric aliases are ill-formed and cannot retain residual alias binders. This exact-arity restriction does not by itself determine the reference's resulting kind. See [`grammar.md` § Kind grammar](../grammar.md#kind-grammar).
 2. **A complete polymorphic function scheme has kind `*`.** Structurally, one or more `Forall` layers ending in a `Function` form a complete scheme, even when a binder is higher-kinded. The complete scheme may occur in any value-type position, and unfolding a transparent alias does not change its classification. A higher-kinded `Forall` that does not ultimately reach a function is incomplete and is rejected; newtype existential binders remain kind `*`. The rule is identical for Kio and Kio' and depends only on explicit binder kinds and the written type tree, never on a declaration name or producer provenance.
 
-Because the kind language is closed (no kind variables or higher-order kinds),
-each structural validation and each goal-kind comparison is total and
-decidable. Neither route invents a binder kind or reruns a source typing
+Written binder annotations have no kind variables or higher-order kinds.
+Declaration signatures are finite trees of those annotations. Structural
+validation and comparison of goal kinds are therefore total and decidable. Neither route invents a binder kind or reruns a source typing
 derivation. See [`prime.md` § Higher-kinded types](../prime.md#higher-kinded-types)
 for the language-level statement.
 
@@ -714,6 +714,8 @@ lexical ownership to an earlier same-module macro or an explicit `macro name`
 import selector. Transparent grouping preserves that ownership; a nearer value
 binder shadows it. Neither a bare macro value nor qualified invocation is
 admitted. The declaration supplies a call type and names the code that implements it.
+Operator folding has already turned each `op_macro` application into an ordinary
+macro call with the selected declaration as its head.
 
 The maximal written application chain rooted at that direct macro head is one
 public inference/admission unit, including through transparent grouping.
@@ -769,8 +771,8 @@ Evaluation proceeds as follows:
    private, and any implementation may call private helpers in its own module.
    A target declared in another module must satisfy ordinary visibility for its
    written import into the defining module, but need not meet the macro's
-   outward visibility. Callers import the macro, not its compile-time
-   implementation details. Local annotations and implementation ABI types use
+   outward visibility. Callers need no import of the compile-time
+   implementation. Local annotations and implementation ABI types use
    ordinary type well-formedness; named types in the macro's call
    signature obey the declaration-visibility floor.
 4. Close every dependency according to the declaration's implementation mode.
@@ -1240,7 +1242,7 @@ for syntax and diagnostic categories.
 
 ### 7.7. Bottom and `__absurd__`
 
-The bottom type `!` has no introduction form in Kio surface (see [`language.md`](../language.md) § Anonymous sum and product types). It enters a program only via a host function's return-type annotation or via `__absurd__`. The `__absurd__` intrinsic's scheme `∀α. (!) → α` is in the named-callable registry; E-App handles the call.
+The bottom type `!` has no introduction form in Kio surface (see [`language.md`](../language.md) § Anonymous sum and product types). An expression can still have type `!`. For example, in a context containing `x : !`, the elimination `__absurd__[A](x)` has type `A`. The `__absurd__` intrinsic's scheme `∀α. (!) → α` is in the named-callable registry; E-App handles the call.
 
 ## 8. Kio-info-erasure property
 
@@ -1254,10 +1256,11 @@ The bottom type `!` has no introduction form in Kio surface (see [`language.md`]
 
 **No block call, trailing descriptor, neutral block, projection metadata,
 UFCS node, surface tuple, or user-macro node** survives into Kio'.
-Type-directed forms and UFCS record a Kio'-shaped elaboration or normalized
-call for substitution at the Lowered → Prime boundary. Purely syntactic
-forms such as tuple sugar are rewritten earlier. Elaboration-bearing variants
-become statically uninhabited after substitution — see [`prime.md`](prime.md)
+UFCS inserts each receiver into its argument group before desugaring
+(§ 5.2). Desugaring then removes tuple syntax. Type-directed
+forms record a Kio'-shaped elaboration for substitution at the Lowered →
+Prime boundary. Elaboration-bearing variants become statically uninhabited
+after substitution — see [`prime.md`](prime.md)
 for the phase-typed AST discipline.
 
 The `pure` marker on an ordinary top-level `fn` is Kio' syntax rather than a surface-only macro form, so it remains on the assembled package for standalone validation. Macro declarations, their ordinary-or-fills implementation mode, implementation-path selection, `__Comptime__`, `__Fill_ctx__`, provisional recipes, fill transcripts, and the compile-time primitive environment do not remain in that package. An implementation or helper remains an ordinary function declaration; before the persistent Kio' boundary, a body gated by a direct `__Comptime__` proof parameter in any value-parameter position is replaced with an ordinary `__absurd__` body and compile-time-only types are erased. `__Fill_ctx__` is never an alternate erasure receiver.
@@ -1368,7 +1371,7 @@ the combined implementation is asserted here.
 
 The following concerns are deliberately not formalized on this page; the prose specs are the contract.
 
-- **Early surface forms.** Tuple-literal expansion, `.stem. { ... }` placeholder lambda expansion, and the existential-opening `let` sugar happen before the elaborator sees the AST. Dot-splice normalization is type-directed and happens during typing, because the receiver can only be inserted after the callee's type/value slots are known. The grammar in [`grammar.md`](../grammar.md) pins each surface shape.
+- **Early surface forms.** Tuple-literal expansion, `.stem. { ... }` placeholder lambda expansion, and the existential-opening `let` sugar happen before the elaborator sees the AST. A dot-splice places the receiver in the argument group selected by the syntax (§ 5.2). Typing then checks the resulting call. The grammar in [`grammar.md`](../grammar.md) pins each surface shape.
 - **Order-sensitive visibility and the module-level import graph.** Top-level declaration ordering rules, `import` imports, and the cycle-prevention property of the module graph belong to the module system. The elaborator assumes a well-formed module context; the rules for constructing that context live in [`language.md`](../language.md) § Module system and [`prime.md`](prime.md) § 2.7.
 - **Surface naming and resolution.** The name-resolution rules (single-segment paths vs. qualified `m.f` paths vs. type-member `T.f` paths and the value/type namespace split) belong to the front-end. Once resolved, the elaborator sees a registry entry by name — the namespace and path-resolution details live in [`language.md`](../language.md) § Lexical structure and [`grammar.md`](../grammar.md).
 - **Macro call semantics.** A macro call is not an E-App registry side condition: § 7.4 resolves a user-defined macro declaration, uses its call type for ordinary per-call inference, evaluates the compile-time implementation, and records the returned Kio' tree. The rule sets, search disciplines, and soundness arguments of the reference coercion-macro libraries are library content of the POC they ship in (see [`../../docs/poc/macros.md`](../../docs/poc/macros.md) and [`../../docs/poc/optics.md`](../../docs/poc/optics.md)), not language meta-theory. This page commits only to the call-typing path and substitution contract; the open-world property of that resolution is in [`prime.md`](prime.md#7-open-world) § 7 Open-world.

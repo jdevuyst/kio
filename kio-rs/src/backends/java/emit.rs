@@ -3063,20 +3063,13 @@ fn render_nominal_constructor_marker(
         NominalKind::Newtype => shapes.live_root_type_parameters(),
         _ => &[],
     };
-    let kinds = parameters
-        .iter()
-        .map(|parameter| parameter.kind().clone())
-        .collect::<Vec<_>>();
     let qualified = format!("{}.{}", name.module_segments().join("/"), name.name());
-    let kind_list = kinds
+    let inputs = parameters
         .iter()
-        .map(ToString::to_string)
+        .map(|parameter| parameter.kind().to_string())
         .collect::<Vec<_>>()
-        .join(", ");
-    let note = format!(
-        "Exact constructor marker for `{qualified}` (arity {}; kinds: {kind_list}).",
-        kinds.len()
-    );
+        .join(", then ");
+    let note = format!("Identifies the Kio type constructor `{qualified}`, which takes {inputs}.");
     let mut docs = String::new();
     push_nominal_doc(&mut docs, doc, &note, origin, "");
     let path = shapes.names.path(name, kind);
@@ -4878,7 +4871,7 @@ v(2) {
         );
         assert!(
             emitted.shapes_java.contains(
-                "/** Exact constructor marker for `api.Token` (arity 1; kinds: *).\n     * @deprecated Retained only for source compatibility after removal at contract v2.\n     */\n    @java.lang.Deprecated\n    public interface Token {"
+                "/** Identifies the Kio type constructor `api.Token`, which takes an ordinary type.\n     * @deprecated Retained only for source compatibility after removal at contract v2.\n     */\n    @java.lang.Deprecated\n    public interface Token {"
             ),
             "{}",
             emitted.shapes_java
@@ -5513,6 +5506,16 @@ v(2) {
             "bridge { api; }",
         );
         let emitted = lower_package(&package, "pkg", None).expect("emit Java");
+        assert!(
+            emitted
+                .shapes_java
+                .contains("`api.Box`, which takes an ordinary type.")
+        );
+        assert!(
+            emitted.shapes_java.contains(
+                "`api.Functor`, which takes a type constructor taking one ordinary type."
+            )
+        );
         let functor = "Shapes.Apply1<Shapes.Api.Functor, Shapes.Api.Box>";
         assert!(
             emitted

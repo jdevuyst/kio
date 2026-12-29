@@ -1,13 +1,7 @@
 mod main;
 
-// Abstract higher-kinded application: a function generic over a
-// kind-`*→*` brand binder `[*F]` and a kind-`*` carrier `[A]`,
-// using the applied brand `F(A)` in type position. The typer
-// admits `F(A)` for a kind-`*→*` `F` — the kind discipline (no
-// inference, structural kind equality) is the sole gate. No brand
-// crossing happens here; the value flows through unchanged, which
-// is admissible for any abstract brand without a threaded instance.
+// A value of type `F[A]` can pass through unchanged for any `[*F]`.
 fn _id_app[*F][A](x: F[A]) -> F[A] { x }
 
-// Two applied-brand arguments compose: `pair` keeps the first.
+// The two arguments share a constructor but may use different element types.
 fn _first_app[*F][A][B](x: F[A], _y: F[B]) -> F[A] { x }

@@ -133,10 +133,7 @@ impl Prompt for KioPrompt {
         Cow::Borrowed("")
     }
 
-    /// The multiline continuation indicator. Single-line input never
-    /// reaches a continuation today (the validator reports every line
-    /// [`Complete`](reedline::ValidationResult::Complete)); the
-    /// conventional `... ` is in place for the multi-line session.
+    /// Shown on continuation lines while the user edits a multiline submission.
     fn render_prompt_multiline_indicator(&self) -> Cow<'_, str> {
         Cow::Borrowed("... ")
     }

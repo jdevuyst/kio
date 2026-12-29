@@ -54,9 +54,10 @@ or export the tree for browsing and searching with local tools. Run
   for tuples, nominal types, rows, branching, recursion, and imported macros;
   raw intrinsics belong in investigations of the explicit core.
 - Default to qualified imports (`import path/to/module as p;`) and calls
-  through the alias. Macros require explicit `macro name` selective imports;
-  operators also use explicit selectors, alongside
-  names intentionally forming the module's local vocabulary. See
+  through the alias. To call an external macro by name, import it with a
+  `macro name` selector. To use a macro operator, select its `op_macro` pattern.
+  Use explicit selectors for other operators and names that belong in the
+  module's local vocabulary. See
   [the language tutorial](docs/tutorials/language.md) and
   [UFCS spelling choices](docs/guides/ufcs.md#choosing-a-spelling).
 - When calls nest deeply, consider a [chain](docs/guides/ufcs.md#choosing-a-spelling),

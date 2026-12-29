@@ -1,9 +1,6 @@
-Proof-of-concept higher-kinded types: two arity-1 newtypes
-(`Box`, `Identity`) and the full HKT vocabulary exercised
-against both — brand intrinsics, abstract `[F]` binders
-flowing through generic code, a first-class polymorphic monad
-dictionary at a newtype field, and `do`-block syntax over a
-projected dictionary's `bind`. The brand-generic `rebrand` and
-`pipeline` run against either brand without source changes.
-See `docs/guides/higher-kinded-types.md` for the
-matching guide.
+Run the same higher-kinded functions with Box and Identity.
+The rewrap function uses Pure and Extract to wrap a value after
+extracting it. The pipeline sequences two steps with the bind
+function from a Monad dictionary. The final call uses derive to
+select the Functor instance for Identity.
+See docs/poc/hkt.md for the walkthrough.

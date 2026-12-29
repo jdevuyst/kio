@@ -650,7 +650,8 @@ impl CheckedTerm {
         Ok(Self::from_reflected_node(node, types.finish(result_ty)))
     }
 
-    #[cfg(all(feature = "surface", test))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) fn from_projected(
         construction: ProjectedTermConstruction,
         result_ty: EvalAstType,
@@ -860,7 +861,8 @@ pub(crate) fn replay_type_to_pre_prime(
     })
 }
 
-#[cfg(all(feature = "surface", test))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static RUNTIME_CALLBACK_ADAPTER_WORK: std::cell::Cell<(usize, usize, usize)> =
         const { std::cell::Cell::new((0, 0, 0)) };
@@ -873,7 +875,8 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(feature = "surface", test))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RuntimeCallbackAdapterTopologyWork {
     transport_visits: usize,
@@ -881,18 +884,21 @@ struct RuntimeCallbackAdapterTopologyWork {
     pair_nodes_allocated: usize,
 }
 
-#[cfg(all(feature = "surface", test))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_runtime_callback_adapter_work() {
     RUNTIME_CALLBACK_ADAPTER_WORK.with(|work| work.set((0, 0, 0)));
     RUNTIME_CALLBACK_ADAPTER_TOPOLOGY_WORK.with(|work| work.set(Default::default()));
 }
 
-#[cfg(all(feature = "surface", test))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn runtime_callback_adapter_work() -> (usize, usize, usize) {
     RUNTIME_CALLBACK_ADAPTER_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(feature = "surface", test))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn runtime_callback_adapter_topology_work() -> RuntimeCallbackAdapterTopologyWork {
     RUNTIME_CALLBACK_ADAPTER_TOPOLOGY_WORK.with(std::cell::Cell::get)
 }
@@ -2436,7 +2442,7 @@ pub enum Value {
     Bool(bool),
     /// An integer literal kept as a `(digits, annotation)` atom — the
     /// optional annotation is the host-type name of an explicit
-    /// `(Type)` call form, `None` for a bare literal. Not evaluated
+    /// `[Type]` annotation, `None` for a bare literal. Not evaluated
     /// arithmetically (host).
     IntAtom(String, Option<String>),
     /// A float literal, kept as `(digits, annotation)` — see
@@ -2838,7 +2844,8 @@ fn structural_recur_data_public_eq(left: &Value, right: &Value) -> Option<bool> 
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn fresh_fills_capability_values() -> (Value, Value) {
     let (proof, context) = crate::pass::typecheck_core::apply::fills::fresh_capabilities();
     fills_capability_values(proof, context)
@@ -2995,6 +3002,8 @@ impl SharedEvalFunctionCache {
     }
 }
 
+/// Share within one package revision. A structural view can contain
+/// children expanded using that revision's type aliases.
 #[derive(Debug, Clone, Default)]
 pub struct SharedTypeViewCache {
     inner: Arc<Mutex<HashMap<TypeViewCacheKey, Option<Value>>>>,
@@ -7359,13 +7368,6 @@ fn type_equiv_without_aliases(left: &Type<EvalPhase>, right: &Type<EvalPhase>) -
     type_equiv(left, right, &ctx)
 }
 
-fn type_arity_of_type(ty: &Type<EvalPhase>, ctx: &EvalCtx<'_>) -> usize {
-    match unfold_canonical_refl_type(ty, ctx) {
-        Type::Forall { param, .. } => param.effective_kind().arity(),
-        _ => 0,
-    }
-}
-
 #[cfg(test)]
 fn right_fold_product_type(types: &[Type<EvalPhase>]) -> Type<EvalPhase> {
     match types {
@@ -7738,6 +7740,11 @@ fn type_view_value(ty: &Type<EvalPhase>, ctx: &EvalCtx<'_>) -> Option<Value> {
 }
 
 fn reflected_type_view_value(ty: &ReflectedType, ctx: &EvalCtx<'_>) -> Option<Value> {
+    // The shared key records the type and its binders, but a path's
+    // declaration (including its parameter kinds) belongs to this context.
+    if matches!(ty.as_type(), Type::Path { .. }) {
+        return type_view_value_uncached(ty, ctx);
+    }
     let mut budget = EXACT_CALL_MEMO_RESULT_BUDGET;
     let key = reflection_bindings::ReflectedSnapshotKey::new(ty, &mut budget)
         .map(|ty| TypeViewCacheKey { ty });
@@ -7767,13 +7774,27 @@ fn reflected_type_view_value(ty: &ReflectedType, ctx: &EvalCtx<'_>) -> Option<Va
 
 fn reflected_type_arity(ty: &ReflectedType, ctx: &EvalCtx<'_>) -> usize {
     let ty = unfold_reflected_carrier(ty, ctx);
-    if let Type::Path { segments, args, .. } = ty.as_type()
+    reflected_head_arity(ty.as_type(), |name| {
+        ty.environment.get(name).map(|v| v.arity)
+    })
+}
+
+/// Both evaluators supply an unfolded, known head and its own lexical scope.
+/// A variable handle keeps its full arity even after application.
+pub(crate) fn reflected_head_arity(
+    ty: &Type<impl crate::ast::Phase>,
+    binding: impl FnOnce(&str) -> Option<usize>,
+) -> usize {
+    if let Type::Path { segments, args, .. } = ty
         && let [head] = segments.as_slice()
-        && let Some(variable) = ty.environment.get(head.as_str())
+        && let Some(arity) = binding(head.as_str())
     {
-        return variable.arity.saturating_sub(args.len());
+        return arity.saturating_sub(args.len());
     }
-    type_arity_of_type(ty.as_type(), ctx)
+    match ty {
+        Type::Forall { param, .. } => parameter_arity(param),
+        _ => 0,
+    }
 }
 
 fn type_view_value_uncached(ty: &ReflectedType, ctx: &EvalCtx<'_>) -> Option<Value> {
@@ -7810,24 +7831,13 @@ fn type_view_value_uncached(ty: &ReflectedType, ctx: &EvalCtx<'_>) -> Option<Val
                 ),
             )
         }
-        Type::Path { segments, args, .. } => {
+        Type::Path { segments, .. } => {
             if let [head] = segments.as_slice()
                 && let Some(variable) = ty.environment.get(head.as_str())
             {
                 value_sum_inject(6, 8, Value::ReflTypeVar(variable.clone()))
             } else {
-                value_sum_inject(
-                    7,
-                    8,
-                    Value::ReflTypeName {
-                        segments: segments.iter().map(|s| s.name.clone()).collect(),
-                        param_arities: (0..args.len())
-                            .map(|index| {
-                                reflected_type_arity(&ty.child(TypeChild::Argument(index)), ctx)
-                            })
-                            .collect(),
-                    },
-                )
+                reflected_name_view(segments, ctx)?
             }
         }
         Type::Infer { .. } => return None,
@@ -7835,12 +7845,29 @@ fn type_view_value_uncached(ty: &ReflectedType, ctx: &EvalCtx<'_>) -> Option<Val
     })
 }
 
+/// The name describes the whole declaration, including parameters for
+/// which the caller has not supplied an argument. Both paths have already
+/// distinguished lexical variables from names.
+fn reflected_name_view(segments: &[PathSegment], ctx: &EvalCtx<'_>) -> Option<Value> {
+    let head = ReflectedHeads::new(ctx, &ReflectionEnvironment::default()).get(segments)?;
+    let param_arities = (0..head.arity()).map(|i| head.domain_arity(i)).collect();
+    Some(value_sum_inject(
+        7,
+        8,
+        Value::ReflTypeName {
+            segments: segments.iter().map(|s| s.name.clone()).collect(),
+            param_arities,
+        },
+    ))
+}
+
 #[cfg(feature = "surface")]
 fn projected_type_view_value(
     view: crate::pass::typecheck_core::apply::fills::ProjectedTypeView,
-) -> Value {
+    ctx: &EvalCtx<'_>,
+) -> Option<Value> {
     use crate::pass::typecheck_core::apply::fills::ProjectedTypeView;
-    match view {
+    Some(match view {
         ProjectedTypeView::Unit => value_sum_inject(0, 8, Value::Unit),
         ProjectedTypeView::Bottom => value_sum_inject(1, 8, Value::Unit),
         ProjectedTypeView::Product { left, right } => value_sum_inject(
@@ -7874,18 +7901,8 @@ fn projected_type_view_value(
         ProjectedTypeView::TypeVar(variable) => {
             value_sum_inject(6, 8, Value::ReflTypeVar(variable))
         }
-        ProjectedTypeView::TypeName {
-            segments,
-            param_arities,
-        } => value_sum_inject(
-            7,
-            8,
-            Value::ReflTypeName {
-                segments,
-                param_arities,
-            },
-        ),
-    }
+        ProjectedTypeView::TypeName(segments) => reflected_name_view(&segments, ctx)?,
+    })
 }
 
 #[cfg(feature = "surface")]
@@ -8954,7 +8971,7 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                                     proof, &ty,
                                 )
                                 .ok()?;
-                            return Some(projected_type_view_value(view));
+                            return projected_type_view_value(view, ctx);
                         }
                         (ComptimeBuiltin::TypeIsProductRoot, [ty])
                         | (ComptimeBuiltin::TypeIsSumRoot, [ty]) => {
@@ -9937,7 +9954,7 @@ fn eval_param_locals(params: &[EvalParam], groups: &[EvalParamGroup]) -> Vec<Eva
     locals
 }
 
-/// The canonical host-type path of a literal's optional `(Type)` annotation,
+/// The canonical host-type path of a literal's optional `[Type]` annotation,
 /// for the literal atom's identity. A bare literal — or an annotation with
 /// type arguments — yields `None`.
 fn literal_annotation_name<P: crate::ast::Phase>(annotation: Option<&Type<P>>) -> Option<String> {
@@ -20327,6 +20344,36 @@ mod tests {
     }
 
     #[test]
+    fn projected_arity_uses_the_opened_binder_without_reading_opaque_arguments() {
+        use crate::pass::typecheck_core::apply::fills::{
+            ProjectedTypeView, projected_type_view, projected_type_with_proof_for_fuel_test,
+        };
+        let goal = Type::<crate::ast::Lowered>::Goal {
+            goal: crate::ast::TypeGoalRef::for_test(701, 0, 0),
+            args: vec![],
+            meta: crate::ast::Meta::new(zero_span()),
+            ext: (),
+        };
+        let (other, unknown) = projected_type_with_proof_for_fuel_test(goal.clone(), goal.clone());
+        assert_eq!(unknown.observed_outer_arity(&other), None);
+        let scheme = prefix_test_type(&[("F", 2)], type_path("F"));
+        let mut open = crate::ast::convert_type::<EvalPhase, crate::ast::Lowered>(&scheme);
+        let Type::Forall { body, .. } = &mut open else {
+            unreachable!()
+        };
+        **body = Type::synth_path(vec!["F".into()], vec![goal], zero_span());
+        let (proof, root) = projected_type_with_proof_for_fuel_test(open.clone(), open);
+        let ProjectedTypeView::Forall { body, variable, .. } =
+            projected_type_view(&proof, &root).unwrap()
+        else {
+            panic!("expected a binder")
+        };
+        assert_eq!(variable.arity(), 2);
+        assert_eq!(body.observed_outer_arity(&proof), Some(1));
+        assert_eq!(body.observed_outer_arity(&other), None);
+    }
+
+    #[test]
     fn projected_forall_prefix_fold_preserves_open_remainder_and_binders() {
         use crate::pass::typecheck_core::apply::fills::{
             ProjectedTypeView, projected_type_transport_matches_for_test, projected_type_view,
@@ -21265,8 +21312,19 @@ mod tests {
             &ctx,
         );
         assert!(
-            matches!(term_type_app, Value::CheckedTerm(_)),
+            matches!(&term_type_app, Value::CheckedTerm(term) if matches!(term.ty(), Type::Unit { .. })),
             "{term_type_app:?}"
+        );
+        let extra = apply(
+            Value::Primitive(ComptimeBuiltin::TermTypeApp),
+            vec![term_type_app, refl_type_value(unit())],
+            &ctx,
+        );
+        assert!(
+            matches!(&extra, Value::Stuck(callee, args)
+                if matches!(&**callee, Value::Primitive(ComptimeBuiltin::TermTypeApp))
+                    && args.len() == 2),
+            "applying a second type argument to the monomorphic result must stay stuck: {extra:?}"
         );
 
         // The logical product domain is supplied as one checked packet.
@@ -21350,6 +21408,97 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn reflected_names_keep_their_declared_parameters_across_applications() {
+        use crate::pass::typecheck_core::apply::fills::projected_type_with_proof_for_fuel_test;
+        let cache = SharedTypeViewCache::default();
+        let head = |owner: &str, args| {
+            Type::synth_path(vec![owner.into(), "Holder".into()], args, zero_span())
+        };
+        let bare = head("owner", vec![]);
+        let detached = EvalCtx::new().with_type_view_cache(cache.clone());
+        assert!(type_view_value(&bare, &detached).is_none());
+        for (signature, expected) in [("[*F][A]: F[A]", vec![1, 0]), ("[A]: A", vec![0])] {
+            let declaration =
+                format!("mod owner; pub type {{ Holder{signature} {{ pub mk; pub get }} }}");
+            let package = lowered_package(&[
+                ("owner.kio", &declaration),
+                (
+                    "other.kio",
+                    "mod other; pub host type Holder[A]; pub host type Box[T];",
+                ),
+            ]);
+            let other = &package.module("other").unwrap().module;
+            let ctx = EvalCtx::for_module(&package, other, "other")
+                .unwrap()
+                .with_type_view_cache(cache.clone());
+            let mut args = vec![];
+            for n in 0..=expected.len() {
+                let ty = head("owner", args.clone());
+                let lowered = crate::ast::convert_type::<EvalPhase, crate::ast::Lowered>(&ty);
+                let (proof, projected) =
+                    projected_type_with_proof_for_fuel_test(lowered.clone(), lowered);
+                let proof = Value::Data(EvalRef::new(DataValue::new_marked_comptime_proof(proof)));
+                let marked = apply(
+                    Value::Primitive(ComptimeBuiltin::TypeView),
+                    vec![proof, projected_value(projected)],
+                    &ctx,
+                );
+                for mut arm in [type_view_value(&ty, &ctx).unwrap(), marked] {
+                    for _ in 0..7 {
+                        arm = injection_payload(&arm, "__right__").unwrap().clone();
+                    }
+                    let Value::ReflTypeName {
+                        segments,
+                        param_arities,
+                    } = arm
+                    else {
+                        panic!("expected a reflected name")
+                    };
+                    assert_eq!(segments, ["owner", "Holder"]);
+                    assert_eq!(param_arities, expected);
+                }
+                if let Some(arity) = expected.get(n) {
+                    args.push(if *arity == 0 {
+                        Type::Unit { meta: zero_meta() }
+                    } else {
+                        Type::synth_path(vec!["other".into(), "Box".into()], vec![], zero_span())
+                    });
+                }
+            }
+            assert!(type_view_value(&bare, &detached).is_none());
+        }
+    }
+
+    #[test]
+    fn reflected_unary_constructors_must_accept_an_ordinary_type() {
+        let package = lowered_package(&[(
+            "owner.kio",
+            "mod owner; pub host type Box[A];
+             pub type { Cross[*F]: [A] F[A] -> F[A] { pub mk; pub get } }",
+        )]);
+        let owner = &package.module("owner").unwrap().module;
+        let ctx = EvalCtx::for_module(&package, owner, "owner").unwrap();
+        let param = TypeParam {
+            name: "F".into(),
+            kind: Some(Box::new(crate::ast::Kind::arrow_chain(1))),
+            span: zero_span(),
+            presentation: Default::default(),
+        };
+        let fits = |ty: &ReflectedType| reflected_argument_fits(&param, ty, &ctx);
+        let nominal = |name: &str| {
+            ReflectedType::new_trusted(Type::synth_path(
+                vec!["owner".into(), name.into()],
+                vec![],
+                zero_span(),
+            ))
+        };
+        assert!(fits(&nominal("Box")));
+        assert!(!fits(&nominal("Cross")));
+        assert!(fits(&ReflectedVariable::live("T".into(), 1).as_type()));
+        assert!(!fits(&ReflectedVariable::live("T".into(), 0).as_type()));
     }
 
     #[test]

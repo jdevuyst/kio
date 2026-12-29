@@ -6215,6 +6215,118 @@ fn ok() -> . { () }
     }
 
     #[test]
+    fn grouped_chains_keep_their_own_delimiters() {
+        for ty in [
+            "(&) -> D",
+            "(|) -> D",
+            "(A & (B & C)) -> D",
+            "A & ((B & C) -> D)",
+            "F[[X] X -> X] & B",
+            "A & ([X] X -> X)",
+            "A -> F[B & C]",
+            "A -> [X] X & X",
+        ] {
+            p(&format!("mod m; type P = {ty};"));
+        }
+        for ty in [
+            "& -> D",
+            "B & -> D",
+            "&& (B) && -> D",
+            "| -> D",
+            "B | -> D",
+            "|| (B) || -> D",
+            "A & F[B] -> C",
+            "F[A & (B) -> C]",
+            "A -> F[B] & C",
+            "A & B | C",
+            "(& A | C)",
+        ] {
+            p_err(&format!("mod m; type P = {ty};"));
+        }
+        p_err("mod m; fn x() { f[A & (B) -> C] }");
+    }
+
+    #[test]
+    fn arrow_result_diagnostic_includes_the_chain_separators() {
+        for result in ["& B", "(B) &", "| B", "(B) |", "B & C", "(B) | (C)"] {
+            let src = format!("mod m; type F = A -> {result};");
+            let err = parse(&src).unwrap_err();
+            let (span, message) = err.diag();
+            assert!(message.contains("right of `->`"));
+            assert_eq!(&src[span.start as usize..span.end as usize], result);
+        }
+    }
+
+    #[test]
+    fn compact_type_operand_groups_the_complete_function() {
+        for domain in ["B", "(B)", "(B & C)"] {
+            let src = format!("mod m; type R = {{ A: .; }} | {domain} -> D;");
+            let err = parse(&src).unwrap_err();
+            let (span, message) = err.diag();
+            assert!(
+                message.contains("complete function type"),
+                "{src}: {message}"
+            );
+            assert_eq!(&src[span.start as usize..span.end as usize], "->");
+            p(&format!("mod m; type R = {{ A: .; }} | ({domain} -> D);"));
+        }
+    }
+
+    #[test]
+    fn fused_arrow_diagnostic_ends_before_the_result() {
+        for first in ["A", "{ A: .; }"] {
+            let src = format!("mod m; type R = {first} | (B)->!;");
+            let err = parse(&src).unwrap_err();
+            let (span, _) = err.diag();
+            assert_eq!(&src[span.start as usize..span.end as usize], "->");
+        }
+    }
+
+    #[test]
+    fn opening_brace_ends_an_ordinary_type_chain() {
+        p("mod m; fn f() -> . & { () }");
+        p("mod m; fn f() -> & { () }");
+        p("mod m; fn f(x: !) -> ! | { x }");
+        p("mod m; type { T: . & { mk; get; }; }");
+        p("mod m; type Both = A & { B: .; };");
+    }
+
+    #[test]
+    fn a_generic_prefix_binds_its_entire_body_outside_a_chain() {
+        for op in ["&", "|"] {
+            for member in ["[X] X", "[X] X -> X", "[X] X | X"] {
+                for prefix in [op.to_owned(), format!("A {op}{op} // another member\n")] {
+                    let source = format!("mod m; type F = ({prefix} {member});");
+                    let message = p_err(&source);
+                    assert!(message.contains("parenthesize"), "{source}: {message}");
+                    p(&format!("mod m; type F = {prefix} ({member});"));
+                }
+            }
+            p(&format!("mod m; type F = [X] X {op} X;"));
+            p(&format!("mod m; type F = A -> [X] X {op} X;"));
+            p(&format!("mod m; type F = A {op} F[[X] X];"));
+        }
+    }
+
+    #[test]
+    fn grouping_a_domain_does_not_group_the_arrow_within_a_chain() {
+        for op in ["&", "|"] {
+            for domain in ["B", "(B)", "((B))", "(B & C)", "([X] X)"] {
+                for chain in [format!("A {op} {domain}"), format!("{op} {domain}")] {
+                    for bad in [format!("{chain} -> C"), format!("({chain} -> C)")] {
+                        let source = format!("mod m; type F = {bad};");
+                        let message = p_err(&source);
+                        assert!(message.contains("left of `->`"), "{source}: {message}");
+                    }
+                    p(&format!("mod m; type F = ({chain}) -> C;"));
+                }
+                p(&format!("mod m; type F = A {op} ({domain} -> C);"));
+                p(&format!("mod m; type F = {op} ({domain} -> C);"));
+            }
+        }
+    }
+
+    #[test]
     fn arrow_result_product_chain_requires_parentheses() {
         let m = p("mod x; type F = A -> (B & C);");
         if let Item::TypeAlias(t) = &m.items[0] {
@@ -11664,10 +11776,9 @@ v(1) { breaking { remove {  foo/bar.A;  } } }
 v(1) { nonbreaking { add { mod app { pub fn f() -> . { () } } } } }
 ";
         let msg = sig_err(src);
-        assert!(
-            msg.contains("body-less signature") && msg.contains("pub fn f(p) -> R;"),
-            "got: {msg}"
-        );
+        let example = "pub fn f() -> .;";
+        assert!(msg.contains(example), "got: {msg}");
+        sig(&src.replace("pub fn f() -> . { () }", example));
     }
 
     #[test]

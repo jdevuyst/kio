@@ -2191,7 +2191,7 @@ mod tests {
             span: Span,
             _scope: &RigidScope,
             _identity_canonical: bool,
-        ) -> Result<Kind, Error> {
+        ) -> Result<(Kind, &[crate::ast::TypeParam]), Error> {
             Err(Error::type_(
                 span,
                 "the publication work test admits only structural unit types",

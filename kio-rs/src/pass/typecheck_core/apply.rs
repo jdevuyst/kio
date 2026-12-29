@@ -32,7 +32,8 @@ use crate::span::Span;
 use super::HeaderRecording;
 use super::aliases::declared_requirement;
 use super::intern::{RequirementSlot, RequirementSource};
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 use super::type_contains_infer;
 use super::types::collect_free_type_vars;
 #[cfg(feature = "surface")]
@@ -56,7 +57,8 @@ mod frontier;
 #[cfg(feature = "surface")]
 pub(crate) mod fills;
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct OrdinaryPlanningWork {
     open_goal_calls: usize,
@@ -65,13 +67,15 @@ struct OrdinaryPlanningWork {
     rec_order_source_visits: usize,
     lambda_headers: usize,
     semantic_packet_decodes: usize,
-    semantic_successor_advances: usize,
+    callable_type_lookups: usize,
+    written_packet_checks: usize,
     max_driver_frames: usize,
     context_wakes: usize,
     paired_computed: PairedComputedWork,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PairedComputedWork {
     pub(crate) created: usize,
@@ -79,17 +83,20 @@ pub(crate) struct PairedComputedWork {
     pub(crate) callees_completed: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_paired_computed_work() {
     update_ordinary_planning_work(|work| work.paired_computed = PairedComputedWork::default());
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn paired_computed_work() -> PairedComputedWork {
     ordinary_planning_work().paired_computed
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static ORDINARY_PLANNING_WORK: std::cell::Cell<OrdinaryPlanningWork> =
         const { std::cell::Cell::new(OrdinaryPlanningWork {
@@ -99,39 +106,46 @@ thread_local! {
             rec_order_source_visits: 0,
             lambda_headers: 0,
             semantic_packet_decodes: 0,
-            semantic_successor_advances: 0,
+            callable_type_lookups: 0,
+            written_packet_checks: 0,
             max_driver_frames: 0,
             context_wakes: 0,
             paired_computed: PairedComputedWork { created: 0, applications_completed: 0, callees_completed: 0 },
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_ordinary_planning_work() {
     ORDINARY_PLANNING_WORK.with(|work| work.set(OrdinaryPlanningWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn ordinary_planning_work() -> OrdinaryPlanningWork {
     ORDINARY_PLANNING_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_context_wakes() {
     update_ordinary_planning_work(|work| work.context_wakes = 0);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn context_wakes() -> usize {
     ordinary_planning_work().context_wakes
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_context_wake() {
     update_ordinary_planning_work(|work| work.context_wakes += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RecOrderFunctionShellWork {
     reserved_input_goals: usize,
@@ -143,7 +157,8 @@ struct RecOrderFunctionShellWork {
     second_owner: Option<crate::ast::TypeGoalOwner>,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static REC_ORDER_FUNCTION_SHELL_WORK: std::cell::Cell<RecOrderFunctionShellWork> =
         const { std::cell::Cell::new(RecOrderFunctionShellWork {
@@ -157,17 +172,20 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_rec_order_function_shell_work() {
     REC_ORDER_FUNCTION_SHELL_WORK.with(|work| work.set(RecOrderFunctionShellWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn rec_order_function_shell_work() -> RecOrderFunctionShellWork {
     REC_ORDER_FUNCTION_SHELL_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn update_rec_order_function_shell_work(update: impl FnOnce(&mut RecOrderFunctionShellWork)) {
     REC_ORDER_FUNCTION_SHELL_WORK.with(|work| {
         let mut current = work.get();
@@ -176,7 +194,8 @@ fn update_rec_order_function_shell_work(update: impl FnOnce(&mut RecOrderFunctio
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TerminalPublicLayerWork {
     pub(crate) reserved_slots: usize,
@@ -191,7 +210,8 @@ pub(crate) struct TerminalPublicLayerWork {
     pub(crate) last_child: Option<crate::ast::TypeGoalOwner>,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static TERMINAL_PUBLIC_LAYER_WORK: std::cell::Cell<TerminalPublicLayerWork> =
         const { std::cell::Cell::new(TerminalPublicLayerWork {
@@ -208,17 +228,20 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_terminal_public_layer_work() {
     TERMINAL_PUBLIC_LAYER_WORK.with(|work| work.set(TerminalPublicLayerWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn terminal_public_layer_work() -> TerminalPublicLayerWork {
     TERMINAL_PUBLIC_LAYER_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn update_terminal_public_layer_work(update: impl FnOnce(&mut TerminalPublicLayerWork)) {
     TERMINAL_PUBLIC_LAYER_WORK.with(|work| {
         let mut current = work.get();
@@ -227,7 +250,8 @@ fn update_terminal_public_layer_work(update: impl FnOnce(&mut TerminalPublicLaye
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FinalMacroSuccessorWork {
     pub(crate) fixed_stage_continues: usize,
@@ -238,7 +262,8 @@ pub(crate) struct FinalMacroSuccessorWork {
     pub(crate) earlier_nonterminal_yields: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static FINAL_MACRO_SUCCESSOR_WORK: std::cell::Cell<FinalMacroSuccessorWork> =
         const { std::cell::Cell::new(FinalMacroSuccessorWork {
@@ -251,17 +276,20 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_final_macro_successor_work() {
     FINAL_MACRO_SUCCESSOR_WORK.with(|work| work.set(FinalMacroSuccessorWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn final_macro_successor_work() -> FinalMacroSuccessorWork {
     FINAL_MACRO_SUCCESSOR_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn update_final_macro_successor_work(update: impl FnOnce(&mut FinalMacroSuccessorWork)) {
     FINAL_MACRO_SUCCESSOR_WORK.with(|work| {
         let mut current = work.get();
@@ -270,7 +298,8 @@ fn update_final_macro_successor_work(update: impl FnOnce(&mut FinalMacroSuccesso
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct LambdaOwnerWork {
     logical_slices: usize,
@@ -280,7 +309,8 @@ struct LambdaOwnerWork {
     scope_submap_changed_pairs: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static LAMBDA_OWNER_WORK: std::cell::Cell<LambdaOwnerWork> =
         const { std::cell::Cell::new(LambdaOwnerWork {
@@ -292,17 +322,20 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_lambda_owner_work() {
     LAMBDA_OWNER_WORK.with(|work| work.set(LambdaOwnerWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn lambda_owner_work() -> LambdaOwnerWork {
     LAMBDA_OWNER_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_lambda_owner_work(
     logical_slices: usize,
     physical_owners: usize,
@@ -321,14 +354,16 @@ fn record_lambda_owner_work(
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RetainedLeafWork {
     equation_attempts: usize,
     publication_stages: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static RETAINED_LEAF_WORK: std::cell::Cell<RetainedLeafWork> =
         const { std::cell::Cell::new(RetainedLeafWork {
@@ -337,17 +372,20 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_retained_leaf_work() {
     RETAINED_LEAF_WORK.with(|work| work.set(RetainedLeafWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn retained_leaf_work() -> RetainedLeafWork {
     RETAINED_LEAF_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn update_ordinary_planning_work(update: impl FnOnce(&mut OrdinaryPlanningWork)) {
     ORDINARY_PLANNING_WORK.with(|work| {
         let mut current = work.get();
@@ -356,17 +394,20 @@ fn update_ordinary_planning_work(update: impl FnOnce(&mut OrdinaryPlanningWork))
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_open_goal_call() {
     update_ordinary_planning_work(|work| work.open_goal_calls += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_prepared_ordinary_value() {
     update_ordinary_planning_work(|work| work.prepared_values += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_staged_prepared_ordinary_value() {
     RETAINED_LEAF_WORK.with(|work| {
         let mut current = work.get();
@@ -375,7 +416,8 @@ fn record_staged_prepared_ordinary_value() {
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_retained_leaf_equation() {
     RETAINED_LEAF_WORK.with(|work| {
         let mut current = work.get();
@@ -384,33 +426,39 @@ fn record_retained_leaf_equation() {
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_expected_result_equation() {
     update_ordinary_planning_work(|work| work.expected_result_equations += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_lambda_header() {
     update_ordinary_planning_work(|work| work.lambda_headers += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static REC_ORDER_SOURCE_SPANS: std::cell::RefCell<Option<Vec<Span>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_rec_order_source_spans() {
     REC_ORDER_SOURCE_SPANS.with(|spans| *spans.borrow_mut() = Some(Vec::new()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn take_rec_order_source_spans() -> Vec<Span> {
     REC_ORDER_SOURCE_SPANS.with(|spans| spans.borrow_mut().take().unwrap_or_default())
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn record_rec_order_source_span(span: Span) {
     REC_ORDER_SOURCE_SPANS.with(|spans| {
         if let Some(spans) = spans.borrow_mut().as_mut() {
@@ -419,22 +467,32 @@ pub(crate) fn record_rec_order_source_span(span: Span) {
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_rec_order_source_visit() {
     update_ordinary_planning_work(|work| work.rec_order_source_visits += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_semantic_packet_decode() {
     update_ordinary_planning_work(|work| work.semantic_packet_decodes += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
-fn record_semantic_successor_advance() {
-    update_ordinary_planning_work(|work| work.semantic_successor_advances += 1);
+#[cfg(test)]
+#[cfg(feature = "surface")]
+fn record_callable_type_lookup() {
+    update_ordinary_planning_work(|work| work.callable_type_lookups += 1);
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
+fn record_written_packet_check() {
+    update_ordinary_planning_work(|work| work.written_packet_checks += 1);
+}
+
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct DirectLambdaWork {
     evidence_sources: usize,
@@ -444,7 +502,8 @@ struct DirectLambdaWork {
     resume_entries: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static DIRECT_LAMBDA_WORK: std::cell::Cell<DirectLambdaWork> =
         const { std::cell::Cell::new(DirectLambdaWork {
@@ -458,23 +517,27 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_direct_lambda_work() {
     update_direct_lambda_work(|work| *work = DirectLambdaWork::default());
     IMMEDIATE_POST_BODY_EXPECTED_EQUATIONS.with(|attempts| attempts.set(0));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn direct_lambda_work() -> DirectLambdaWork {
     DIRECT_LAMBDA_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn immediate_post_body_expected_equations() -> usize {
     IMMEDIATE_POST_BODY_EXPECTED_EQUATIONS.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn update_direct_lambda_work(update: impl FnOnce(&mut DirectLambdaWork)) {
     DIRECT_LAMBDA_WORK.with(|work| {
         let mut current = work.get();
@@ -483,28 +546,32 @@ fn update_direct_lambda_work(update: impl FnOnce(&mut DirectLambdaWork)) {
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LambdaBodyEntry {
     pub(crate) span: Span,
     pub(crate) macro_executions: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static LAMBDA_BODY_ENTRIES:
         std::cell::RefCell<Option<(String, Vec<LambdaBodyEntry>)>> =
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_lambda_body_entries(module_path: &str) {
     LAMBDA_BODY_ENTRIES.with(|entries| {
         *entries.borrow_mut() = Some((module_path.to_owned(), Vec::new()));
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn take_lambda_body_entries() -> Vec<LambdaBodyEntry> {
     LAMBDA_BODY_ENTRIES.with(|entries| {
         entries
@@ -515,7 +582,8 @@ pub(crate) fn take_lambda_body_entries() -> Vec<LambdaBodyEntry> {
     })
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn record_lambda_body_entry(span: Span, tcx: &TypeCtx<'_, '_, crate::ast::Lowered>) {
     LAMBDA_BODY_ENTRIES.with(|entries| {
         let mut entries = entries.borrow_mut();
@@ -533,7 +601,8 @@ pub(crate) fn record_lambda_body_entry(span: Span, tcx: &TypeCtx<'_, '_, crate::
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PublicHeaderWork {
     pub(crate) pending_exports: usize,
@@ -542,7 +611,8 @@ pub(crate) struct PublicHeaderWork {
     pub(crate) unmarked_publications: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static PUBLIC_HEADER_WORK: std::cell::Cell<PublicHeaderWork> =
         const { std::cell::Cell::new(PublicHeaderWork {
@@ -553,17 +623,20 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_public_header_work() {
     PUBLIC_HEADER_WORK.with(|work| work.set(PublicHeaderWork::default()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn public_header_work() -> PublicHeaderWork {
     PUBLIC_HEADER_WORK.with(std::cell::Cell::get)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_public_header_work(update: impl FnOnce(&mut PublicHeaderWork)) {
     PUBLIC_HEADER_WORK.with(|work| {
         let mut value = work.get();
@@ -613,11 +686,8 @@ where
         }
     }
 
-    pub(crate) fn type_slot_candidate(self) -> bool {
-        match self {
-            Self::Type(_) => true,
-            Self::Value(_) => false,
-        }
+    fn is_type(self) -> bool {
+        matches!(self, Self::Type(_))
     }
 
     pub(crate) fn to_type_arg(self) -> Result<crate::ast::Type<P>, Error>
@@ -660,41 +730,24 @@ where
     })
 }
 
-fn call_arg_is_explicit_type_arg<P>(arg: CallArgRef<'_, P>) -> bool
-where
-    P: crate::ast::Phase,
-{
-    match arg {
-        CallArgRef::Type(_) => true,
-        CallArgRef::Value(_) => arg.type_slot_candidate(),
-    }
-}
-
 fn explicit_type_arg_prefix_len<P>(args: &[CallArgRef<'_, P>], binder_count: usize) -> usize
 where
     P: crate::ast::Phase,
 {
     args.iter()
-        .copied()
         .take(binder_count)
-        .take_while(|arg| call_arg_is_explicit_type_arg(*arg))
+        .take_while(|arg| arg.is_type())
         .count()
 }
 
 #[cfg(feature = "surface")]
-fn source_ends_written_value_packet<P>(
+fn source_ends_written_value_packet<P: crate::ast::Phase>(
     args: &[CallArgRef<'_, P>],
     source_index: usize,
-    has_later_type_binders: bool,
-) -> bool
-where
-    P: crate::ast::Phase,
-{
-    match args.get(source_index + 1).copied() {
-        None => true,
-        Some(CallArgRef::Type(_)) => true,
-        Some(argument) => has_later_type_binders && argument.type_slot_candidate(),
-    }
+) -> bool {
+    #[cfg(test)]
+    record_written_packet_check();
+    !matches!(args.get(source_index + 1), Some(CallArgRef::Value(_)))
 }
 
 #[cfg(feature = "surface")]
@@ -1189,15 +1242,9 @@ where
 
     #[cfg(feature = "surface")]
     fn from_type(ty: &InternedType<P>, tcx: &TypeCtx<'_, '_, P>) -> Option<Self> {
-        Self::from_type_in_scope(ty, tcx.in_scope_type_param_binders(), tcx)
-    }
-
-    #[cfg(feature = "surface")]
-    fn from_type_in_scope(
-        ty: &InternedType<P>,
-        protected_binders: std::collections::HashSet<String>,
-        tcx: &TypeCtx<'_, '_, P>,
-    ) -> Option<Self> {
+        #[cfg(test)]
+        record_callable_type_lookup();
+        let protected_binders = tcx.in_scope_type_param_binders();
         let written_param = directly_written_function_param(ty.as_type()).map(|param| {
             InternedType::fresh_with_identity(param.clone(), ty.identity_is_canonical())
                 .preserving_requirement_from(ty)
@@ -1333,7 +1380,8 @@ where
         call_span: Span,
         tcx: &TypeCtx<'m, '_, P>,
     ) -> Result<SelectedSemanticCall<P>, Error> {
-        #[cfg(all(test, feature = "surface"))]
+        #[cfg(test)]
+        #[cfg(feature = "surface")]
         record_semantic_packet_decode();
         let explicit_prefix = explicit_type_arg_prefix_len(args, self.binders.len());
         let required = self
@@ -1400,30 +1448,6 @@ where
             },
         })
     }
-
-    #[cfg(feature = "surface")]
-    fn successor(
-        &self,
-        selected: &SelectedSemanticCall<P>,
-        tcx: &TypeCtx<'_, '_, P>,
-    ) -> Option<Self> {
-        #[cfg(all(test, feature = "surface"))]
-        record_semantic_successor_advance();
-        Self::from_type_in_scope(&selected.result, self.protected_binders.clone(), tcx)
-    }
-}
-
-#[cfg(feature = "surface")]
-fn source_ends_semantic_packet<P: crate::ast::Phase>(
-    args: &[CallArgRef<'_, P>],
-    source_index: usize,
-    successor: Option<&SemanticCallCursor<P>>,
-) -> bool {
-    source_ends_written_value_packet(
-        args,
-        source_index,
-        successor.is_some_and(|successor| !successor.binders.is_empty()),
-    )
 }
 
 /// Synthesize the type of a `Call(callee, args)`. Synth the callee,
@@ -1712,7 +1736,6 @@ fn try_synth_immediate_fn_call_prime<'m>(
                     &pending_binders,
                     expected,
                     remaining,
-                    params.len(),
                     call_site,
                     &protected_binders,
                     tcx,
@@ -2384,7 +2407,8 @@ fn plan_mono_refs_with_context<'m, P>(
 where
     P: TyperPhase + crate::ast::Phase + Clone,
 {
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     if tcx.has_pending_rec_order() {
         record_completion_work(|work| work.generic_pending_entries += 1);
     }
@@ -2447,10 +2471,7 @@ where
         else {
             // Consume a written type prefix first. Its final substitution
             // may expose a callable type. Only a written value invokes it.
-            let types = args
-                .iter()
-                .take_while(|arg| arg.type_slot_candidate())
-                .count();
+            let types = args.iter().take_while(|arg| arg.is_type()).count();
             let reselect = types >= scheme_binders.len() && types < args.len();
             let ty = apply_polymorphic_non_function(
                 scheme_binders,
@@ -2637,7 +2658,7 @@ where
             &tcx.binder_alias_ctx(&scope),
             ty.identity_is_canonical(),
         );
-        if next.is_empty() || !args[consumed].type_slot_candidate() {
+        if next.is_empty() || !args[consumed].is_type() {
             return Err(Error::type_(
                 call_site.span,
                 "callee is a polymorphic non-function type; only type arguments are accepted here",
@@ -2743,10 +2764,12 @@ where
     }
     Err(Error::type_(
         raw.span(),
-        format!(
-            "type argument `{}` has kind `{actual_kind}`, but type parameter `{}` requires kind `{expected_kind}`",
-            display_type(raw),
-            binder.name
+        super::types::type_argument_mismatch(
+            None,
+            Some(binder),
+            &expected_kind,
+            &actual_kind,
+            &display_type(raw),
         ),
     ))
 }
@@ -3147,19 +3170,8 @@ struct OpenPathUnitPreflight<'m> {
 #[allow(clippy::large_enum_variant)] // keep the ordinary preflight plan inline without a per-call allocation
 enum OpenPathUnitPreflightDecision<'m> {
     Planned(OpenPathUnitPreflight<'m>),
-    NeedsDynamic,
-    StructuralDecline,
-    PolymorphicNonFunction,
+    Decline,
     NonCallable(Error),
-    Arity,
-}
-
-#[cfg(feature = "surface")]
-#[allow(clippy::large_enum_variant)] // keep the hot preflight result allocation-free
-enum PathUnitShapeDecision<'m> {
-    Planned(GoalCallShape<'m>),
-    StructuralDecline,
-    Arity,
 }
 
 /// One direct callee resolved exactly once before its inference delta opens.
@@ -3512,7 +3524,6 @@ struct ConnectedCallChain<'m> {
 #[cfg(feature = "surface")]
 enum ConnectedPlanOutcome {
     Decline { layer: usize },
-    NeedsDynamicSuccessor,
     NonCallable { layer: usize, error: Error },
 }
 
@@ -3829,16 +3840,12 @@ impl GoalCallShape<'_> {
 /// further narrow the admitted argument and binder shapes, but allocation,
 /// canonicalization, and publication begin only after this structural pass.
 #[cfg(feature = "surface")]
-#[allow(clippy::too_many_arguments)] // one structural preflight policy plus its call inputs
 fn preflight_goal_call<'m>(
     callee: &Synth<crate::ast::Lowered>,
     args: &[CallArgRef<'m, crate::ast::Lowered>],
     allow_value: impl Fn(&crate::ast::Expr<crate::ast::Lowered>) -> bool,
-    allow_structural_forall_param: bool,
-    allow_structural_forall_return: bool,
-    require_inferred_slot: bool,
     tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
-) -> Result<Option<(GoalCallShape<'m>, usize)>, Error> {
+) -> Result<Option<GoalCallShape<'m>>, Error> {
     if callee.specialization.is_some() {
         return Ok(None);
     }
@@ -3864,27 +3871,6 @@ fn preflight_goal_call<'m>(
     ) else {
         return Ok(None);
     };
-    let param = param_domain
-        .as_known()
-        .expect("the checked semantic domain is concrete");
-    let aliases = tcx.binder_alias_ctx(&cursor.protected_binders);
-    if (!allow_structural_forall_param
-        && contains_structural_forall_with_aliases(
-            param.as_type(),
-            &aliases,
-            cursor.identity_canonical,
-        ))
-        || (!allow_structural_forall_return
-            && contains_structural_forall_with_aliases(
-                cursor.result.as_type(),
-                &aliases,
-                cursor.identity_canonical,
-            ))
-    {
-        return Ok(None);
-    }
-
-    let value_slots = selected.width.structural;
     let explicit_prefix = selected.explicit_prefix;
     let (type_args, value_args) = args.split_at(explicit_prefix);
     if value_args
@@ -3903,11 +3889,6 @@ fn preflight_goal_call<'m>(
     {
         return Ok(None);
     }
-    let has_inferred_slot = cursor.binders.iter().enumerate().any(|(index, _)| {
-        type_args
-            .get(index)
-            .is_none_or(|arg| matches!(arg, CallArgRef::Type(crate::ast::Type::Infer { .. })))
-    });
     let shape_param = param_domain.clone();
     let shape_ret = cursor.result.clone_type();
     let result_requirement_source =
@@ -3915,52 +3896,35 @@ fn preflight_goal_call<'m>(
     let abi_arity = cursor.abi_arity();
     let identity_canonical = cursor.identity_canonical;
     let binders = cursor.binders;
-    Ok((!require_inferred_slot || has_inferred_slot).then(|| {
-        (
-            GoalCallShape {
-                binder_source: callee.ty.written_binder_source(),
-                specialization: callee.specialization.clone(),
-                binders,
-                param: shape_param,
-                ret: shape_ret,
-                result_requirement_source,
-                abi_arity,
-                has_value_layer: true,
-                #[cfg(feature = "lsp")]
-                presentation_has_value_layer: true,
-                type_args: type_args.to_vec(),
-                value_args: value_args.to_vec(),
-                explicit_prefix,
-                identity_canonical,
-                result_is_pre_residual: false,
-            },
-            value_slots,
-        )
+    Ok(Some(GoalCallShape {
+        binder_source: callee.ty.written_binder_source(),
+        specialization: callee.specialization.clone(),
+        binders,
+        param: shape_param,
+        ret: shape_ret,
+        result_requirement_source,
+        abi_arity,
+        has_value_layer: true,
+        #[cfg(feature = "lsp")]
+        presentation_has_value_layer: true,
+        type_args: type_args.to_vec(),
+        value_args: value_args.to_vec(),
+        explicit_prefix,
+        identity_canonical,
+        result_is_pre_residual: false,
     }))
 }
 
 #[cfg(feature = "surface")]
-fn preflight_path_unit_goal_call_decision<'m>(
+fn preflight_path_unit_goal_call<'m>(
     callee: &Synth<crate::ast::Lowered>,
     args: &[CallArgRef<'m, crate::ast::Lowered>],
-    require_inferred_slot: bool,
-    allow_rank_n_parameter: bool,
-    allow_returned_forall: bool,
     tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
-) -> Result<PathUnitShapeDecision<'m>, Error> {
+) -> Result<Option<GoalCallShape<'m>>, Error> {
     let effective_args = effective_rec_order_args(args, tcx);
     let args = effective_args.as_deref().unwrap_or(args);
-    let Some((shape, _value_slots)) = preflight_goal_call(
-        callee,
-        args,
-        simple_goal_value_source,
-        allow_rank_n_parameter,
-        allow_returned_forall,
-        require_inferred_slot,
-        tcx,
-    )?
-    else {
-        return Ok(PathUnitShapeDecision::StructuralDecline);
+    let Some(shape) = preflight_goal_call(callee, args, simple_goal_value_source, tcx)? else {
+        return Ok(None);
     };
     let mut protected_binders = tcx.in_scope_type_param_binders();
     protected_binders.extend(shape.binders.iter().map(|binder| binder.name.clone()));
@@ -3975,12 +3939,12 @@ fn preflight_path_unit_goal_call_decision<'m>(
         &tcx.binder_alias_ctx(&protected_binders),
     ) && !shape.value_args.is_empty()
     {
-        return Ok(PathUnitShapeDecision::Arity);
+        return Ok(None);
     }
     if shape.is_incomplete_explicit_type_prefix() {
-        return Ok(PathUnitShapeDecision::StructuralDecline);
+        return Ok(None);
     }
-    Ok(PathUnitShapeDecision::Planned(shape))
+    Ok(Some(shape))
 }
 
 #[cfg(feature = "surface")]
@@ -4562,9 +4526,7 @@ fn plan_incomplete_type_prefix_call<'m>(
     args: &[CallArgRef<'m, crate::ast::Lowered>],
     tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
 ) -> Result<Option<(GoalCallShape<'m>, usize)>, Error> {
-    let Some((mut shape, _)) =
-        preflight_goal_call(callee, args, |_| false, true, true, false, tcx)?
-    else {
+    let Some(mut shape) = preflight_goal_call(callee, args, |_| false, tcx)? else {
         return Ok(None);
     };
     if !shape.is_incomplete_explicit_type_prefix() {
@@ -4628,11 +4590,9 @@ fn preflight_open_path_unit_call<'m>(
     }
 
     match connected_callable_head(&callee.ty, tcx) {
-        ConnectedCallableHead::NeedsDynamic => {
-            return Ok(OpenPathUnitPreflightDecision::NeedsDynamic);
-        }
-        ConnectedCallableHead::UnsupportedPolymorphicValue(_) => {
-            return Ok(OpenPathUnitPreflightDecision::PolymorphicNonFunction);
+        ConnectedCallableHead::NeedsDynamic
+        | ConnectedCallableHead::UnsupportedPolymorphicValue(_) => {
+            return Ok(OpenPathUnitPreflightDecision::Decline);
         }
         ConnectedCallableHead::NonCallable => {
             return Ok(OpenPathUnitPreflightDecision::NonCallable(
@@ -4642,16 +4602,9 @@ fn preflight_open_path_unit_call<'m>(
         ConnectedCallableHead::Callable => {}
     }
 
-    let mut shape =
-        match preflight_path_unit_goal_call_decision(callee, args, false, true, true, tcx)? {
-            PathUnitShapeDecision::Planned(shape) => shape,
-            PathUnitShapeDecision::StructuralDecline => {
-                return Ok(OpenPathUnitPreflightDecision::StructuralDecline);
-            }
-            PathUnitShapeDecision::Arity => {
-                return Ok(OpenPathUnitPreflightDecision::Arity);
-            }
-        };
+    let Some(mut shape) = preflight_path_unit_goal_call(callee, args, tcx)? else {
+        return Ok(OpenPathUnitPreflightDecision::Decline);
+    };
     retain_complete_written_type_packet(&mut shape);
     Ok(OpenPathUnitPreflightDecision::Planned(
         OpenPathUnitPreflight {
@@ -4678,7 +4631,7 @@ fn reject_invalid_polymorphic_non_function_application<'m>(
     if args
         .iter()
         .take(head.binders.len())
-        .all(|arg| arg.type_slot_candidate())
+        .all(|arg| arg.is_type())
     {
         return Ok(());
     }
@@ -4904,15 +4857,12 @@ impl ImmediateLambdaCall<'_> {
     fn declared_value_transition(
         &self,
         remaining: &[CallArgRef<'_, crate::ast::Lowered>],
-        tcx: &TypeCtx<'_, '_, crate::ast::Lowered>,
     ) -> Option<DeclaredValueTransition> {
         let next = self.next_declared_layer()?;
-        let effective_remaining = effective_rec_order_args(remaining, tcx);
-        let remaining = effective_remaining.as_deref().unwrap_or(remaining);
         let partial = !remaining.is_empty()
             && remaining.len() < next.binders.len()
             && remaining.iter().all(|argument| {
-                argument.type_slot_candidate()
+                argument.is_type()
                     && !matches!(argument, CallArgRef::Type(crate::ast::Type::Infer { .. }))
             });
         (!remaining.is_empty() && !partial).then_some(DeclaredValueTransition {
@@ -5249,7 +5199,8 @@ impl ImmediateLambdaCall<'_> {
     }
 
     fn mark_observed(&mut self, evidence: &ImmediateEvidence) {
-        #[cfg(all(test, feature = "surface"))]
+        #[cfg(test)]
+        #[cfg(feature = "surface")]
         update_direct_lambda_work(|work| work.evidence_sources += 1);
         for goal in &evidence.goals {
             let index = *self
@@ -5281,7 +5232,8 @@ impl ImmediateLambdaCall<'_> {
                 .remaining_holes
                 .checked_sub(1)
                 .expect("an immediate lambda observed more holes than it allocated");
-            #[cfg(all(test, feature = "surface"))]
+            #[cfg(test)]
+            #[cfg(feature = "surface")]
             update_direct_lambda_work(|work| work.evidence_leaves += 1);
         }
     }
@@ -6324,16 +6276,19 @@ struct OrdinaryDriverPolicy {
     public_header_only: bool,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static NATIVE_DRIVER_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CALLBACK_DRIVER_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 struct NativeDriverEntry;
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 impl NativeDriverEntry {
     fn enter() -> Self {
         NATIVE_DRIVER_DEPTH.update(|depth| depth + 1);
@@ -6341,14 +6296,16 @@ impl NativeDriverEntry {
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 impl Drop for NativeDriverEntry {
     fn drop(&mut self) {
         NATIVE_DRIVER_DEPTH.update(|depth| depth - 1);
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn take_callback_driver_peak() -> usize {
     CALLBACK_DRIVER_PEAK.replace(0)
 }
@@ -6377,7 +6334,8 @@ enum CompletedInFrame {
     },
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static IMMEDIATE_SPINE_EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -6752,7 +6710,8 @@ impl RetainedCompletionWait {
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default)]
 struct CompletionWork {
     created: usize,
@@ -6783,17 +6742,20 @@ struct CompletionWork {
     producer_sweeps: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static COMPLETION_WORK: std::cell::RefCell<CompletionWork> = std::cell::RefCell::new(CompletionWork::default());
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn record_completion_work(update: impl FnOnce(&mut CompletionWork)) {
     COMPLETION_WORK.with(|work| update(&mut work.borrow_mut()));
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn reset_macro_completion_work() {
     record_completion_work(|work| {
         work.macro_waits_at_final = 0;
@@ -6801,7 +6763,8 @@ pub(crate) fn reset_macro_completion_work() {
     });
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn macro_completion_work() -> (usize, usize) {
     COMPLETION_WORK.with(|work| {
         let work = work.borrow();
@@ -6809,7 +6772,8 @@ pub(crate) fn macro_completion_work() -> (usize, usize) {
     })
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 impl Drop for RetainedCompletionWait {
     fn drop(&mut self) {
         record_completion_work(|work| work.live -= 1);
@@ -7013,7 +6977,8 @@ enum RecOrderFunctionShellState<'m> {
 
 #[cfg(all(feature = "surface", target_pointer_width = "64", not(test)))]
 const _: () = assert!(std::mem::size_of::<RecOrderContinuation<'static>>() == 336);
-#[cfg(all(feature = "surface", target_pointer_width = "64", test))]
+#[cfg(test)]
+#[cfg(all(feature = "surface", target_pointer_width = "64"))]
 const _: () = assert!(std::mem::size_of::<RecOrderContinuation<'static>>() == 352);
 
 #[cfg(feature = "surface")]
@@ -10512,23 +10477,12 @@ impl<'m> OrdinaryValueCursor<'m> {
             selecting.call.owner, goal_owner,
             "call-packet selection read constraints through another inference owner"
         );
-        let effective_candidates = effective_rec_order_args(&selecting.candidates, tcx);
-        let candidates = effective_candidates
-            .as_deref()
-            .unwrap_or(&selecting.candidates);
+        let candidates = &selecting.candidates;
+        let ends = source_ends_written_value_packet(candidates, selecting.next_candidate);
         if let Some(immediate) = selecting.call.immediate_lambda.as_ref()
             && immediate.may_flatten_into_next_declared_layer()
         {
-            let next = immediate
-                .next_declared_layer()
-                .expect("a declared-layer lookahead lost its next layer");
-            #[cfg(all(test, feature = "surface"))]
-            record_semantic_successor_advance();
-            if source_ends_written_value_packet(
-                candidates,
-                selecting.next_candidate,
-                !next.binders.is_empty(),
-            ) {
+            if ends {
                 return Ok(true);
             }
             let suffix = &candidates[selecting.next_candidate + 1..];
@@ -10554,35 +10508,19 @@ impl<'m> OrdinaryValueCursor<'m> {
             &aliases,
             result.identity_is_canonical(),
         );
-        let progressed_result = match head {
-            head @ crate::ast::Type::Forall { .. } => {
-                InternedType::fresh_with_identity(head, head_identity_canonical)
-            }
-            head @ crate::ast::Type::Goal { .. } => {
-                // A syntactically leading Forall is already decisive, even
-                // when its body retains other goals. Only a goal at the head
-                // needs the current delta: isolate that occurrence before
-                // zonking so no goal is re-scoped beneath a lexical Forall.
-                let (store, _owner, delta, _publication) = frontier.parts_mut();
-                let head = store.scoped_type(
-                    goal_owner,
-                    InternedType::fresh_with_identity(head, head_identity_canonical),
-                    call_site.span,
-                )?;
-                store
-                    .zonk_for_progress(delta, head, tcx)?
-                    .into_interned_type()
-            }
-            head => InternedType::fresh_with_identity(head, head_identity_canonical),
-        };
-        #[cfg(all(test, feature = "surface"))]
-        record_semantic_successor_advance();
-        let successor = SemanticCallCursor::from_type(&progressed_result, tcx);
-        Ok(source_ends_semantic_packet(
-            candidates,
-            selecting.next_candidate,
-            successor.as_ref(),
-        ))
+        if matches!(head, crate::ast::Type::Goal { .. }) {
+            // Check the head against the current delta before visiting the
+            // next operand. A failed substitution must still surface here.
+            // A goal nested under a forall needs its original lexical scope.
+            let (store, _owner, delta, _publication) = frontier.parts_mut();
+            let head = store.scoped_type(
+                goal_owner,
+                InternedType::fresh_with_identity(head, head_identity_canonical),
+                call_site.span,
+            )?;
+            store.zonk_for_progress(delta, head, tcx)?;
+        }
+        Ok(ends)
     }
 
     #[allow(clippy::too_many_arguments)] // transition owns the complete successor-call handoff
@@ -11254,7 +11192,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             .call
             .immediate_lambda
             .as_ref()
-            .and_then(|immediate| immediate.declared_value_transition(&remaining, tcx));
+            .and_then(|immediate| immediate.declared_value_transition(&remaining));
         if let Some(transition) = declared_transition {
             {
                 let (_store, _owner, publication) = frontier.publication_mut();
@@ -12149,7 +12087,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             .call
             .immediate_lambda
             .as_ref()
-            .and_then(|immediate| immediate.declared_value_transition(&remaining, tcx));
+            .and_then(|immediate| immediate.declared_value_transition(&remaining));
         let contextual_returned_forall_boundary = remaining
             .is_empty()
             .then_some(ContextualReturnedForallBoundary);
@@ -15387,7 +15325,8 @@ impl<'m> OrdinaryValueCursor<'m> {
         {
             unreachable!("a lifted deferred-tail lambda lost its reserved public header");
         }
-        #[cfg(all(test, feature = "surface"))]
+        #[cfg(test)]
+        #[cfg(feature = "surface")]
         record_lambda_body_entry(source.span(), tcx);
 
         let mark = tcx.save();
@@ -16131,24 +16070,6 @@ impl<'m> OrdinaryValueCursor<'m> {
                         layer,
                     }) => {
                         debug_assert!(layer < layers.len());
-                        let fallback =
-                            OrdinaryValueSeed::Recursive(OrdinaryRecursiveFamily::ComputedCall);
-                        let (reservation, (planned, reserved)) = frontier
-                            .reserve_ordinary_child_with(source.span(), tcx, |store, owner| {
-                                let planned = Self::plan(source, fallback, store, owner, tcx)?;
-                                let reserved = match annotation.take() {
-                                    Some((written, plan)) => {
-                                        Some(plan.reserve_for_owner(written, store, owner, tcx)?)
-                                    }
-                                    None => None,
-                                };
-                                Ok((planned, reserved))
-                            })?;
-                        (reservation, planned, reserved)
-                    }
-                    frontier::PlanningSelection::Unselected(
-                        ConnectedPlanOutcome::NeedsDynamicSuccessor,
-                    ) => {
                         let fallback =
                             OrdinaryValueSeed::Recursive(OrdinaryRecursiveFamily::ComputedCall);
                         let (reservation, (planned, reserved)) = frontier
@@ -18466,7 +18387,8 @@ impl<'m> OrdinaryValueCursor<'m> {
             actual.clone(),
             tcx.in_scope_type_param_presentation(),
         );
-        #[cfg(all(test, feature = "surface"))]
+        #[cfg(test)]
+        #[cfg(feature = "surface")]
         update_direct_lambda_work(|work| work.known_source_advances += 1);
         Ok(OrdinaryValueAdvance::Complete(CompletedInFrame::Value(
             actual, 0,
@@ -20855,7 +20777,8 @@ fn finish_immediate_lambda_body_advance<'m>(
                 declared_transition,
                 tcx,
             )?;
-            #[cfg(all(test, feature = "surface"))]
+            #[cfg(test)]
+            #[cfg(feature = "surface")]
             update_direct_lambda_work(|work| work.resume_entries += 1);
             Ok(true)
         }
@@ -20952,7 +20875,8 @@ fn advance_immediate_lambda_body_driver<'m>(
             frontier,
             tcx,
         )?;
-        #[cfg(all(test, feature = "surface"))]
+        #[cfg(test)]
+        #[cfg(feature = "surface")]
         update_direct_lambda_work(|work| work.body_entries += 1);
         immediate.body = ImmediateLambdaBodyState::Advancing(PlannedOrdinaryLambda {
             header,
@@ -21592,7 +21516,8 @@ fn advance_general_goal_call_driver_after_immediate<'m>(
         Some(EquationProgress::Initial)
     );
     if newly_initial {
-        #[cfg(all(test, feature = "surface"))]
+        #[cfg(test)]
+        #[cfg(feature = "surface")]
         if state.immediate_body_was_incomplete {
             IMMEDIATE_POST_BODY_EXPECTED_EQUATIONS
                 .with(|attempts| attempts.set(attempts.get() + 1));
@@ -21970,7 +21895,8 @@ pub(crate) fn run_general_ordinary_value<'m>(
     OrdinaryValueCursor::run_root(source, expected, tcx)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn run_general_ordinary_value_at_final_for_test<'m>(
     source: &'m crate::ast::Expr<crate::ast::Lowered>,
     expected: Option<&InternedType<crate::ast::Lowered>>,
@@ -21979,7 +21905,8 @@ pub(crate) fn run_general_ordinary_value_at_final_for_test<'m>(
     OrdinaryValueCursor::run_root_from_mode(source, expected, frontier::FrontierMode::Final, tcx)
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) fn run_general_ordinary_value_from_final_preflight_for_test<'m>(
     source: &'m crate::ast::Expr<crate::ast::Lowered>,
     expected: Option<&InternedType<crate::ast::Lowered>>,
@@ -22289,20 +22216,6 @@ fn connected_callable_head(
 }
 
 #[cfg(feature = "surface")]
-fn dynamic_successor_layers_use_unambiguous_values(
-    layers: &[SelectedPathUnitCallLayer<'_>],
-) -> bool {
-    layers.iter().all(|layer| {
-        !layer.args.is_empty()
-            && layer
-                .args
-                .iter()
-                .map(CallArgRef::from_arg)
-                .all(|arg| matches!(arg, CallArgRef::Value(_)) && !arg.type_slot_candidate())
-    })
-}
-
-#[cfg(feature = "surface")]
 impl<'m> UnpreparedConnectedCallChain<'m> {
     /// Construct every owner-bound call and exact symbolic link once before
     /// the root delta opens. Value premises are prepared only after the whole
@@ -22329,19 +22242,7 @@ impl<'m> UnpreparedConnectedCallChain<'m> {
             let preflight =
                 match preflight_open_path_unit_call(&callee, &args, layer.callee_span, tcx)? {
                     OpenPathUnitPreflightDecision::Planned(preflight) => preflight,
-                    OpenPathUnitPreflightDecision::NeedsDynamic => {
-                        let outcome = if index != 0
-                            && dynamic_successor_layers_use_unambiguous_values(&layers[index..])
-                        {
-                            ConnectedPlanOutcome::NeedsDynamicSuccessor
-                        } else {
-                            ConnectedPlanOutcome::Decline { layer: index }
-                        };
-                        return Ok(frontier::PlanningSelection::Unselected(outcome));
-                    }
-                    OpenPathUnitPreflightDecision::StructuralDecline
-                    | OpenPathUnitPreflightDecision::PolymorphicNonFunction
-                    | OpenPathUnitPreflightDecision::Arity => {
+                    OpenPathUnitPreflightDecision::Decline => {
                         return Ok(frontier::PlanningSelection::Unselected(
                             ConnectedPlanOutcome::Decline { layer: index },
                         ));
@@ -23015,25 +22916,29 @@ where
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct CompletedTypeEquivalenceWork {
     direct: usize,
     hole_solver: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static COMPLETED_TYPE_EQUIVALENCE_WORK: std::cell::Cell<CompletedTypeEquivalenceWork> =
         const { std::cell::Cell::new(CompletedTypeEquivalenceWork { direct: 0, hole_solver: 0 }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_completed_type_equivalence_work() {
     COMPLETED_TYPE_EQUIVALENCE_WORK.set(CompletedTypeEquivalenceWork::default());
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn completed_type_equivalence_work() -> CompletedTypeEquivalenceWork {
     COMPLETED_TYPE_EQUIVALENCE_WORK.get()
 }
@@ -23059,7 +22964,8 @@ where
             expected.identity_is_canonical(),
         )
     {
-        #[cfg(all(test, feature = "surface"))]
+        #[cfg(test)]
+        #[cfg(feature = "surface")]
         COMPLETED_TYPE_EQUIVALENCE_WORK.with(|cell| {
             let mut work = cell.get();
             work.direct += 1;
@@ -23067,7 +22973,8 @@ where
         });
         return Ok(());
     }
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     COMPLETED_TYPE_EQUIVALENCE_WORK.with(|cell| {
         let mut work = cell.get();
         work.hole_solver += 1;
@@ -23349,13 +23256,9 @@ where
 
 type PlannedValueArgumentSeed<'m, P> = (&'m crate::ast::Expr<P>, PlannedValueArgumentState<'m, P>);
 
-/// The syntax-only half of one semantic E-App packet.
-///
-/// The caller supplies the value width derived from the semantic function
-/// domain.  This decoder then consumes only written argument kinds: the
-/// explicit universal prefix and the consecutive value sources belonging to
-/// this layer.  It deliberately knows nothing about declarations, signature
-/// groups, ABI arity, macro identity, or value-source types.
+/// The written type prefix and value group of one application.
+/// Validate explicit kinds before planning any of the values. The semantic
+/// domain determines how those values are checked against the parameter.
 struct DecodedApplicationPacket {
     explicit_prefix: usize,
     selected_source_count: usize,
@@ -23365,8 +23268,6 @@ struct DecodedApplicationPacket {
 fn decode_application_packet<'m, P>(
     binders: &[crate::ast::TypeParam],
     args: &[CallArgRef<'m, P>],
-    _target_slots: usize,
-    _has_later_type_binders: bool,
     call_span: Span,
     tcx: &TypeCtx<'m, '_, P>,
 ) -> Result<DecodedApplicationPacket, Error>
@@ -23423,42 +23324,11 @@ where
         binders: &[crate::ast::TypeParam],
         expected: PlannedExpectedValue<P>,
         args: &[CallArgRef<'m, P>],
-        target_slots: usize,
         call_site: crate::ast::ExpressionSite,
         ambient_type_params: &std::collections::HashSet<String>,
         tcx: &mut TypeCtx<'m, '_, P>,
     ) -> Result<(Self, usize), Error> {
-        Self::gathering_expected_with_later_type_binders(
-            binders,
-            expected,
-            args,
-            target_slots,
-            false,
-            call_site,
-            ambient_type_params,
-            tcx,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn gathering_expected_with_later_type_binders(
-        binders: &[crate::ast::TypeParam],
-        expected: PlannedExpectedValue<P>,
-        args: &[CallArgRef<'m, P>],
-        target_slots: usize,
-        has_later_type_binders: bool,
-        call_site: crate::ast::ExpressionSite,
-        ambient_type_params: &std::collections::HashSet<String>,
-        tcx: &mut TypeCtx<'m, '_, P>,
-    ) -> Result<(Self, usize), Error> {
-        let decoded = decode_application_packet(
-            binders,
-            args,
-            target_slots,
-            has_later_type_binders,
-            call_site.span,
-            tcx,
-        )?;
+        let decoded = decode_application_packet(binders, args, call_site.span, tcx)?;
         let explicit_prefix = decoded.explicit_prefix;
         let written_type_args = args[..explicit_prefix].to_vec();
         let value_args = &args[explicit_prefix..];
@@ -24864,9 +24734,7 @@ where
 
 /// Decide whether a value argument synthesizes standalone or whether its
 /// already-consumed ordinary application needs the enclosing slot's expected
-/// type. A regular UFCS expression follows the same application path after
-/// its receiver is spliced; its mandatory UFCS → Call rewrite is recorded
-/// only when that application completes.
+/// type. Projection has already inserted any UFCS receiver into the call.
 fn plan_value_arg<'m, P>(
     e: &'m crate::ast::Expr<P>,
     _call_span: Span,
@@ -27123,7 +26991,6 @@ mod tests {
             std::slice::from_ref(&hkt),
             PlannedExpectedValue::type_needing_substitution(InternedType::fresh(path_ty("I32"))),
             &[CallArgRef::Type(&wrong), CallArgRef::Value(&value)],
-            1,
             fresh_site(Span::new(40, 41)),
             &protected,
             &mut tcx,
@@ -27132,10 +26999,9 @@ mod tests {
             Err(error) => error,
         };
         assert!(
-            gathering_error
-                .diagnostic()
-                .message
-                .contains("type parameter `F` requires kind `*→*`"),
+            gathering_error.diagnostic().message.contains(
+                "type parameter `[*F]` expects a type constructor taking one ordinary type"
+            ),
             "unexpected gathering diagnostic: {}",
             gathering_error.diagnostic().message
         );
@@ -27160,10 +27026,9 @@ mod tests {
             .seed_type_arguments(&mut subst, &mut canonical, false, &protected, &tcx)
             .expect_err("the ordinary planner must reject a kind-* argument for [*F]");
         assert!(
-            error
-                .diagnostic()
-                .message
-                .contains("type parameter `F` requires kind `*→*`"),
+            error.diagnostic().message.contains(
+                "type parameter `[*F]` expects a type constructor taking one ordinary type"
+            ),
             "unexpected planner diagnostic: {}",
             error.diagnostic().message
         );
@@ -27183,7 +27048,7 @@ mod tests {
             error
                 .diagnostic()
                 .message
-                .contains("type parameter `A` requires kind `*`"),
+                .contains("type parameter `[A]` expects an ordinary type"),
             "unexpected non-function diagnostic: {}",
             error.diagnostic().message
         );
@@ -27240,10 +27105,9 @@ mod tests {
                 Err(error) => error,
             };
         assert!(
-            error
-                .diagnostic()
-                .message
-                .contains("type parameter `F` requires kind `*→*`"),
+            error.diagnostic().message.contains(
+                "type parameter `[*F]` expects a type constructor taking one ordinary type"
+            ),
             "unexpected GoalStore diagnostic: {}",
             error.diagnostic().message
         );
@@ -27361,7 +27225,7 @@ mod tests {
             error
                 .diagnostic()
                 .message
-                .contains("cannot be applied to a type argument"),
+                .contains("`Box` takes only one type argument"),
             "unexpected nested-kind diagnostic: {}",
             error.diagnostic().message
         );
@@ -27444,7 +27308,7 @@ mod tests {
                 error
                     .diagnostic()
                     .message
-                    .contains("value type requires kind `*`"),
+                    .contains("a value needs a complete type"),
                 "unexpected {description} diagnostic: {}",
                 error.diagnostic().message
             );
@@ -29951,9 +29815,26 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             }))
             .expect("Final deferral must report an input error, not panic");
             let error = match outcome {
-                Err(error) => error,
+                Err(error) if reverse => error,
+                Err(error) => panic!("the child should still be waiting: {error:?}"),
                 Ok(OrdinaryChildAdvance::Pending(next)) => {
                     assert!(!reverse && next.is_completion_wait());
+                    // No ancestor binding changed while this child was parked.
+                    // Re-entering it must not resolve the same open type again.
+                    use crate::pass::typecheck_core::goals::GOAL_FREE_PROBES;
+                    GOAL_FREE_PROBES.set(0);
+                    let Ok(OrdinaryChildAdvance::Pending(next)) =
+                        OrdinaryValueCursor::advance_child_for_test(
+                            next,
+                            frontier::FrontierMode::Final,
+                            &mut frontier,
+                            &mut tcx,
+                        )
+                    else {
+                        panic!("the unchanged child must keep waiting")
+                    };
+                    assert!(next.is_completion_wait());
+                    assert_eq!(GOAL_FREE_PROBES.get(), 0);
                     next.cursor
                         .require_completion_outside(
                             next.child.completion_delta(),
@@ -30310,7 +30191,8 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                     rec_order_source_visits: 0,
                     lambda_headers: 0,
                     semantic_packet_decodes: 2,
-                    semantic_successor_advances: 2,
+                    callable_type_lookups: 2,
+                    written_packet_checks: 2,
                     max_driver_frames: 2,
                     context_wakes: 0,
                     paired_computed: PairedComputedWork {
@@ -30329,7 +30211,8 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                     rec_order_source_visits: 0,
                     lambda_headers: 0,
                     semantic_packet_decodes: 3,
-                    semantic_successor_advances: 3,
+                    callable_type_lookups: 3,
+                    written_packet_checks: 3,
                     max_driver_frames: 3,
                     context_wakes: 0,
                     paired_computed: PairedComputedWork {
@@ -30584,7 +30467,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             calls: usize,
             prepared: usize,
             expected_equations: usize,
-            advances: usize,
+            packet_checks: usize,
             max_frames: usize,
         ) -> OrdinaryPlanningWork {
             OrdinaryPlanningWork {
@@ -30594,7 +30477,8 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                 rec_order_source_visits: 0,
                 lambda_headers: 0,
                 semantic_packet_decodes: calls,
-                semantic_successor_advances: advances,
+                callable_type_lookups: calls,
+                written_packet_checks: packet_checks,
                 max_driver_frames: max_frames,
                 context_wakes: 0,
                 paired_computed: PairedComputedWork {
@@ -39537,7 +39421,6 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             std::slice::from_ref(&binder),
             PlannedExpectedValue::type_needing_substitution(InternedType::fresh(path_ty("Token"))),
             &[CallArgRef::Value(&definition.body)],
-            1,
             definition.body.site(),
             &HashSet::from(["Token".to_owned()]),
             &mut tcx,
@@ -40251,12 +40134,11 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             assert_eq!(selected.explicit_prefix, 1);
             assert_eq!(selected.width.structural, 2);
             assert_eq!(selected.width.capacity, 2);
-            let successor = cursor
-                .successor(&selected, &tcx)
+            let successor = SemanticCallCursor::from_type(&selected.result, &tcx)
                 .expect("selected result remains callable");
             assert_eq!(successor.binders.len(), expected_binders);
             let value_args = &args[selected.explicit_prefix..];
-            let ends = source_ends_semantic_packet(value_args, 0, Some(&successor));
+            let ends = source_ends_written_value_packet(value_args, 0);
             let current_sources = if ends { 1 } else { selected.width.capacity };
             assert_eq!(
                 (current_sources, value_args.len() - current_sources),
@@ -40265,7 +40147,8 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             );
             let work = ordinary_planning_work();
             assert_eq!(work.semantic_packet_decodes, 1);
-            assert_eq!(work.semantic_successor_advances, 1);
+            assert_eq!(work.written_packet_checks, 1);
+            assert_eq!(work.callable_type_lookups, 1);
         }
     }
 
@@ -40577,7 +40460,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
     #[test]
     fn call_arg_explicit_type_arg_accepts_type_slot() {
         let t = path_ty("Foo");
-        assert!(call_arg_is_explicit_type_arg(CallArgRef::Type(&t)));
+        assert!(CallArgRef::Type(&t).is_type());
     }
 
     #[test]
@@ -40586,7 +40469,33 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
         // arrives as `CallArgRef::Type`, so no callable shape may
         // reinterpret this value as a type argument.
         let u = unit_expr();
-        assert!(!call_arg_is_explicit_type_arg(CallArgRef::Value(&u)));
+        assert!(!CallArgRef::Value(&u).is_type());
+    }
+
+    #[test]
+    fn written_argument_groups_distinguish_holes_and_unit_values() {
+        let ty = path_ty("T");
+        let hole = Type::Infer {
+            meta: Meta::new(sp()),
+            ext: (),
+        };
+        let unit = unit_expr();
+        let args = [
+            CallArgRef::Type(&ty),
+            CallArgRef::Type(&hole),
+            CallArgRef::Value(&unit),
+            CallArgRef::Value(&unit),
+            CallArgRef::Type(&ty),
+        ];
+        assert_eq!(explicit_type_arg_prefix_len(&args, 1), 1);
+        assert_eq!(explicit_type_arg_prefix_len(&args, 3), 2);
+        assert_eq!(explicit_type_arg_prefix_len(&args, args.len()), 2);
+        #[cfg(feature = "surface")]
+        {
+            assert!(!source_ends_written_value_packet(&args, 2));
+            assert!(source_ends_written_value_packet(&args, 3));
+            assert!(source_ends_written_value_packet(&args[..4], 3));
+        }
     }
 
     #[test]
@@ -40627,7 +40536,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             let error = module_alias_call_binder_outcome(&source, case)
                 .expect_err("an unsaturated higher-kinded value type must be rejected");
             assert!(
-                error.contains("value type requires kind `*`"),
+                error.contains("a value needs a complete type"),
                 "unexpected {case} diagnostic: {error}"
             );
         }
@@ -40662,7 +40571,8 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
         )
         .expect_err("a higher-kinded alias must not classify a runtime value");
         assert!(
-            error.contains("value type requires kind `*`"),
+            error.contains("`Unary` denotes a type constructor taking one ordinary type")
+                && !error.contains("expected 1 type argument"),
             "unexpected higher-kinded alias value diagnostic: {error}"
         );
     }

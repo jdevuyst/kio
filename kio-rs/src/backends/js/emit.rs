@@ -2192,7 +2192,7 @@ fn lower_newtype(d: &Newtype, top: &TopLevel, out: &mut String) {
 // Lowering: expressions
 // =========================================================================
 
-/// Whether a literal's resolved `(Type)` annotation names a host type
+/// Whether a literal's resolved `[Type]` annotation names a host type
 /// whose role is wide-int (`i64` / `i128` / `u64` / `u128`) — the JS
 /// backend emits those as BigInt. Post-substitute every literal
 /// carries its resolved host type in `annotation`.
@@ -2369,9 +2369,6 @@ fn lower_expr(
         Expr::FnPlaceholder { ext, .. } => match *ext {},
         Expr::RecOrder { ext, .. } | Expr::RecQuote { ext, .. } => match *ext {},
         Expr::UserMacro { ext, .. } | Expr::ComptimeLiteral { ext, .. } => match *ext {},
-        // `Expr::Ufcs` is uninhabited: typechecking records the
-        // public-type-directed replacement for every ordinary or macro_call-suffix
-        // dot-splice, and `Lowered → Prime` substitution installs it.
         Expr::Ufcs { ext, .. } => match *ext {},
         Expr::OpChain { ext, .. } => match *ext {},
         Expr::RecCall { ext, .. } => match *ext {},
@@ -5286,10 +5283,8 @@ mod tests {
 
     #[test]
     fn wide_int_literals_emit_bigint_suffix() {
-        // Five int-shaped host types in the module, so a
-        // bare literal would be ambiguous — each carries an explicit
-        // `(Type)` annotation. The `i64` / `u64` / `i128` / `u128`
-        // roles emit BigInt syntax; `i32` stays a plain Number.
+        // The selected host role determines whether the literal needs
+        // BigInt syntax. The i32 case stays a plain Number.
         let js = lower_typed(
             "mod main; host type I32 role(i32); host type I64 role(i64); host type U64 role(u64); host type I128 role(i128); host type U128 role(u128); fn small() -> I32 { 7[I32] } fn s64() -> I64 { 9_000_000_000[I64] } fn u64_v() -> U64 { 9_000_000_000[U64] } fn s128() -> I128 { 170_141_183_460_469_231_731_687_303_715_884_105_727[I128] } fn u128_v() -> U128 { 0[U128] }",
         );

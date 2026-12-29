@@ -788,7 +788,7 @@ impl<'a> Lexer<'a> {
         }
 
         // Integer case. Literals carry no type suffix — the type is
-        // pinned by a trailing `(Type)` call form or resolved from
+        // pinned by a trailing `[Type]` annotation or resolved from
         // context by the typer (see `specs/language.md` § Literals). A
         // suffix-shaped identifier glued to the digits (`100i32`) lexes
         // as the literal followed by a separate identifier token, which
@@ -1467,10 +1467,8 @@ mod tests {
 
     #[test]
     fn whitespace_between_minus_and_digit_keeps_two_tokens() {
-        // The "flush against a digit" requirement: `- 40` with
-        // whitespace between is two tokens even at start-of-file.
-        // Today the parser rejects the bare leading `-`; the future
-        // user-defined prefix-`-` op would parse it.
+        // Even at the start of a file, only an adjacent digit can make
+        // the minus sign part of the literal.
         let toks = lex("- 40").unwrap();
         assert_eq!(toks.len(), 2);
         assert!(toks[0].kind.is_sym("-"));

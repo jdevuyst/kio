@@ -2,4 +2,4 @@ mod testapi/io;
 
 import testapi {type Str}
 
-host fn print(p0: Str) -> .;
+host fn print(p0: Str);

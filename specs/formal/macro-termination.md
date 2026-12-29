@@ -412,8 +412,11 @@ increment under its bound and the evaluator's subtraction for all operand
 sizes. After unfolding a reflected type, only a path with one segment can
 refer to a local variable. If the environment binds it, applying `k`
 arguments to an arity `n` leaves `max(n − k, 0)`. Otherwise the evaluator
-uses the canonical type's arity. A qualified path cannot pick up a
-same-spelled binder.
+uses the first binder's arity for a universal type and zero otherwise.
+A qualified path cannot pick up a same-spelled binder. Ordinary macros
+and `impl(fills)` use this same calculation. For the latter, the outer
+constructor must already be known and the binding comes from the
+scope attached to the observed type.
 
 The extraction checks the shape of the path guard, translates a
 one-element slice pattern to a length test and retains the Rust arithmetic.

@@ -8111,6 +8111,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "forall_type"
+        },
+        {
+          "type": "SYMBOL",
           "name": "type_arrow"
         },
         {
@@ -8125,10 +8129,6 @@
         {
           "type": "SYMBOL",
           "name": "type_path"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "forall_type"
         },
         {
           "type": "SYMBOL",
@@ -8299,6 +8299,10 @@
               },
               {
                 "type": "SYMBOL",
+                "name": "forall_type"
+              },
+              {
+                "type": "SYMBOL",
                 "name": "type_arrow"
               }
             ]
@@ -8310,69 +8314,42 @@
       "type": "PREC_RIGHT",
       "value": 2,
       "content": {
-        "type": "CHOICE",
+        "type": "SEQ",
         "members": [
           {
-            "type": "SEQ",
+            "type": "CHOICE",
             "members": [
               {
                 "type": "SYMBOL",
                 "name": "_type_atom"
               },
               {
-                "type": "SYMBOL",
-                "name": "_type_chain_operator"
-              },
-              {
-                "type": "CHOICE",
-                "members": [
-                  {
-                    "type": "CHOICE",
-                    "members": [
-                      {
-                        "type": "SYMBOL",
-                        "name": "_type_atom"
-                      },
-                      {
-                        "type": "SYMBOL",
-                        "name": "type_product"
-                      }
-                    ]
-                  },
-                  {
-                    "type": "BLANK"
-                  }
-                ]
+                "type": "BLANK"
               }
             ]
           },
           {
-            "type": "SEQ",
+            "type": "SYMBOL",
+            "name": "_type_chain_operator"
+          },
+          {
+            "type": "CHOICE",
             "members": [
-              {
-                "type": "SYMBOL",
-                "name": "_type_chain_operator"
-              },
               {
                 "type": "CHOICE",
                 "members": [
                   {
-                    "type": "CHOICE",
-                    "members": [
-                      {
-                        "type": "SYMBOL",
-                        "name": "_type_atom"
-                      },
-                      {
-                        "type": "SYMBOL",
-                        "name": "type_product"
-                      }
-                    ]
+                    "type": "SYMBOL",
+                    "name": "_type_atom"
                   },
                   {
-                    "type": "BLANK"
+                    "type": "SYMBOL",
+                    "name": "type_product"
                   }
                 ]
+              },
+              {
+                "type": "BLANK"
               }
             ]
           }
@@ -10150,7 +10127,7 @@
     },
     "nominal_type_product": {
       "type": "PREC_RIGHT",
-      "value": 2,
+      "value": 1,
       "content": {
         "type": "SEQ",
         "members": [
@@ -10158,40 +10135,63 @@
             "type": "CHOICE",
             "members": [
               {
-                "type": "SYMBOL",
-                "name": "_type_atom"
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "_type_atom"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "nominal_group"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "nominal_type_group"
+                  }
+                ]
               },
               {
-                "type": "SYMBOL",
-                "name": "nominal_group"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "nominal_type_group"
+                "type": "BLANK"
               }
             ]
           },
           {
-            "type": "ALIAS",
-            "content": {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "STRING",
-                  "value": "&"
-                },
-                {
-                  "type": "STRING",
-                  "value": "|"
-                }
-              ]
-            },
-            "named": true,
-            "value": "operator_builtin"
+            "type": "SYMBOL",
+            "name": "_type_chain_operator"
           },
           {
-            "type": "SYMBOL",
-            "name": "_declaration_type"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "_type_atom"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "type_product"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "nominal_group"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "nominal_type_group"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "nominal_type_product"
+                  }
+                ]
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
           }
         ]
       }

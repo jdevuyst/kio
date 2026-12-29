@@ -1,0 +1,1 @@
+parameter `\[\*F\]` of `Functor` must allow `F\[A\]` for every ordinary type `A`\. Passing `Functor` here would require `A` to be a type constructor taking one ordinary type

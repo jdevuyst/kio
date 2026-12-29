@@ -23,11 +23,13 @@ while any test-gap or unresolved classification remains.
 
 --timeout applies only to the broad report, defaults to 900 seconds, and uses
 0 to disable that wall-clock cap. Bound deterministic work with smaller shards.
---print-targets prints the broad report's target globs and exits.
---print-production-sources and --print-firing-sites print the scope contract.
+--print-targets prints the globs used to check scope coverage.
+--print-production-sources lists the files passed to cargo-mutants.
+--print-firing-sites lists the required optimizer rewrites.
 --scope-self-test proves every claimed production source and optimizer catalog
 arm is covered by the declared targets. --validate-scope-manifest additionally
-proves that a real cargo-mutants candidate list reaches every target and arm."#;
+checks that the candidates come from the production files and reach every
+target and arm."#;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Mode {

@@ -343,21 +343,24 @@ fn task_packets(execution: &str, recur: &str, template: &str) -> Result<String> 
 
 fn reflected_arity(parent: &str) -> Result<String> {
     edits(
-        body(parent, "reflected_type_arity", "")?,
+        body(parent, "reflected_head_arity", "")?,
         &[
             (
-                r#"    let ty = unfold_reflected_carrier(ty, ctx);
-    if let Type::Path { segments, args, .. } = ty.as_type()
+                r#"    if let Type::Path { segments, args, .. } = ty
         && let [head] = segments.as_slice()
-        && let Some(variable) = ty.environment.get(head.as_str())
+        && let Some(arity) = binding(head.as_str())
     {"#,
                 r#"    if let ReflectedHead::Path { segments, args, binding } = ty {
         if segments.len() == 1 {
-            if let Some(variable) = binding {"#,
+            if let Some(variable) = binding {
+                let arity = variable.arity;"#,
             ),
             (
                 r#"    }
-    type_arity_of_type(ty.as_type(), ctx)"#,
+    match ty {
+        Type::Forall { param, .. } => parameter_arity(param),
+        _ => 0,
+    }"#,
                 r#"            }
         }
     }

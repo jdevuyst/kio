@@ -1,7 +1,7 @@
 //! Haskell backend — the **native `f a`** body (native-HKT family).
 //!
 //! Renders the Routed IR at its native Haskell types: an abstract
-//! kind-`*→*` application `F[A]` becomes `f a`, products are tuples, sums
+//! application `F[A]` becomes `f a`, products are tuples, sums
 //! are right-nested `Either`, and scalars retain their exact host-selected
 //! types.
 //!

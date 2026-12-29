@@ -7,6 +7,14 @@ function sep1(rule, sep) {
   return seq(repeat(sep), rule, repeat(seq(repeat1(sep), rule)), repeat(sep));
 }
 
+// Chains admit runs of separators, even before the first operand and
+// after the last. Declaration chains also accept nominal groups.
+function typeChain($, precedence, atom, continuation) {
+  return prec.right(precedence, seq(
+    optional(atom), $._type_chain_operator, optional(continuation),
+  ));
+}
+
 // A named pattern needs two slots or a written annotation. A single
 // unannotated slot after a colon is a grouped type, including `(_)`.
 function namedTuple($, binding, single) {
@@ -854,9 +862,9 @@ module.exports = grammar({
     incomplete_forall_type: ($) => seq(
       $.type_param_list, optional($.operator_arrow_type), $._editor_boundary,
     ),
-    _type: ($) => choice($._type_atom, $.type_arrow, $.type_product),
+    _type: ($) => choice($._type_atom, $.forall_type, $.type_arrow, $.type_product),
     _type_atom: ($) => choice(
-      $.type_path, $.forall_type, $.type_group,
+      $.type_path, $.type_group,
       alias(".", $.separator_dot), alias("!", $.operator_builtin), $.slot,
     ),
     type_path: ($) => prec.dynamic(1, prec.right(seq(
@@ -870,12 +878,9 @@ module.exports = grammar({
     ),
     type_group: ($) => seq($.bracket_lparen, $._type, $.bracket_rparen),
     type_arrow: ($) => prec.right(1, seq(
-      $._type_atom, $.operator_arrow_type, choice($._type_atom, $.type_arrow),
+      $._type_atom, $.operator_arrow_type, choice($._type_atom, $.forall_type, $.type_arrow),
     )),
-    type_product: ($) => prec.right(2, choice(
-      seq($._type_atom, $._type_chain_operator, optional(choice($._type_atom, $.type_product))),
-      seq($._type_chain_operator, optional(choice($._type_atom, $.type_product))),
-    )),
+    type_product: ($) => typeChain($, 2, $._type_atom, choice($._type_atom, $.type_product)),
     _type_chain_operator: ($) => choice(
       alias(choice("&", "|"), $.operator_builtin), alias(choice(/&&+/, /\|\|+/), $.operator_run),
     ),
@@ -1096,11 +1101,12 @@ module.exports = grammar({
     nominal_type_group: ($) => seq(
       $.bracket_lparen, $._declaration_type, $.bracket_rparen,
     ),
-    nominal_type_product: ($) => prec.right(2, seq(
+    // Prefer type_product when both parses fit. A function in a chain
+    // must be grouped, even when another operand declares a type.
+    nominal_type_product: ($) => typeChain($, 1,
       choice($._type_atom, $.nominal_group, $.nominal_type_group),
-      alias(choice("&", "|"), $.operator_builtin),
-      $._declaration_type,
-    )),
+      choice($._type_atom, $.type_product, $.nominal_group, $.nominal_type_group, $.nominal_type_product),
+    ),
 
     keyword_pub: ($) => kw("pub"),
     keyword_fn: ($) => kw("fn"),

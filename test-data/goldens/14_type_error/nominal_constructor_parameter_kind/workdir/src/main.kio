@@ -1,0 +1,9 @@
+mod main;
+
+pub type { Box[A]: A { pub mk; pub get } }
+
+pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
+
+pub type Valid = Functor[Box];
+
+pub type Invalid = Functor[Functor];

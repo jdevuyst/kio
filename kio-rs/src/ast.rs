@@ -37,10 +37,9 @@
 //!   exactly the ones in [`specs/prime.md`](../../specs/prime.md). The marker is
 //!   not itself evidence that checking ran: `prime::lower` constructs this
 //!   shape before standalone validation, and full-Kio substitution constructs
-//!   it before revalidation. On the full-Kio path, `substitute` replaces each
-//!   elaboration site (`Expr::UserMacro` or `Expr::Ufcs`) with its explicit
-//!   Kio' tree, so every surface-only variant carries [`Never`]. Macro calls
-//!   become the checked Kio' tree returned by the macro implementation.
+//!   it before revalidation. On the full-Kio path, `substitute` replaces
+//!   macro calls with the checked trees returned by their implementations.
+//!   Every surface-only variant carries [`Never`] in Prime.
 //!
 //!   The backend-facing pipeline validates the assembled package before
 //!   exposing Prime to backends. The Kio' emitter therefore sees only validated
@@ -58,10 +57,10 @@
 //!   phase before host emission.
 //!
 //! Dot-splice calls (`r.>f(args)`, `r.>>f(args)`, `f(args).<r`,
-//! `f(args).<<r`) survive through `Lowered`. The typer resolves the
-//! named callee, inserts the receiver into the resolved value-argument
-//! stream, records the equivalent prefix call or macro
-//! expansion, and `substitute` erases the [`Expr::Ufcs`] before Prime.
+//! `f(args).<<r`) exist only in [`Surface`]. Before desugaring, source
+//! projection inserts the receiver into the written argument group and
+//! replaces [`Expr::Ufcs`] with a call. The resulting call follows the
+//! same typing and macro expansion rules as a direct call.
 //!
 //! The `Surface` and `Lowered` phases bracket the typer; the
 //! `Desugared` phase between them tightens the `Tuple` / `FnPlaceholder`
@@ -581,10 +580,8 @@ impl<'de> serde::Deserialize<'de> for TypeGoalRef {
 /// `bad.path` should point at `path`, not at the full `bad.path`
 /// range.
 ///
-/// Used by every path-like AST position: [`Expr::Path::segments`],
-/// [`Type::Path::segments`], [`ModulePath::segments`],
-/// [`LexicalCallablePath`], and [`Expr::Ufcs::callee_segments`]. Equality compares only the
-/// `name`; the `span` is informational metadata for diagnostics.
+/// Used in expression, type, module and lexical callable paths.
+/// Equality compares only the `name`. Diagnostics use the `span`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PathSegment {
     pub name: String,
@@ -954,7 +951,7 @@ pub trait Phase: Sized {
     /// operator-fold pass — running before desugar and ordinary name
     /// resolution — looks each chain up against the precomputed package
     /// operator scope (module-local `op`s plus cross-module operator-pattern
-    /// imports) and substitutes the placeholder with the resolved `Expr::Call`.
+    /// imports) and emits an `Expr::Call` or `Expr::UserMacro`.
     /// `Surface` admits the variant
     /// (witness `()`); `Desugared` / `Lowered` / `Prime` forbid
     /// it (witness [`Never`]).
@@ -995,11 +992,9 @@ pub trait Phase: Sized {
         + serde::Serialize
         + serde::de::DeserializeOwned;
     /// `Expr::Ufcs` (`r.>f(args)`, `r.>>f(args)`, `f(args).<r`,
-    /// `f(args).<<r`, `r.>iso(T)`) is a dot-splice dispatch form.
-    /// Surface, Desugared, and Lowered carry its parser-issued
-    /// [`NodeId`] so the typer can record the equivalent prefix call
-    /// or macro expansion at the Lowered -> Prime boundary.
-    /// Prime forbids the variant (witness [`Never`]).
+    /// `f(args).<<r`, `r.>iso`) is a dot-splice dispatch form.
+    /// Only Surface carries the parser-issued [`NodeId`]. Projection
+    /// removes the splice before desugaring.
     type ExprUfcs: Clone
         + std::fmt::Debug
         + PartialEq
@@ -3592,25 +3587,21 @@ fn signature_groups_match<P: Phase>(
     offset == params.len()
 }
 
-/// The kind of a type binder or type constructor — its type-level
-/// arity. The kind language is a right-associative chain over the
-/// single base kind `*`; there are no kind variables and no
-/// higher-order kinds (the domain of every arrow is `*`). See
-/// [`specs/grammar.md` § Kind grammar].
+/// Binder annotations and the signatures of type constructors.
+/// A binder's stars count ordinary type arguments. A nominal type
+/// can itself take a constructor, as in `Functor[*F]`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     /// `*` — the kind of an ordinary (saturated) type.
     Star,
-    /// `* → κ` — a type-level function that consumes one kind-`*`
-    /// argument and yields a type of kind `κ`. Right-associative:
-    /// `*→*→*` is `Arrow(Star, Arrow(Star, Star))`.
+    /// One parameter's kind and the signature remaining after application.
+    /// In `Functor[*F]`, the first component describes a constructor.
+    /// In `Box[A]`, it describes an ordinary type.
     Arrow(Box<Kind>, Box<Kind>),
 }
 
 impl Kind {
-    /// The right-associative arrow chain with `n` arrows over `*`.
-    /// `arrow_chain(0) = *`, `arrow_chain(1) = *→*`,
-    /// `arrow_chain(2) = *→*→*`, …
+    /// The kind of a binder with `n` stars before its name.
     pub fn arrow_chain(n: usize) -> Self {
         let mut k = Kind::Star;
         for _ in 0..n {
@@ -3619,8 +3610,7 @@ impl Kind {
         k
     }
 
-    /// The number of leading arrows — the type-level arity. `*` ⇒ 0,
-    /// `*→*` ⇒ 1, `*→*→*` ⇒ 2, …
+    /// Number of remaining arguments, regardless of their individual kinds.
     pub fn arity(&self) -> usize {
         match self {
             Kind::Star => 0,
@@ -3631,17 +3621,45 @@ impl Kind {
 
 impl std::fmt::Display for Kind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Kind::Star => write!(f, "*"),
-            Kind::Arrow(_, _) => {
-                // Every domain is `*`, so the chain is fully described
-                // by its arity: render as `*→*→…→*`.
-                for _ in 0..self.arity() {
-                    write!(f, "*→")?;
-                }
-                write!(f, "*")
-            }
+        if self == &Kind::Star {
+            return f.write_str("an ordinary type");
         }
+        let mut remaining = self;
+        let mut ordinary = 0;
+        while let Kind::Arrow(parameter, result) = remaining {
+            if !matches!(parameter.as_ref(), Kind::Star) {
+                break;
+            }
+            ordinary += 1;
+            remaining = result;
+        }
+        if matches!(remaining, Kind::Star) {
+            return match ordinary {
+                1 => f.write_str("a type constructor taking one ordinary type"),
+                n => write!(f, "a type constructor taking {n} ordinary types"),
+            };
+        }
+        let arity = self.arity();
+        f.write_str(if arity == 1 {
+            "a type constructor with a parameter like `"
+        } else {
+            "a type constructor with parameters like `"
+        })?;
+        remaining = self;
+        let mut index = 1;
+        while let Kind::Arrow(parameter, result) = remaining {
+            let stars = "*".repeat(parameter.arity());
+            let name = if stars.is_empty() { "T" } else { "F" };
+            if arity == 1 {
+                write!(f, "[{stars}{name}]")?;
+            } else {
+                write!(f, "[{stars}{name}{index}]")?;
+            }
+            index += 1;
+            remaining = result;
+        }
+        f.write_str("`")?;
+        Ok(())
     }
 }
 
@@ -3649,12 +3667,9 @@ impl std::fmt::Display for Kind {
 pub struct TypeParam {
     pub name: String,
     pub span: Span,
-    /// The binder's kind annotation. `None` means the default kind
-    /// `*` (the user wrote `[Name]` with no leading stars);
-    /// `Some(kind)` is the explicit higher kind from a starred binder
-    /// (`[*F]` ⇒ `Some(*→*)`, `[**G]` ⇒ `Some(*→*→*)`). Kinds are
-    /// never inferred — this field reflects exactly what the user
-    /// wrote. See [`specs/grammar.md` § Kind grammar].
+    /// `None` for an ordinary parameter such as `[A]`. For a starred
+    /// parameter such as `[**F]`, each star stands for one ordinary type
+    /// argument. The declaration always supplies this information.
     pub kind: Option<Box<Kind>>,
     /// Occurrence-local source spelling, used only by human-facing type views.
     #[serde(skip)]
@@ -5263,10 +5278,6 @@ pub enum Expr<P: Phase = Surface> {
     /// Source-local binding classification marks a direct macro callee with
     /// `macro_call`; qualified paths always retain ordinary call ownership.
     ///
-    /// The typer resolves the public call type and places `receiver` according
-    /// to [`UfcsFlavor`]. It records the equivalent prefix call or macro
-    /// expansion, and substitution removes the node before Prime.
-    ///
     /// Per-argument trivia follows the [`Call`] variant's invariant.
     Ufcs {
         #[serde(skip)]
@@ -6162,7 +6173,7 @@ impl TargetEntry {
 ///
 /// The declaration grammar inside each module section is verbatim Kio′
 /// at the section (declaration) level — `host type` / `host fn`, `type`,
-/// `newtype`, and a sig-only body-less `pub fn f(p) -> R;` export
+/// `newtype`, and a sig-only body-less `pub fn f(p: T) -> R;` export
 /// production — reusing the regular item parser. The changelog framing
 /// (header, `v(N) { breaking { … } nonbreaking { … } }`, braced
 /// `mod <path> { … }` sections, `add` / `modify` / `remove`) is the
@@ -6185,11 +6196,8 @@ pub struct SignatureFile<P: Phase = Surface> {
     pub meta: Meta<P>,
 }
 
-/// One `v(<N>) { breaking { … } nonbreaking { … } }` block. A version
-/// partitions its changes into a `breaking` section and a `nonbreaking`
-/// section, **breaking first**, each **omitted when empty**. The
-/// *presence* of the `breaking` section **is** the version's
-/// breaking-ness — there is no separate marker.
+/// A version accepts its sections in any order. The formatter prints
+/// `with`, `breaking`, then `nonbreaking`, omitting empty sections.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SigVersion<P: Phase = Surface> {
     pub leading_trivia: Vec<crate::pass::lexer::Trivia>,

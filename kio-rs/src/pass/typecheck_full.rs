@@ -1997,12 +1997,14 @@ fn expr_from_capture_path(names: impl IntoIterator<Item = String>, span: Span) -
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn reset_capture_type_owner_item_visits() {
     crate::pass::resolve::reset_nominal_provider_work();
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn capture_type_owner_item_visits() -> usize {
     crate::pass::resolve::nominal_provider_work().declaration_items_indexed
 }
@@ -2022,7 +2024,8 @@ fn resolve_capture_type_owner_with_provider<'m>(
     ))
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn resolve_type_name_owner<'m>(
     name: &str,
     env: &crate::pass::typecheck_core::ModuleEnv<'m, Lowered>,
@@ -2108,7 +2111,8 @@ fn resolve_capture_fn_owner<'m>(
     ))
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn resolve_capture_member_owner<'m>(
     capture: &crate::ast::UserMacroCapture,
     env: &crate::pass::typecheck_core::ModuleEnv<'m, Lowered>,
@@ -4283,12 +4287,14 @@ type CallPresentations = HashMap<
     HashMap<Span, HashMap<crate::ast::ExpressionOccurrenceId, CallPresentationLayers>>,
 >;
 
-#[cfg(all(test, feature = "lsp"))]
+#[cfg(test)]
+#[cfg(feature = "lsp")]
 thread_local! {
     static SIGNATURE_CALL_OBSERVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(all(test, feature = "lsp"))]
+#[cfg(test)]
+#[cfg(feature = "lsp")]
 pub(crate) fn take_signature_call_observations() -> usize {
     SIGNATURE_CALL_OBSERVATIONS.with(|count| count.replace(0))
 }
@@ -4859,7 +4865,8 @@ impl PositionIndex {
             })
     }
 
-    #[cfg(all(test, feature = "lsp"))]
+    #[cfg(test)]
+    #[cfg(feature = "lsp")]
     pub(crate) fn call_presentation_counts(&self) -> Option<[usize; 5]> {
         let modules = self.call_presentations.as_ref()?;
         let mut counts = [modules.len(), 0, 0, 0, 0];
@@ -5588,9 +5595,6 @@ impl Elaborations {
     /// obligation evaluates its template here and compares the returned
     /// checked-term type with `result_ty`; an obligation whose template was
     /// evaluated on the live frontier replays that result directly.
-    ///
-    /// Dedupe-keyed: the per-key cache means two obligations naming the
-    /// same `(kind, source, target)` elaboration run the producer once.
     fn discharge_deferred(
         &mut self,
         env: &crate::pass::typecheck_core::ModuleEnv<'_, Lowered>,
@@ -10919,6 +10923,45 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
         }
     }
 
+    #[test]
+    fn macro_arity_tracks_a_declared_constructor_across_fill_modes() {
+        for (header, result, body, implementation) in [
+            ("", "", "answer", "impl"),
+            (
+                "fills: __Fill_ctx__,",
+                " & __Fill_ctx__",
+                "(answer, fills)",
+                "impl(fills)",
+            ),
+        ] {
+            let source = format!(
+                "mod main;
+                 import __comptime__;
+                 pure fn expect(ct: __Comptime__, value: __Checked_term__, typ: __Type__, expected: __Type_arity__) -> __Checked_term__ {{
+                     let actual = __type_arity__(ct, typ);
+                     __comptime_if_then_else__(ct)(__type_arity_equal__(ct, actual, expected),
+                         .() -> __Checked_term__ {{ value }},
+                         .() -> __Checked_term__ {{ __macro_error__(ct, __type_arity_display__(ct, actual)) }})
+                 }}
+                 pure fn inspect(ct: __Comptime__, {header} constructor: __Type__, value: __Checked_term__) -> __Checked_term__{result} {{
+                     let unit = __type_unit__(ct);
+                     let one = __type_apply__(ct, constructor, unit);
+                     let two = __type_apply__(ct, one, unit);
+                     let zero = __type_arity_zero__(ct);
+                     let unary = __type_arity_succ__(ct, zero);
+                     let binary = __type_arity_succ__(ct, unary);
+                     let a = expect(ct, value, constructor, binary);
+                     let b = expect(ct, a, one, unary);
+                     let answer = expect(ct, b, two, zero);
+                     {body}
+                 }}
+                 macro probe : [**C] . -> . {{ {implementation} inspect }}
+                 pub fn run[**F]() {{ probe[F](()) }}"
+            );
+            check_package_sources(&[&source]).unwrap_or_else(|e| panic!("{implementation}: {e:?}"));
+        }
+    }
+
     fn check_package_sources(sources: &[&str]) -> Result<(), Error> {
         if sources
             .iter()
@@ -14902,17 +14945,79 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
     }
 
     #[test]
+    fn type_argument_diagnostics_keep_the_written_binder_and_point_to_the_argument() {
+        let src = "mod x; type { Need[*A]: . { mk; get } } type Bad = Need[Need];";
+        let diagnostic = type_diag(src);
+        let start = src.rfind("Need").unwrap() as u32;
+        assert_eq!(diagnostic.span, Span::new(start, start + 4));
+        assert!(
+            diagnostic.message.contains("must allow `A[B]`"),
+            "{}",
+            diagnostic.message
+        );
+
+        let clash = err(
+            "mod x; type { Need[*A]: . { mk; get } } type { B[*G]: . { mk; get } } type Bad = Need[B];",
+        );
+        assert!(clash.contains("must allow `A[C]`"), "{clash}");
+        assert!(
+            clash.contains("Passing `B` here would require `C`"),
+            "{clash}"
+        );
+
+        let shadowed = err("mod x; fn bad[F](f: [*F] F[.] -> F[.]) { f[.](()) }");
+        assert!(shadowed.contains("type parameter `[*F]`"), "{shadowed}");
+        assert!(!shadowed.contains("F_n"), "{shadowed}");
+        let mixed = err(
+            "mod x; type { Need2[**F]: . { mk; get } } type { Mixed[X][*G]: . { mk; get } } type Bad = Need2[Mixed];",
+        );
+        assert!(
+            mixed
+                .contains("Passing `Mixed` here would require argument 2 to be a type constructor"),
+            "{mixed}"
+        );
+        let partial = err(
+            "mod x; type { Need[*F]: . { mk; get } } type { Mixed[X][*G]: . { mk; get } } type Bad = Need[Mixed[.]];",
+        );
+        assert!(
+            partial.contains("Passing `Mixed[.]` here would require `A` to be a type constructor"),
+            "{partial}"
+        );
+        let alias = err(
+            "mod x; type { Need[*F]: . { mk; get } } type { Mixed[X][*G]: . { mk; get } } type Part = Mixed[.]; type Bad = Need[Part];",
+        );
+        assert!(
+            alias.contains("Passing `Part` here would require `A` to be a type constructor"),
+            "{alias}"
+        );
+        let bare = err("mod x; type { Mixed[X][*G]: . { mk; get } } fn bad(_x: Mixed) { () }");
+        assert!(bare.contains("parameters like `[T1][*F2]`"), "{bare}");
+        let qualified = package_type_err(&[
+            "mod provider; pub type { Need[*F]: . { pub mk; pub get } }",
+            "mod main; import provider as d; type Bad = d.Need[d.Need];",
+        ]);
+        assert!(
+            qualified.contains("parameter `[*F]` of `d.Need`"),
+            "{qualified}"
+        );
+    }
+
+    #[test]
     fn local_host_type_arity_allows_partial_and_saturated_application() {
         ok(
             "mod x; host type Scalar; host type Box[T]; type { Carrier[*F]: . { mk; get; }; }; fn keep_partial(value: Carrier[Box]) -> Carrier[Box] { value } fn keep_saturated(value: Box[Scalar]) -> Box[Scalar] { value }",
         );
 
-        let message = err(
-            "mod x; host type Scalar; host type Box[T]; fn bad(value: Box[Scalar][ Scalar]) -> . { () }",
-        );
+        let src = "mod x; host type Scalar; host type Box[T]; fn bad(value: Box[Scalar][ Scalar]) -> . { () }";
+        let diagnostic = type_diag(src);
+        let start = src.rfind("Scalar").unwrap() as u32;
+        assert_eq!(diagnostic.span, Span::new(start, start + 6));
         assert!(
-            message.contains("`Box` has kind `*` and cannot be applied to a type argument"),
-            "got: {message}"
+            diagnostic
+                .message
+                .contains("`Box` takes only one type argument"),
+            "got: {}",
+            diagnostic.message
         );
     }
 
@@ -14920,7 +15025,8 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
     fn nullary_host_type_rejects_type_arguments() {
         let message = err("mod x; host type Scalar; fn bad(value: Scalar[Scalar]) -> . { () }");
         assert!(
-            message.contains("`Scalar` has kind `*` and cannot be applied to a type argument"),
+            message
+                .contains("`Scalar` is an ordinary type and cannot be applied to a type argument"),
             "got: {message}"
         );
     }
@@ -14933,7 +15039,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             "mod main; import provider {type Scalar; type Box} import decoy as d; fn bad(value: Box[Scalar][ Scalar]) -> . { () }",
         ]);
         assert!(
-            message.contains("`Box` has kind `*` and cannot be applied to a type argument"),
+            message.contains("`Box` takes only one type argument"),
             "got: {message}"
         );
     }
@@ -14946,7 +15052,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             "mod main; import provider as p; import decoy as d; fn keep(value: d.Box[p.Scalar][ p.Scalar]) -> d.Box[p.Scalar][ p.Scalar] { value } fn bad(value: p.Box[p.Scalar][ p.Scalar]) -> . { () }",
         ]);
         assert!(
-            message.contains("`p.Box` has kind `*` and cannot be applied to a type argument"),
+            message.contains("`p.Box` takes only one type argument"),
             "got: {message}"
         );
     }
@@ -15208,6 +15314,14 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
         // A bare integer literal uses the module's selected integer type.
         let m = module("mod main; host type I32 role(i32); fn use_lit() -> I32 { 42 }");
         check_module(&m).unwrap();
+    }
+
+    #[test]
+    fn literal_annotation_requires_a_host_type_in_square_brackets() {
+        for literal in ["42", r#""hi""#] {
+            let msg = err(&format!("mod x; fn f() {{ {literal}[.] }}"));
+            assert!(msg.contains("literal annotation `[Type]`"), "{msg}");
+        }
     }
 
     #[test]
@@ -23217,6 +23331,45 @@ fn generic_last() -> . {
 
     #[cfg(feature = "lsp")]
     #[test]
+    fn signature_requires_a_complete_unambiguous_layer_even_for_one_call() {
+        let mut index = PositionIndex::new();
+        let site = crate::ast::ExpressionSite {
+            id: crate::ast::ExpressionOccurrence::fresh().key(),
+            span: Span::new(10, 20),
+        };
+        let argument = |role| CallPresentationFact::Argument {
+            span: Span::new(15, 17),
+            role,
+        };
+        let value = argument(CallArgumentRole::Value(CallValueProjection::Tail {
+            first: 0,
+        }));
+        index.record_call_presentation("x", site, 0, value);
+        assert!(index.call_presentation("x", site.span).is_none());
+
+        index.record_call_presentation(
+            "x",
+            site,
+            0,
+            CallPresentationFact::Layer(CallLayerPresentation {
+                has_value_layer: true,
+                consumed: true,
+                implicit_unit: false,
+            }),
+        );
+        assert!(index.call_presentation("x", site.span).is_some());
+
+        let mut merged = index.clone();
+        index.record_call_presentation("x", site, 0, argument(CallArgumentRole::Type));
+        index.record_call_presentation("x", site, 0, value);
+        assert!(index.call_presentation("x", site.span).is_none());
+
+        merged.merge(index);
+        assert!(merged.call_presentation("x", site.span).is_none());
+    }
+
+    #[cfg(feature = "lsp")]
+    #[test]
     fn signature_source_copies_coalesce_only_when_complete_plans_agree() {
         let mut index = PositionIndex::new();
         let site = crate::ast::ExpressionSite {
@@ -29045,6 +29198,42 @@ fn generic_last() -> . {
                     let (error, _) = check_retained_error_with_scope(&package);
                     assert!(matches!(error, Error::Macro(_)), "{error:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn reflected_either_requires_both_handlers_to_construct_the_declared_result() {
+        for (left, right, valid) in [
+            ("l", "r", true),
+            ("v", "r", false),
+            ("l", "v", false),
+            ("__intrinsic_fst__(ct, __type_unit__(ct), l)", "r", false),
+        ] {
+            let source = format!(
+                "mod main; import __comptime__;
+                 pure fn expand(ct: __Comptime__, _x: __Checked_term__, _result: .)
+                     -> __Checked_term__ {{
+                     let t = __reflect_type__(ct)[. | .];
+                     let v = __intrinsic_left__(ct, t, __term_unit__(ct));
+                     __intrinsic_either__(ct, t, __type_unit__(ct), v,
+                         .(l: __Checked_term__) {{ {left} }},
+                         .(r: __Checked_term__) {{ {right} }})
+                 }}
+                 macro choose : . -> [T] T {{ impl expand }}
+                 pub fn run() {{ choose(()) }}"
+            );
+            let package = lowered_package(&[("main.kio", &source)]);
+            if valid {
+                let (checked, _) = check_retained_success(&package);
+                validate_substituted_package(checked.substituted()).unwrap();
+            } else {
+                let error = check_retained_error(&package);
+                assert!(matches!(error, Error::Macro(_)), "{error:?}");
+                assert!(
+                    error.diagnostic().message.contains("__intrinsic_either__"),
+                    "{error:?}"
+                );
             }
         }
     }

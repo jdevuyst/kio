@@ -6,7 +6,8 @@ use crate::ast::{
 use crate::pass::resolve::ResolvePhase;
 use crate::span::Span;
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static INITIALIZATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -71,7 +72,8 @@ pub(crate) struct PrimeTypeRequalifier {
 }
 
 impl PrimeTypeRequalifier {
-    #[cfg(all(test, feature = "surface"))]
+    #[cfg(test)]
+    #[cfg(feature = "surface")]
     pub(crate) fn initialization_count_for_test() -> usize {
         INITIALIZATIONS.get()
     }
@@ -87,7 +89,8 @@ impl PrimeTypeRequalifier {
     where
         P: ResolvePhase,
     {
-        #[cfg(all(test, feature = "surface"))]
+        #[cfg(test)]
+        #[cfg(feature = "surface")]
         INITIALIZATIONS.set(INITIALIZATIONS.get() + 1);
         let mut selective_local_names: HashMap<String, HashMap<String, BTreeSet<String>>> =
             HashMap::new();

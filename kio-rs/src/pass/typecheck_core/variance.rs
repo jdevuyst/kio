@@ -109,7 +109,8 @@ struct ImportedVarianceCache {
     bypass_ready_reuse: bool,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 impl ImportedVarianceCache {
     fn without_ready_reuse() -> Self {
         Self {
@@ -185,7 +186,8 @@ where
     VarianceEnv { local, imported }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn compute_variance_env_without_imported_ready_reuse<P>(ctx: &PayloadCtx<'_, '_, P>) -> VarianceEnv
 where
     P: crate::pass::resolve::ResolvePhase + Clone,
@@ -666,7 +668,8 @@ where
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 mod tests {
     use super::*;
     use crate::ast::Lowered;

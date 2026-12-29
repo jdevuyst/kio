@@ -1,7 +1,5 @@
-Return-type-driven type-argument inference. language.md § Type
-system: elided / `_`-marked type-args at a call site are solved
-by unifying both the value-arg types AND the call's expected
-return type. Covers the canonical `__absurd__` case (binder
-reachable ONLY through the return), a mixed case where the
-return type contributes one binder while value-args contribute
-another, and the `_`-marked spelling.
+The calls to `__absurd__` and `__left__` omit every type argument.
+For `__absurd__`, only the expected result fixes the type argument.
+For `__left__`, the input fixes the first type and the expected
+result fixes the second. See `typecheck_underscore_marked_type_args`
+for the same inference with explicit holes.

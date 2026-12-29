@@ -323,8 +323,9 @@ are admitted, and a `source` block declares **exactly one** of them:
   (`file://`, `https://`, `git@…`, …) and `ref "<rev>"` names a single revision
   designator that git resolves uniformly — a branch name, a tag, or a commit SHA.
   Both keys are required; a `git` without a `ref` (or a `ref` without a `git`) is
-  a parse error. An optional `path` selects an exact package manifest inside
-  that checkout. All present fields are unique strings and may occur in any order.
+  a parse error. Each key may appear once, in any order. A string `path`
+  selects an exact package manifest in the checkout. Writing `path ()`
+  has the same effect as omitting `path`.
 
 ```kio
 // foobar.dep.kio — one package in a git repository

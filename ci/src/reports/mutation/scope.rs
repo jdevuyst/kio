@@ -14,6 +14,7 @@ const TARGETS: &[&str] = &[
     "src/pass/macro_registry.rs",
     "src/pass/substitute/**",
     "src/normalization.rs",
+    "src/pass/enriched_type.rs",
     "src/pass/optimize.rs",
     "src/prime/**",
 ];
@@ -21,6 +22,7 @@ const FILES: &[&str] = &[
     "src/pass/typecheck_full.rs",
     "src/pass/macro_registry.rs",
     "src/normalization.rs",
+    "src/pass/enriched_type.rs",
     "src/pass/optimize.rs",
 ];
 const DIRS: &[&str] = &[
@@ -34,7 +36,13 @@ const DIRS: &[&str] = &[
 // Test modules, optional metrics and residual-value rendering do not
 // choose reductions. Each exclusion must point to an existing file.
 const EXCLUDED: &[&str] = &[
+    "src/pass/substitute/checked_call_tests.rs",
+    "src/pass/typecheck_core/apply/fills/tests/boundary_reuse_tests.rs",
+    "src/pass/typecheck_core/contract_tests.rs",
+    "src/pass/typecheck_core/memo/template_result_tests.rs",
     "src/pass/typecheck_full/annotation_plan_public_tests.rs",
+    "src/pass/typecheck_full/eval_module_copy_tests.rs",
+    "src/pass/typecheck_full/result_split_tests.rs",
     "src/normalization/execution/type_depth_tests.rs",
     "src/normalization/metrics.rs",
     "src/normalization/render.rs",
@@ -142,7 +150,8 @@ fn check_sites(optimizer: &str) -> Result<(), String> {
 }
 
 pub(crate) struct Scope {
-    pub(super) targets: Vec<String>,
+    targets: Vec<String>,
+    production: BTreeSet<String>,
 }
 
 fn covers(glob: &str, file: &str) -> bool {
@@ -153,16 +162,19 @@ fn covers(glob: &str, file: &str) -> bool {
 }
 
 impl Scope {
-    pub(super) fn load(root: &Path) -> Result<Self, String> {
+    pub(super) fn targets(root: &Path) -> Result<Vec<String>, String> {
         let inventory = read(&root.join("ci/reports/normalizer-semantic-sources.txt"))?;
         let mut targets: Vec<_> = TARGETS.iter().map(|s| s.to_string()).collect();
         targets.extend(rows(&inventory)?.into_iter().map(str::to_owned));
-        Ok(Self { targets })
+        Ok(targets)
     }
 
     pub(crate) fn check(root: &Path) -> Result<Self, String> {
-        let scope = Self::load(root)?;
-        let files = production(root)?;
+        let scope = Self {
+            targets: Self::targets(root)?,
+            production: production(root)?,
+        };
+        let files = &scope.production;
         if !files
             .iter()
             .filter(|f| f.starts_with("src/normalization/"))
@@ -172,7 +184,7 @@ impl Scope {
                 "normalizer source inventory disagrees with semantic mutation scope".into(),
             );
         }
-        for file in &files {
+        for file in files {
             if !scope.targets.iter().any(|t| covers(t, file)) {
                 return Err(format!("untargeted production source: {file}"));
             }
@@ -187,14 +199,26 @@ impl Scope {
     }
 
     pub(crate) fn configure(&self, command: &mut Command) {
-        for target in &self.targets {
-            command.arg("--file").arg(target);
+        for file in &self.production {
+            command.arg("--file").arg(file);
         }
     }
 
     pub(crate) fn validate(&self, list: &str) -> Result<(), String> {
         let rows = rows(list)?;
-        let candidates: Vec<_> = rows.iter().filter_map(|row| row.split_once(':')).collect();
+        let mut candidates = Vec::with_capacity(rows.len());
+        for row in rows {
+            let (file, action) = row
+                .split_once(':')
+                .filter(|(_, action)| !action.trim().is_empty())
+                .ok_or_else(|| format!("invalid mutation candidate: {row:?}"))?;
+            if !self.production.contains(file) {
+                return Err(format!(
+                    "mutation candidate outside production scope: {file}"
+                ));
+            }
+            candidates.push((file, action));
+        }
         for target in &self.targets {
             let count = candidates
                 .iter()
@@ -231,12 +255,18 @@ mod tests {
     fn real_scope_requires_complete_target_and_optimizer_evidence() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let scope = Scope::check(repo).unwrap();
+        let mut command = Command::new("cargo-mutants");
+        scope.configure(&mut command);
+        let args: Vec<_> = command.get_args().collect();
+        let expected: Vec<_> = scope
+            .production
+            .iter()
+            .flat_map(|file| ["--file", file.as_str()])
+            .collect();
+        assert_eq!(args, expected);
         let mut list = String::new();
-        for target in &scope.targets {
-            list.push_str(&format!(
-                "{}:1: synthetic\n",
-                target.replace("**", "one.rs")
-            ));
+        for file in production(repo).unwrap() {
+            list.push_str(&format!("{file}:1:1: synthetic\n"));
         }
         for site in SITES {
             list.push_str(&format!("{OPTIMIZER}:2: replace {site} -> ()\n"));
@@ -249,7 +279,11 @@ mod tests {
                 .unwrap_err()
                 .contains("constant_fold")
         );
-        let no_module = list.replace("src/prime/one.rs", "src/primed/one.rs");
+        let no_module: String = list
+            .lines()
+            .filter(|line| !line.starts_with("src/prime/"))
+            .map(|line| format!("{line}\n"))
+            .collect();
         assert!(
             scope
                 .validate(&no_module)
@@ -257,5 +291,10 @@ mod tests {
                 .contains("src/prime/**")
         );
         assert!(scope.validate(&list.repeat(2)).is_err());
+        assert!(scope.validate(&format!("{list}invalid\n")).is_err());
+        let tests = "src/pass/typecheck_core/contract_tests.rs";
+        assert!(sources(repo).unwrap().contains(tests));
+        let extra = format!("{list}{tests}:3:1: replace helper -> ()\n");
+        assert!(scope.validate(&extra).unwrap_err().contains(tests));
     }
 }

@@ -1,8 +1,8 @@
 {
   "taba": {
-    "reason": "The private declarations are the compiler acceptance examples for application of an abstract nominal type.",
+    "reason": "The private function tests whether `F[A]` is valid for a type parameter `[*F]`.",
     "source": [
-      ["src/main.kio", "UnusedPrivateDeclaration", 377, 384, "rebrand"]
+      ["src/main.kio", "UnusedPrivateDeclaration", 77, 85, "identity"]
     ]
   }
 }

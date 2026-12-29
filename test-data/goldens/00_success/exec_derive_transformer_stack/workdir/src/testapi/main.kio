@@ -6,28 +6,12 @@ import macros/derive { macro derive }
 import testapi { type Int; type String }
 import testapi/io { fn print }
 
-// The motivating `derive` use case: composing a `Monad` instance for a
-// monad-transformer stack `State_t(Int, Maybe_t(Maybe))` from per-layer
-// rules. `State_t` / `Maybe_t` are kind-`*→*` *transformer* type
-// constructors — a newtype with a kind-`*→*` parameter applied as
-// `m(…)` in its carrier — so the stack `State_t(Int, Maybe_t(Maybe))`
-// nests one transformer carrier inside another. Runs identically on
-// `js` and `rust`; the `derive` surface form also lowers cleanly to
-// the `kio-prime` target (verified by the kio-prime round-trip check).
 pub type { Maybe[A]: . | A { pub mk; pub get } }
 
-// `Maybe_t[*M][A] : M((. | A))` — the short-circuit transformer
-// over any monad `m`.
 pub type { Maybe_t[*M][A]: M[. | A] { pub mk; pub get } }
 
-// `State_t[S][*M][A] : S -> M((S & A))` — threaded state over
-// any monad `m`. A leading kind-`*` slot (`s`), a kind-`*→*` slot
-// (`m`), and a function payload.
 pub type { State_t[S][*M][A]: S -> M[S & A] { pub mk; pub get } }
 
-// `pure` / `bind` as two single-method dictionaries. `Pure` supplies the
-// lift each transformer needs to inject a value into the inner monad;
-// `Monad` is the spec's bind. Both are derived for the stack.
 pub type { Pure[*F]: [A] A -> F[A] { pub mk; pub get } }
 
 pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
@@ -98,11 +82,9 @@ fn state_t_monad[S][*M](inner: Monad[M], _inner_pure: Pure[M]) -> Monad[State_t[
     );
 }
 
-// Derive the `Monad` and `Pure` instances for the three-level stack, lift
-// a value in, bind it through the derived monad, run the state function,
-// and read the result back. Crossing the derived dictionary round-trips
-// the `State_t(Int, Maybe_t(Maybe))` carrier — a three-layer transformer
-// stack — through the abstract higher-kinded carrier at runtime.
+// Each layer needs a constructor of kind *→*. Applying Maybe_t to Maybe
+// supplies one for State_t. Fixing the state type and the inner constructor
+// leaves State_t[Int][Maybe_t[Maybe]] ready for both dictionaries.
 fn run() -> String {
   let stack =
     derive((state_t_monad, maybe_t_monad, maybe_monad, state_t_pure, maybe_t_pure, maybe_pure))[Monad[State_t[Int][Maybe_t[Maybe]]]];

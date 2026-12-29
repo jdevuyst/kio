@@ -15,10 +15,10 @@
 //! - `Expr::UserMacro` — reference palettes, `match`, `derive`, and
 //!   package-defined macro calls alike.
 //! - `Expr::Ufcs` — regular UFCS (`r.>f`) and macro-UFCS
-//!   (`r.>iso[T]`) dispatch.
+//!   (`r.>iso`) dispatch.
 //! - `Item::Labels` — compact nominal declarations.
 //! - `Item::LiteralAlias` — `lit` declarations.
-//! - `Item::Equiv`, `Item::Op`, `Item::Fold`, term-level `Item::RecGroup`, and
+//! - `Item::Equiv`, `Item::Op`, `Item::VariadicOperator`, term-level `Item::RecGroup`, and
 //!   user macro declarations; operator-pattern imports are
 //!   rejected for the same reason. `Item::TypeRecGroup` is shared Kio' syntax
 //!   and survives this lowering.
@@ -184,10 +184,8 @@ impl SurfaceToPrime for PrimeLower {
         &mut self,
         ufcs: crate::prime::walk::SurfaceUfcs,
     ) -> Result<Expr<Prime>, Error> {
-        // Both regular UFCS (`r.>f(args)`) and macro-UFCS
-        // (`r.>iso(T)`) are rejected at the Surface → Prime
-        // boundary — Kio' admits neither spelling. The diagnostic
-        // distinguishes them so the user sees the form they wrote.
+        // Prime rejects UFCS before resolving the selected name. Only an
+        // already annotated tree can identify a macro call at this point.
         let label = if ufcs.macro_call.is_some() {
             "macro-form UFCS dispatch (`r.>iso`)"
         } else {
@@ -467,10 +465,8 @@ mod tests {
 
     // ---- Spine-palette rejection ----------------------------------------
     //
-    // Each of the nine spine-palette forms is surface-only, just like
-    // the algebraic palette; the kio-prime binary rejects every one
-    // at the Surface → Prime boundary. The explicit selected import
-    // establishes each call's macro kind without consulting its provider.
+    // These examples select macros from the spine palette. Prime rejects
+    // the macro import before inspecting the call or loading the provider.
 
     #[test]
     fn lower_module_rejects_reorder_sum() {

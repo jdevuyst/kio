@@ -8833,57 +8833,105 @@ fn un_type_origins(origins: Type_origins) -> . | (Type_origin & Type_origins) {
   };
 }
 
-type { Identity_group_opened: I32 & Toks }
+type { Punct_run_done: Toks }
 
-fn identity_open_groups(ts: Toks) -> Identity_group_opened {
-  loop (
-    , .(state: I32 & Toks) {
-        match (state) {
-          .(count: I32, remaining: Toks) {
-            if (sig_head_is(remaining, 40[I32])) {
-              widen_sum((add_i32(count, 1[I32]), sig_rest(remaining))) [
-                | (I32 & Toks)
-                | Identity_group_opened
-                ];
+fn skip_punct_run(ts: Toks, code: I32) -> Toks {
+  Punct_run_done.get (
+    , loop (
+        , .(remaining: Toks) {
+            if (sig_head_is(remaining, code)) {
+              widen_sum(sig_rest(remaining))[Toks | Punct_run_done];
             } else {
-              widen_sum(Identity_group_opened.mk((count, remaining))) [
-                | (I32 & Toks)
-                | Identity_group_opened
-                ];
+              widen_sum(Punct_run_done.mk(remaining))[Toks | Punct_run_done];
             };
-          };
-        };
-      }
-    , (0[I32], ts)
+          }
+        , ts
+        )
     );
 }
 
-fn identity_close_groups(count: I32, ts: Toks) -> . | Toks {
+fn chain_kind(ts: Toks) -> Chain_operator | . {
+  if (sig_head_is(ts, c_amp())) {
+    widen_sum(product_operator())[Chain_operator | .];
+  } else if (sig_head_is(ts, c_bar())) {
+    widen_sum(sum_operator())[Chain_operator | .];
+  } else {
+    widen_sum(())[Chain_operator | .];
+  };
+}
+
+// A single operand keeps its identity, including inside type arguments.
+// Remember the leading operator at each depth so a trailing run must agree.
+type Identity_layers = List[Chain_operator | .];
+
+type Identity_groups = Identity_layers & (Chain_operator | .);
+
+type { Identity_group_opened: Identity_groups & Toks }
+
+fn skip_chain_run(ts: Toks, op: Chain_operator | .) -> Toks {
+  match (op) {
+    (.(kind: Chain_operator) { skip_punct_run(ts, Chain_operator.get(kind)) }, .(_none: .) { ts });
+  };
+}
+
+fn identity_open_groups(ts: Toks) -> Identity_group_opened {
   loop (
-    , .(state: I32 & Toks) {
+    , .(state: Identity_layers & Toks) {
         match (state) {
-          .(remaining_count: I32, remaining: Toks) {
-            if (eq_i32(remaining_count, 0[I32])) {
-              widen_sum(widen_sum(remaining)[. | Toks])[(I32 & Toks) | . | Toks];
-            } else if (sig_head_is(remaining, 41[I32])) {
-              widen_sum((sub_i32(remaining_count, 1[I32]), sig_rest(remaining))) [
-                | (I32 & Toks)
-                | .
-                | Toks
+          .(outer: Identity_layers, remaining: Toks) {
+            let leading = chain_kind(remaining);
+            let start = skip_chain_run(remaining, leading);
+            if (sig_head_is(start, 40[I32])) {
+              widen_sum((cons(leading, outer), sig_rest(start))) [
+                | (Identity_layers & Toks)
+                | Identity_group_opened
                 ];
             } else {
-              widen_sum(widen_sum(())[. | Toks])[(I32 & Toks) | . | Toks];
+              widen_sum(Identity_group_opened.mk(((outer, leading), start))) [
+                | (Identity_layers & Toks)
+                | Identity_group_opened
+                ];
             };
           };
         };
       }
-    , (count, ts)
+    , (nil[Chain_operator | .], ts)
+    );
+}
+
+fn identity_close_groups(groups: Identity_groups, ts: Toks) -> . | Toks {
+  loop (
+    , .(state: Identity_groups & Toks) {
+        let .((outer, leading), remaining) = state;
+        let after =
+          match (leading) {
+            (
+              , .(kind: Chain_operator) { skip_punct_run(remaining, Chain_operator.get(kind)) }
+              , .(_none: .) { skip_chain_run(remaining, chain_kind(remaining)) }
+              );
+          };
+        match (uncons(outer)) {
+          (
+            , .(op: Chain_operator | ., rest: Identity_layers) {
+                if (sig_head_is(after, 41[I32])) {
+                  widen_sum(((rest, op), sig_rest(after)))[(Identity_groups & Toks) | . | Toks];
+                } else {
+                  widen_sum(widen_sum(())[. | Toks])[(Identity_groups & Toks) | . | Toks];
+                };
+              }
+            , .(_done: .) {
+                widen_sum(widen_sum(after)[. | Toks])[(Identity_groups & Toks) | . | Toks];
+              }
+            );
+        };
+      }
+    , (groups, ts)
     );
 }
 
 fn identity_alias_argument(name: String, ts: Toks) -> . | Toks {
   match (Identity_group_opened.get(identity_open_groups(ts))) {
-    .(groups: I32, at_argument: Toks) {
+    .(groups: Identity_groups, at_argument: Toks) {
       match (sig_head_word(at_argument)) {
         (
           , .(argument_name: String) {
@@ -8949,7 +8997,7 @@ fn identity_alias_args(binders: Binders, ts: Toks) -> . | Toks {
 
 type { Identity_alias_target_read: String & Toks }
 
-fn identity_alias_target_read_close(target: String, groups: I32, after: Toks) ->
+fn identity_alias_target_read_close(target: String, groups: Identity_groups, after: Toks) ->
   | .
   | Identity_alias_target_read
   {
@@ -8968,7 +9016,7 @@ fn identity_alias_target_read_close(target: String, groups: I32, after: Toks) ->
 
 fn read_identity_alias_target(binders: Binders, ts: Toks) -> . | Identity_alias_target_read {
   match (Identity_group_opened.get(identity_open_groups(ts))) {
-    .(groups: I32, at_target: Toks) {
+    .(groups: Identity_groups, at_target: Toks) {
       match (read_type_path(at_target)) {
         (
           , .(read: Type_path_read) {
@@ -10123,23 +10171,6 @@ fn resolve_exact_type_head(name: String, env: Type_env) -> Exact_type_head_resul
   };
 }
 
-type { Punct_run_done: Toks }
-
-fn skip_punct_run(ts: Toks, code: I32) -> Toks {
-  Punct_run_done.get (
-    , loop (
-        , .(remaining: Toks) {
-            if (sig_head_is(remaining, code)) {
-              widen_sum(sig_rest(remaining))[Toks | Punct_run_done];
-            } else {
-              widen_sum(Punct_run_done.mk(remaining))[Toks | Punct_run_done];
-            };
-          }
-        , ts
-        )
-    );
-}
-
 fn canonical_starts_atom(ts: Toks) -> Bool {
   match (sig_head_word(ts)) {
     (
@@ -10161,15 +10192,13 @@ type { Ctp_expr: Toks & Bool }
 
 type { Ctp_chain: Toks }
 
-type { Ctp_arrow: Toks }
-
 type { Ctp_atom: Toks }
 
 type { Ctp_return: Canonical_type & Toks }
 
 type { Ctp_chain_return: Canonical_type & Toks & Bool }
 
-type Ctp_task_shape = Ctp_expr | Ctp_chain | Ctp_arrow | Ctp_atom | Ctp_return | Ctp_chain_return;
+type Ctp_task_shape = Ctp_expr | Ctp_chain | Ctp_atom | Ctp_return | Ctp_chain_return;
 
 type { Ctp_task: Ctp_task_shape }
 
@@ -10185,8 +10214,6 @@ rec {
   type { Ctc_prefix: Canonical_binders & Type_env & Ctp_cont };
   type { Ctc_expr_chain: Bool & Ctp_cont };
   type { Ctc_expr_arrow: Canonical_type & Ctp_cont };
-  type { Ctc_arrow_atom: Ctp_cont };
-  type { Ctc_arrow_rhs: Canonical_type & Ctp_cont };
   type { Ctc_chain_first: (Chain_operator | .) & Ctp_cont };
   type { Ctc_chain_item: Chain_operator & Canonical_types & Ctp_cont };
   type { Ctc_paren: Ctp_cont };
@@ -10197,8 +10224,6 @@ rec {
     | Ctc_prefix
     | Ctc_expr_chain
     | Ctc_expr_arrow
-    | Ctc_arrow_atom
-    | Ctc_arrow_rhs
     | Ctc_chain_first
     | Ctc_chain_item
     | Ctc_paren
@@ -10238,13 +10263,6 @@ fn ctp_parse_expr(ts: Toks, cont: Ctp_cont, env: Type_env) -> Ctp_state | Canoni
 
 fn ctp_parse_chain(ts: Toks, cont: Ctp_cont, env: Type_env) -> Ctp_state | Canonical_type_result {
   widen_sum(mk_ctp_state(Ctp_task.mk(widen_sum(Ctp_chain.mk(ts))[Ctp_task_shape]), cont, env)) [
-    | Ctp_state
-    | Canonical_type_result
-    ];
-}
-
-fn ctp_parse_arrow(ts: Toks, cont: Ctp_cont, env: Type_env) -> Ctp_state | Canonical_type_result {
-  widen_sum(mk_ctp_state(Ctp_task.mk(widen_sum(Ctp_arrow.mk(ts))[Ctp_task_shape]), cont, env)) [
     | Ctp_state
     | Canonical_type_result
     ];
@@ -10299,16 +10317,6 @@ fn punct_after_arrow(ts: Toks) -> . | Toks {
   };
 }
 
-fn chain_kind(ts: Toks) -> Chain_operator | . {
-  if (sig_head_is(ts, c_amp())) {
-    widen_sum(product_operator())[Chain_operator | .];
-  } else if (sig_head_is(ts, c_bar())) {
-    widen_sum(sum_operator())[Chain_operator | .];
-  } else {
-    widen_sum(())[Chain_operator | .];
-  };
-}
-
 fn finish_chain (
   , reversed: Canonical_types
   , op: Chain_operator
@@ -10316,7 +10324,8 @@ fn finish_chain (
   , cont: Ctp_cont
   , env: Type_env
   ) -> Ctp_state | Canonical_type_result {
-  if (canonical_types_have_base_kind(reversed)) {
+  // A one-item chain groups the operand without applying a type constructor.
+  if (canonical_types_have_base_kind(reversed) || eq_i32(canonical_types_len(reversed), 1[I32])) {
     ctp_return_chain(fold_canonical_chain(reversed, op), rest, .t[Bool], cont, env);
   } else {
     canonical_parse_failure("product and sum operands must have base kind"[String]);
@@ -10763,7 +10772,7 @@ fn ctp_step(state: Ctp_state) -> Ctp_state | Canonical_type_result {
                       if (sig_head_is(after, c_amp()) || sig_head_is(after, c_bar())) {
                         canonical_parse_failure("mixing `&` and `|` requires explicit parentheses"[String]);
                       } else if (canonical_starts_atom(after)) {
-                        ctp_parse_arrow (
+                        ctp_parse_atom (
                           , after
                           , Ctp_cont.mk (
                               , widen_sum (
@@ -10777,7 +10786,7 @@ fn ctp_step(state: Ctp_state) -> Ctp_state | Canonical_type_result {
                       };
                     }
                   , .(_none: .) {
-                      ctp_parse_arrow (
+                      ctp_parse_atom (
                         , ts
                         , Ctp_cont.mk (
                             , widen_sum(Ctc_chain_first.mk((widen_sum(())[Chain_operator | .], cont)))[Ctp_cont_shape]
@@ -10787,13 +10796,6 @@ fn ctp_step(state: Ctp_state) -> Ctp_state | Canonical_type_result {
                     }
                   );
               };
-            }
-          , .(arrow: Ctp_arrow) {
-              ctp_parse_atom (
-                , Ctp_arrow.get(arrow)
-                , Ctp_cont.mk(widen_sum(Ctc_arrow_atom.mk(cont))[Ctp_cont_shape])
-                , env
-                );
             }
           , .(atom: Ctp_atom) {
               let ts = Ctp_atom.get(atom);
@@ -10911,41 +10913,6 @@ fn ctp_step(state: Ctp_state) -> Ctp_state | Canonical_type_result {
                         }
                       , .(outer_arrow: Ctc_expr_arrow) {
                           match (Ctc_expr_arrow.get(outer_arrow)) {
-                            .(left: Canonical_type, parent: Ctp_cont) {
-                              match (checked_canonical_arrow(left, value)) {
-                                (
-                                  , .(arrow: Canonical_type) {
-                                      ctp_return_type(arrow, rest, parent, env);
-                                    }
-                                  , .(diag: Diag) {
-                                      widen_sum(widen_sum(Ctp_bad.mk(diag))[Canonical_type_result]) [
-                                        | Ctp_state
-                                        | Canonical_type_result
-                                        ];
-                                    }
-                                  );
-                              };
-                            };
-                          };
-                        }
-                      , .(after_atom: Ctc_arrow_atom) {
-                          let parent = Ctc_arrow_atom.get(after_atom);
-                          match (punct_after_arrow(rest)) {
-                            (
-                              , .(rhs: Toks) {
-                                  ctp_parse_expr_with_chain (
-                                    , rhs
-                                    , .f[Bool]
-                                    , Ctp_cont.mk(widen_sum(Ctc_arrow_rhs.mk((value, parent)))[Ctp_cont_shape])
-                                    , env
-                                    );
-                                }
-                              , .(_no_arrow: .) { ctp_return_type(value, rest, parent, env) }
-                              );
-                          };
-                        }
-                      , .(arrow_rhs: Ctc_arrow_rhs) {
-                          match (Ctc_arrow_rhs.get(arrow_rhs)) {
                             .(left: Canonical_type, parent: Ctp_cont) {
                               match (checked_canonical_arrow(left, value)) {
                                 (
@@ -11109,12 +11076,6 @@ fn ctp_step(state: Ctp_state) -> Ctp_state | Canonical_type_result {
                           canonical_parse_failure("internal canonical parser continuation mismatch"[String]);
                         }
                       , .(_other: Ctc_expr_arrow) {
-                          canonical_parse_failure("internal canonical parser continuation mismatch"[String]);
-                        }
-                      , .(_other: Ctc_arrow_atom) {
-                          canonical_parse_failure("internal canonical parser continuation mismatch"[String]);
-                        }
-                      , .(_other: Ctc_arrow_rhs) {
                           canonical_parse_failure("internal canonical parser continuation mismatch"[String]);
                         }
                       , .(_other: Ctc_chain_first) {

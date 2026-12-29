@@ -12,10 +12,7 @@ fn box_monad() -> Monad[Box] {
   Monad.mk(.[A][B](m, k) { k(Box.get(m)) });
 }
 
-// The target is elided as `_`; the function's declared return type
-// pins the goal to `Monad(Box)` via the surrounding expected type,
-// the same convention the other solver bangs use for their trailing
-// target slot.
+// The result type of box_instance supplies the target Monad[Box].
 fn box_instance() -> Monad[Box] { derive(box_monad) }
 
 fn use_derived() -> String {

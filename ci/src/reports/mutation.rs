@@ -59,7 +59,7 @@ pub(super) fn run(root: &Path, args: &[OsString]) -> Result<i32, String> {
     match Mode::parse(args)? {
         Mode::Help => Mode::help(),
         Mode::Sites => scope::firing_sites(),
-        Mode::Targets => println!("{}", Scope::load(root)?.targets.join("\n")),
+        Mode::Targets => println!("{}", Scope::targets(root)?.join("\n")),
         Mode::Sources => {
             for file in scope::production(root)? {
                 println!("{file}")

@@ -1,1 +1,1 @@
-kind
+parameter `\[\*F\]` of `Monad` expects a type constructor taking one ordinary type, but `Flat` is an ordinary type

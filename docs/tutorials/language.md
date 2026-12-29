@@ -210,8 +210,8 @@ Selective imports have a nonempty braced list even for one name. A long list
 keeps `{` on the module-path line and places each item on its own indented
 line. Each local name or module alias is introduced once: repeating an import
 is an error, even from the same provider. The two fixed builtin block imports
-are idempotent. Macros and literal aliases require selective imports; qualified
-expression references expose functions and types.
+are idempotent. Import external macro names and literal aliases selectively.
+Qualified expression references expose functions and types.
 
 ### pub and fn
 
@@ -439,6 +439,10 @@ return annotation can stay bare, as in `fn pair(n: Int) -> Int & Int`.
 Returning another function uses the type-expression rule again:
 `fn make_pair() -> Int -> (Int & Int)`. Arrow-only chains such as
 `Int -> Int -> Int` need no extra parentheses.
+
+When a member of a pair or sum has its own type parameter, put the whole
+member in parentheses. For example, `Int & ([A] A -> A)` pairs an integer with a
+function that can be called at any type.
 
 Checked annotations may mix concrete structure with local `_` placeholders,
 but a placeholder cannot sit beneath a `forall` written inside that same
@@ -1084,6 +1088,6 @@ The next layer is in [docs/guides/](../guides/), in roughly dependency order:
 And [docs/poc/](../poc/) contains case studies that read through executable proof-of-concept packages end to end:
 
 - [The optics library](../poc/optics.md) — lenses, prisms, and isos as function pairs, the operator DSL, and the spine palette in use.
-- [Higher-kinded types](../poc/hkt.md) — kinded brands, instance dictionaries, `do`-block pipelines, and `derive`.
+- [Higher-kinded types](../poc/hkt.md) — use the same `do` block with `Box` and `Identity` and select a dictionary with `derive`.
 
 For the language as a contract — productions, precise semantics, type-system rules — read [`specs/language.md`](../../specs/language.md). For how to embed a Kio package in your environment, see [docs/hosts/](../hosts/). For the full `kio` command-line surface, [`specs/cli.md`](../../specs/cli.md).

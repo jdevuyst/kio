@@ -2,36 +2,27 @@ mod testapi/main;
 
 import __intrinsics__;
 
-import testapi {type String}
-import testapi/io {fn print}
+import testapi { type String }
+import testapi/io { fn print }
 
-// Exercise the `let <U> x = e;` parser-level sugar against a
-// curried CPS projector.
-//
-// `Boxed_string` is an existential-bearing newtype. The projector
-// `Boxed_string.get` has the curried CPS form
-//
-//   ([], v: Boxed_string) -> [R](k: [U](U & String) -> R) -> R
-//
-// so the outer call `Boxed_string.get(b)` returns a
-// polymorphic CPS function. The let-sugar `let <U> pair = e;`
-// desugars at parse time to `e(_, .[U](pair) { rest })`, applying
-// the CPS function to a continuation. The leading `_` lets the
-// typer infer the result type from the continuation's body.
-//
-// The CPS function checks the continuation against its expected
-// polymorphic function type, so the unannotated `pair` parameter is
-// bound at `U & String` before the body is checked. The explicit
-// `__snd__` type arguments then select the string component.
-type { Boxed_string <U> : U & String {
-  pub mk;
-  pub get
-  }; }
+type { Boxed_string <U>: U & String { pub mk; pub get } }
 
-fn box_string(s: String) -> Boxed_string { Boxed_string.mk((s, s)) }
-
-fn extract_string(b: Boxed_string) -> String {
-  Boxed_string.get(b)[_](.[U](pair) { __snd__[U][String](pair) })
+fn box_string(hidden: String, visible: String) -> Boxed_string {
+  Boxed_string.mk((hidden, visible));
 }
 
-pub fn main() { let b = box_string("let-unpack-sugar-ok\n"); print(extract_string(b)) }
+// In both functions the projector gives pair the type U & String.
+// Only the second function uses an existential-opening let.
+fn extract_explicit(b: Boxed_string) -> String {
+  Boxed_string.get(b)[_](.[U](pair) { __snd__[U][String](pair) });
+}
+
+fn extract_string(b: Boxed_string) -> String {
+  let .(<U> pair) = Boxed_string.get(b);
+  __snd__[U][String](pair);
+}
+
+pub fn main() {
+  print(extract_explicit(box_string("hidden", "explicit-unpack-ok\n")));
+  print(extract_string(box_string("hidden", "let-unpack-sugar-ok\n")));
+}

@@ -1150,7 +1150,7 @@ impl Parser {
         };
 
         let mut used_chain = leading_op.is_some();
-        if leading_op.is_some() && !self.peek_starts_type_atom() {
+        if leading_op.is_some() && !self.peek_starts_type_operand() {
             if !allow_chain {
                 return self
                     .err("product and sum types on the right of `->` must be parenthesized");
@@ -1185,7 +1185,7 @@ impl Parser {
                     self.skip_chain_seps(op);
                     // Trailing-op rule: a run of operators may
                     // absorb into the chain's terminator.
-                    if !self.peek_starts_type_atom() {
+                    if !self.peek_starts_type_operand() {
                         break;
                     }
                     self.type_atom()?;
@@ -1212,8 +1212,9 @@ impl Parser {
         Ok(())
     }
 
-    /// A run of product or sum separators can also end the chain.
-    fn peek_starts_type_atom(&self) -> bool {
+    /// A bare generic prefix starts an invalid operand. Diagnose it at
+    /// the bracket instead of treating the separator as trailing.
+    fn peek_starts_type_operand(&self) -> bool {
         self.at_sym(".")
             || self.at_sym("!")
             || self.peek_starts_type_bracket()
@@ -1223,8 +1224,6 @@ impl Parser {
             )
     }
 
-    /// One atom in a type expression. Handles all paren-prefixed forms
-    /// by one-token lookahead after `(`.
     fn type_atom(&mut self) -> Result<(), ParseError> {
         match self.peek_kind() {
             Some(k) if k.is_sym(".") => {
@@ -1237,15 +1236,16 @@ impl Parser {
             }
             Some(TokenKind::LParen) => self.paren_type(),
             Some(TokenKind::Ident(_)) => self.type_path(),
-            Some(_) if self.peek_starts_type_bracket() => self.type_signature_prefix(),
+            Some(_) if self.peek_starts_type_bracket() => self.err(
+                "parenthesize the whole generic type in a product or sum, for example `A & ([X] X)` or `A | ([X] X)`",
+            ),
             _ => self.err("expected a type"),
         }
     }
 
     fn type_path(&mut self) -> Result<(), ParseError> {
-        // `_` is the surface-level type-inference placeholder. Kio'
-        // has no inference — every type position is explicit — so
-        // `_` is not a valid Kio' type.
+        // Kio' can complete omitted lambda annotations, but an explicit
+        // type cannot contain the surface placeholder `_`.
         if self.ident_named("_") {
             return self.err("`_` type placeholder is not in Kio'");
         }
@@ -1279,97 +1279,19 @@ impl Parser {
         Ok(())
     }
 
-    /// Disambiguates the `(` … `)`-prefixed type productions. Accepts
-    /// grouping, product chains, and sum chains. Chain-operator runs
-    /// collapse per the language-level rule.
     fn paren_type(&mut self) -> Result<(), ParseError> {
         self.expect_kind(&TokenKind::LParen, "`(`")?;
-
-        // A leading operator pins the chain shape: `& A & B …` is a
-        // product chain and `| A | B …` is a sum chain.
-        let leading_chain_op: Option<char> = if self.at_amp_chain_sep() {
-            self.skip_chain_seps('&');
-            Some('&')
-        } else if self.at_pipe_chain_sep() {
-            self.skip_chain_seps('|');
-            Some('|')
-        } else if matches!(self.peek_kind(), Some(TokenKind::Comma)) {
-            return self.err("commas are not product type syntax; write `&` between product types");
-        } else {
-            None
-        };
-
-        // Leading operator runs before `)` collapse to the same
-        // zero-item chain identity. Without a leading chain operator,
-        // parentheses are grouping and must contain a type.
         if matches!(self.peek_kind(), Some(TokenKind::RParen)) {
-            self.advance();
-            if leading_chain_op.is_none() {
-                return self.err("expected type expression inside parentheses");
-            }
-            return Ok(());
+            return self.err("expected type expression inside parentheses");
         }
-
-        // A parenthesized grouped function type is ordinary grouping
-        // around the binder-prefix syntax.
-        if self.peek_starts_type_bracket() {
+        if !matches!(self.peek_kind(), Some(TokenKind::Comma)) {
             self.type_()?;
-            self.expect_kind(&TokenKind::RParen, "`)` closing parenthesized type")?;
-            if self.eat_arrow() {
-                self.type_with_chain(false)?;
-            }
-            return Ok(());
-        }
-
-        // Leading `&` / `|` layouts stay in the explicit chain path.
-        // Their elements are atoms, so a function-typed element must
-        // be parenthesized. Otherwise a parenthesized item is a full
-        // type expression, so `(A -> B)` works naturally.
-        if leading_chain_op.is_some() {
-            self.type_atom()?;
-        } else {
-            self.type_()?;
-        }
-
-        // Branch on the leading operator if we saw one — it pins the
-        // chain shape. Otherwise dispatch on what follows the first
-        // type.
-        if let Some(op) = leading_chain_op {
-            self.collect_type_chain_after_first(op)?;
-            self.expect_kind(&TokenKind::RParen, "`)` closing parenthesised type")?;
-            if self.eat_arrow() {
-                self.type_with_chain(false)?;
-            }
-            return Ok(());
-        }
-
-        if matches!(self.peek_kind(), Some(TokenKind::RParen)) {
-            self.advance();
-            if self.eat_arrow() {
-                self.type_with_chain(false)?;
-            }
-            return Ok(());
         }
         if matches!(self.peek_kind(), Some(TokenKind::Comma)) {
             return self.err("commas are not product type syntax; write `&` between product types");
         }
-        if self.at_pipe_chain_sep() {
-            self.collect_type_chain_after_first('|')?;
-            self.expect_kind(&TokenKind::RParen, "`)` closing parenthesised type")?;
-            if self.eat_arrow() {
-                self.type_with_chain(false)?;
-            }
-            return Ok(());
-        }
-        if self.at_amp_chain_sep() {
-            self.collect_type_chain_after_first('&')?;
-            self.expect_kind(&TokenKind::RParen, "`)` closing parenthesised type")?;
-            if self.eat_arrow() {
-                self.type_with_chain(false)?;
-            }
-            return Ok(());
-        }
-        self.err("expected `)`, `|`, or `&` continuing the parenthesised type")
+        self.expect_kind(&TokenKind::RParen, "`)` closing parenthesized type")?;
+        Ok(())
     }
 
     /// Consume one `<IDENT>` angle binder. Used by the existential
@@ -1385,33 +1307,6 @@ impl Parser {
         Ok(())
     }
 
-    /// Continue an `&`- or `|`-chain after the first type has been
-    /// parsed. Accepts any number of `op_kind` tokens between items
-    /// and a trailing run before `)`. Mixing `&` and `|` in one chain
-    /// is rejected (the parens-mixing rule from specs/language.md
-    /// § Anonymous sum and product types).
-    fn collect_type_chain_after_first(&mut self, sep: char) -> Result<(), ParseError> {
-        loop {
-            // After an item: zero or more `sep`s, then either an
-            // item or the closer.
-            if self.is_chain_sep(sep) {
-                self.skip_chain_seps(sep);
-            } else if matches!(self.peek_kind(), Some(TokenKind::RParen)) {
-                break;
-            } else if self.at_amp_chain_sep() || self.at_pipe_chain_sep() {
-                return self.err("mixing `&` and `|` requires explicit parentheses");
-            } else {
-                return self.err(format!("expected `{sep}` or `)` in type chain"));
-            }
-            if matches!(self.peek_kind(), Some(TokenKind::RParen)) {
-                break;
-            }
-            self.type_atom()?;
-        }
-        Ok(())
-    }
-
-    /// One explicit type argument, shared by named types and value stages.
     fn type_arg_list(&mut self) -> Result<(), ParseError> {
         self.expect_type_bracket_open()?;
         self.type_()?;
@@ -1634,13 +1529,7 @@ impl Parser {
                     _ => self.err("expected `.t`, `.f`, or `.(...) { ... }`"),
                 }
             }
-            Some(TokenKind::Ident(s)) if s == "_" => {
-                // `_` in expression position is surface sugar for elided
-                // type-arg slots at a polymorphic call (`__left__[_][_](x)`).
-                // Kio' has no inference, so `_` has no role here. The
-                // type-position spelling is rejected in `type_atom` too.
-                self.err("`_` placeholder is not in Kio'")
-            }
+            Some(TokenKind::Ident(s)) if s == "_" => self.err("`_` placeholder is not in Kio'"),
             Some(TokenKind::Ident(_)) => {
                 let (name, span) = self.expect_ident_with_span("identifier")?;
                 Self::validate_path_segment_name(&name, span)
@@ -2848,6 +2737,73 @@ mod tests {
         ok("mod m; type F = A -> B -> C;");
         ok("mod m; type F = A -> (B & C);");
         ok("mod m; type F = (A -> B);");
+    }
+
+    #[test]
+    fn grouped_chains_keep_their_own_delimiters() {
+        for ty in [
+            "(&) -> D",
+            "(|) -> D",
+            "(A & (B & C)) -> D",
+            "A & ((B & C) -> D)",
+            "F[[X] X -> X] & B",
+            "A & ([X] X -> X)",
+            "A -> F[B & C]",
+            "A -> [X] X & X",
+        ] {
+            ok(&format!("mod m; type P = {ty};"));
+        }
+        for ty in [
+            "& -> D",
+            "B & -> D",
+            "&& (B) && -> D",
+            "| -> D",
+            "B | -> D",
+            "|| (B) || -> D",
+            "A & F[B] -> C",
+            "F[A & (B) -> C]",
+            "A -> F[B] & C",
+            "A & B | C",
+            "(& A | C)",
+        ] {
+            err(&format!("mod m; type P = {ty};"));
+        }
+        err("mod m; fn x() { f[A & (B) -> C] }");
+    }
+
+    #[test]
+    fn a_generic_prefix_binds_its_entire_body_outside_a_chain() {
+        for op in ["&", "|"] {
+            for member in ["[X] X", "[X] X -> X", "[X] X | X"] {
+                for prefix in [op.to_owned(), format!("A {op}{op} // another member\n")] {
+                    let source = format!("mod m; type F = ({prefix} {member});");
+                    let message = err(&source);
+                    assert!(message.contains("parenthesize"), "{source}: {message}");
+                    ok(&format!("mod m; type F = {prefix} ({member});"));
+                }
+            }
+            ok(&format!("mod m; type F = [X] X {op} X;"));
+            ok(&format!("mod m; type F = A -> [X] X {op} X;"));
+            ok(&format!("mod m; type F = A {op} F[[X] X];"));
+        }
+    }
+
+    #[test]
+    fn grouping_a_domain_does_not_group_the_arrow_within_a_chain() {
+        for op in ["&", "|"] {
+            for domain in ["B", "(B)", "((B))", "(B & C)", "([X] X)"] {
+                for chain in [format!("A {op} {domain}"), format!("{op} {domain}")] {
+                    for bad in [format!("{chain} -> C"), format!("({chain} -> C)")] {
+                        let source = format!("mod m; type F = {bad};");
+                        let message = err(&source);
+                        assert!(message.contains("left of `->`"), "{source}: {message}");
+                    }
+                    ok(&format!("mod m; type F = ({chain}) -> C;"));
+                }
+                ok(&format!("mod m; type F = A {op} ({domain} -> C);"));
+                ok(&format!("mod m; type F = {op} ({domain} -> C);"));
+            }
+        }
     }
 
     #[test]

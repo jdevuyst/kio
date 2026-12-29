@@ -368,7 +368,7 @@ Refresh must preserve invalid entries and report the offending path.
 
 ### Goldens 4. `ffi_*` protocol cases
 
-`ffi_*` is the convention for FFI-protocol goldens. They keep `workdir/` as the Kio package **only** and carry `run.args` selecting a non-default runner protocol (for example `--protocol bridge-product-roundtrip`); the protocol runner code owns the backend-native host and bridge driving. Protocol names and behavior are documented in [`ci/infra/kio-test-runner-rs/README.md`](../../../ci/infra/kio-test-runner-rs/README.md). An `ffi_*` case that embeds a backend-native host or bridge inside `workdir/` instead of routing through a protocol runner, or that selects a `--protocol` name the runner doesn't define, is a finding.
+`ffi_*` is the convention for FFI-protocol goldens. They keep `workdir/` as the Kio package **only** and normally select a protocol in `run.args`. The coexistence cases use `run.sh` to pass both output directories to `--protocol coexist`. Verify that the protocol runner owns the host code in both paths. Protocol names and behavior are documented in [`ci/infra/kio-test-runner-rs/README.md`](../../../ci/infra/kio-test-runner-rs/README.md). An `ffi_*` case that embeds a backend-native host or bridge inside `workdir/` instead of routing through a protocol runner, or that selects a `--protocol` name the runner doesn't define, is a finding.
 
 ### Goldens 5. `DYN_LOAD_PRIME` derived coverage
 

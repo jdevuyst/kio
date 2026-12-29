@@ -228,7 +228,7 @@ fn host_type_kind<P: Phase>(h: &HostType<P>) -> ContractKind {
         param_kinds: h
             .type_params
             .iter()
-            .map(|p| p.effective_kind().to_string())
+            .map(super::normalize::binder_kind_key)
             .collect(),
         role: h.role.map(|r| r.role.as_str().to_owned()),
     }
@@ -314,7 +314,7 @@ where
         param_kinds: a
             .type_params
             .iter()
-            .map(|p| p.effective_kind().to_string())
+            .map(super::normalize::binder_kind_key)
             .collect(),
         expansion: super::canonical_declaration_type(&a.body, &a.type_params, &[], qualify),
     }
@@ -331,7 +331,7 @@ where
         param_kinds: n
             .type_params
             .iter()
-            .map(|p| p.effective_kind().to_string())
+            .map(super::normalize::binder_kind_key)
             .collect(),
         surface,
     }

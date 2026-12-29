@@ -4,8 +4,7 @@ import macros/derive { macro derive }
 
 pub type { Box[A]: A { pub mk; pub get } }
 
-// `Flat` is a *kind-`*`* newtype — it takes no type parameter, so it
-// is a saturated type, not a `*→*` brand.
+// `Flat` has no type parameters.
 pub type { Flat: . { pub mk; pub get } }
 
 pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
@@ -14,10 +13,7 @@ fn box_monad() -> Monad[Box] {
   Monad.mk(.[A][B](m, k) { k(Box.get(m)) });
 }
 
-// A candidate whose result type applies the `Monad` brand to the
-// kind-`*` type `Flat`. `Monad[*F]`'s slot requires a kind-`*→*`
-// brand, but `Flat` is kind-`*` — a kind mismatch (the
-// `derive_kind_mismatch` condition).
+// `Monad[*F]` needs a constructor such as `Box`. `Flat` is already a complete type.
 fn flat_monad() -> Monad[Flat] {
   Monad.mk(.[A][B](m, k) { k(m) });
 }

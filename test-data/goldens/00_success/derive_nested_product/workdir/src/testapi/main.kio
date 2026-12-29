@@ -7,28 +7,16 @@ import testapi { type String }
 import testapi/io { fn print }
 import testapi/text { fn string_concat }
 
-// `derive` composes instances from rules with two levels of nesting —
-// the resolver-recursion shape `specs/language.md` § The `derive`
-// solver walks through, here over a kind-`*` `Render` family of nested
-// products. (The real monad-transformer stack lives in its own golden,
-// `exec_derive_transformer_stack`; this one isolates the resolver's
-// nested-rule recursion in a kind-`*` family.)
-
-// A value-carrying wrapper and a pair, both kind-`*` brands.
 pub type { Cell[A]: A { pub mk; pub get } }
 
 pub type { Pair[A][B]: A & B { pub mk; pub get } }
 
-// `Render[A]` — an instance dictionary turning an `A` into a String.
 pub type { Render[A]: A -> String { pub mk; pub get } }
 
-// Base instance for `Cell(String)` (zero preconditions).
 fn render_cell_string() -> Render[Cell[String]] {
   Render.mk(.(c) { Cell.get(c) });
 }
 
-// Compositional rule: given instances for `a` and `b`, render a
-// `Pair(a, b)`. Both preconditions are strict sub-terms of the result.
 fn render_pair[A][B](ra: Render[A], rb: Render[B]) -> Render[Pair[A][B]] {
   Render.mk[Pair[A][B]] (
     , .(p) {
@@ -39,12 +27,8 @@ fn render_pair[A][B](ra: Render[A], rb: Render[B]) -> Render[Pair[A][B]] {
     );
 }
 
-// Derive a two-level nested instance. The synthesized call tree is
-// `render_pair(Cell(String), Pair(Cell(String), Cell(String)),
-//    render_cell_string(),
-//    render_pair(Cell(String), Cell(String),
-//      render_cell_string(), render_cell_string()))`
-// — `render_pair` fires twice and `render_cell_string` is the base.
+// The right field needs another pair instance. Both applications of
+// render_pair ultimately use the same rule for Cell[String].
 fn run() -> String {
   let inst =
     derive((render_pair, render_cell_string))[Render[Pair[Cell[String]][Pair[Cell[String]][Cell[String]]]]];

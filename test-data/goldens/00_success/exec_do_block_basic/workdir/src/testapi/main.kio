@@ -4,21 +4,13 @@ import macros/sequence { macro do }
 import testapi { type String }
 import testapi/io { fn print }
 
-// A concrete monad: `Box(A)` wraps a single value. `box_pure`
-// lifts a value into the monad; `box_bind` peels and re-wraps.
-// `box_bind`'s signature
-// `[A] [B] (Box(A) & (A -> Box(B))) -> Box(B)` is the canonical
-// bind shape the do-block looks for.
 pub type { Box[A]: A { pub mk; pub get } }
 
 fn box_pure[A](x: A) -> Box[A] { Box.mk(x) }
 
 fn box_bind[A][B](m: Box[A], k: A -> Box[B]) -> Box[B] { k(Box.get(m)) }
 
-// The do-block elaborates to
-// `box_bind(box_pure("do basic ok\n"), .(a: String) { box_pure(a) })`.
-// The continuation's parameter type is filled in from the
-// receiver's bind shape.
+// The type of box_bind supplies the type of the bound variable.
 fn run() -> Box[String] {
   do (box_bind) { let a <- box_pure("do basic ok\n"[String]); box_pure(a) };
 }

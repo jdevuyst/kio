@@ -80,12 +80,14 @@ impl<K: PersistentExactKey, V: Clone> PersistentExactIndex<K, V> {
         self.len
     }
 
+    #[cfg(any(feature = "surface", test))]
     pub(crate) fn for_each(&self, mut visit: impl FnMut(&K, &V)) {
         if let Some(root) = &self.root {
             Self::for_each_node(root, &mut visit);
         }
     }
 
+    #[cfg(any(feature = "surface", test))]
     fn for_each_node(node: &PersistentExactIndexNode<K, V>, visit: &mut impl FnMut(&K, &V)) {
         match node {
             PersistentExactIndexNode::Branch { children, .. } => {
@@ -571,6 +573,7 @@ impl<V> PersistentExactNameMap<V> {
         self.visible.get_str(name).map(Arc::as_ref)
     }
 
+    #[cfg(feature = "surface")]
     pub(crate) fn for_each(&self, mut visit: impl FnMut(&str, &V)) {
         self.visible
             .for_each(|name, frame| visit(name, frame.value()));
@@ -1047,13 +1050,17 @@ mod tests {
             parent = child;
         }
 
+        assert_eq!(parent.len(), DEPTH);
+        // Numbered binders should spread across the trie. Allow half the
+        // sixteen branch levels on average, with room for deeper individual
+        // paths. The first insertion has no parent nodes to compare.
         let (changed_path_visits, submap_changed_pairs, _, _) = persistent_exact_work();
         assert!(
-            changed_path_visits <= DEPTH * 18,
+            (DEPTH..=DEPTH * 8).contains(&changed_path_visits),
             "persistent insertion visited {changed_path_visits} changed-path nodes"
         );
         assert!(
-            submap_changed_pairs <= DEPTH * 18,
+            (DEPTH - 1..=DEPTH * 8).contains(&submap_changed_pairs),
             "persistent ancestry visited {submap_changed_pairs} changed node pairs"
         );
     }

@@ -204,6 +204,14 @@ nouns when the distinction matters; ordinary verb uses of "target" need no
 mechanical replacement. Route meaningful missing distinctions through
 [`docs.md` § Terminology](../../topics/docs.md#terminology).
 
+Read a rendered diagnostic as someone who knows the source language.
+Where two inputs look alike, check that the message explains the
+distinction using the relevant declaration and the code at the error.
+For instance, compare two constructors that each take one argument
+but accept different kinds of arguments. Check both frontends where
+applicable. A search for notation in string literals misses text
+produced by a shared formatter.
+
 ### B3. REPL / doc / lsp output
 
 The REPL inspector (`:scope`, `:doc`, `:ls`, type/normalize output),

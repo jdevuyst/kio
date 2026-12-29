@@ -356,9 +356,9 @@ where
     .with_help(help))
 }
 
-/// Compute the kind of a type expression — its type-level arity in
-/// the closed kind language `κ ::= * | κ → κ` (see
-/// [`specs/grammar.md` § Kind grammar]). A structural walk:
+/// Compute the kind of a type expression. A declaration's signature
+/// records each parameter's kind, including constructor parameters
+/// (see `specs/grammar.md` § Kind grammar).
 ///
 /// - **`Type::Path`** — look up the head's declared kind (a bound
 ///   type-parameter's annotated kind, a newtype's kind built
@@ -416,7 +416,6 @@ pub(crate) trait InferPolicy {
 /// prefix merely to validate each annotation.
 pub(crate) trait KindBinderLookup {
     fn kind_of(&self, name: &str) -> Option<crate::ast::Kind>;
-    fn for_each(&self, visit: &mut dyn FnMut(&str));
 }
 
 struct NoKindBinders;
@@ -425,8 +424,6 @@ impl KindBinderLookup for NoKindBinders {
     fn kind_of(&self, _name: &str) -> Option<crate::ast::Kind> {
         None
     }
-
-    fn for_each(&self, _visit: &mut dyn FnMut(&str)) {}
 }
 
 struct IgnoreInfer;
@@ -547,13 +544,15 @@ pub(crate) enum NominalHeadBinding {
     RigidScope(Option<crate::ast::Kind>),
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct NominalHeadResolutionWork {
     raw_owner_item_visits: usize,
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 thread_local! {
     static NOMINAL_HEAD_RESOLUTION_WORK: std::cell::Cell<NominalHeadResolutionWork> =
         const { std::cell::Cell::new(NominalHeadResolutionWork {
@@ -561,13 +560,15 @@ thread_local! {
         }) };
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(super) fn reset_nominal_head_resolution_work() {
     NOMINAL_HEAD_RESOLUTION_WORK.with(|work| work.set(NominalHeadResolutionWork::default()));
     crate::pass::resolve::reset_nominal_provider_work();
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 fn nominal_head_resolution_work() -> NominalHeadResolutionWork {
     let mut work = NOMINAL_HEAD_RESOLUTION_WORK.with(std::cell::Cell::get);
     work.raw_owner_item_visits +=
@@ -576,14 +577,14 @@ fn nominal_head_resolution_work() -> NominalHeadResolutionWork {
 }
 
 #[cfg(feature = "surface")]
-pub(crate) fn resolve_nominal_head_kind<P>(
+pub(crate) fn resolve_nominal_head_kind<'m, P>(
     segments: &[crate::ast::PathSegment],
     supplied_args: usize,
     span: Span,
-    tcx: &super::TypeCtx<'_, '_, P>,
+    tcx: &super::TypeCtx<'m, '_, P>,
     binding: NominalHeadBinding,
     identity_canonical: bool,
-) -> Result<crate::ast::Kind, Error>
+) -> Result<(crate::ast::Kind, &'m [crate::ast::TypeParam]), Error>
 where
     P: super::DeclarationPhase + crate::ast::Phase + Clone,
 {
@@ -612,7 +613,7 @@ fn resolve_nominal_head_kind_with_provider<'m, P>(
     provider: &NominalProvider<'m, P>,
     nominal_scope: crate::pass::resolve::NominalScope<'m, P>,
     validate_source_path: bool,
-) -> Result<crate::ast::Kind, Error>
+) -> Result<(crate::ast::Kind, &'m [crate::ast::TypeParam]), Error>
 where
     P: super::DeclarationPhase + crate::ast::Phase + Clone,
 {
@@ -712,12 +713,14 @@ where
              itself must be partially applied",
         ));
     }
-    Ok(if let Some(kind) = bound_kind {
+    let mut parameters: &[_] = &[];
+    let kind = if let Some(kind) = bound_kind {
         kind
     } else if let Some(kind) = type_param_kind {
         kind
     } else if let Some(newtype) = newtype {
-        kind_from_params(&newtype.type_params, Kind::Star)
+        parameters = &newtype.type_params;
+        kind_from_params(parameters, Kind::Star)
     } else if let Some((alias, alias_scope)) = alias {
         let mut alias_binders = alias
             .type_params
@@ -740,14 +743,16 @@ where
             alias_scope,
             false,
         )?;
-        kind_from_params(alias.type_params, result)
+        parameters = alias.type_params;
+        kind_from_params(parameters, result)
     } else if let Some(host_type) = host_type.filter(|host_type| {
         host_type
             .type_params
             .iter()
             .all(|param| param.effective_kind() == Kind::Star)
     }) {
-        Kind::arrow_chain(host_type.type_params.len())
+        parameters = &host_type.type_params;
+        Kind::arrow_chain(parameters.len())
     } else if comptime_type.is_some() || canonical_comptime_type.is_some() {
         Kind::Star
     } else if !require_nominal {
@@ -767,7 +772,8 @@ where
                     .join(".")
             ),
         ));
-    })
+    };
+    Ok((kind, parameters))
 }
 
 struct KindBinderView<'a, 'b, 'm, 'e, P>
@@ -790,16 +796,6 @@ where
         self.embedded.iter().rev().any(|(bound, _)| *bound == name)
             || self.outer.kind_of(name).is_some()
             || (self.include_ambient && self.tcx.contains_alias_binder(name))
-    }
-
-    fn for_each_alias_binder(&self, visit: &mut dyn FnMut(&str)) {
-        if self.include_ambient {
-            self.tcx.for_each_alias_binder(visit);
-        }
-        self.outer.for_each(visit);
-        for (name, _) in self.embedded {
-            visit(name);
-        }
     }
 }
 
@@ -907,6 +903,100 @@ where
     ))
 }
 
+pub(super) fn extra_type_argument(
+    segments: Option<&[crate::ast::PathSegment]>,
+    supplied: usize,
+    span: Span,
+    argument: Span,
+) -> Error {
+    let message = match segments {
+        Some(path) if !path.iter().any(|s| s.starts_with('\0')) => {
+            let name = path.join(".");
+            match supplied {
+                0 => {
+                    format!("`{name}` is an ordinary type and cannot be applied to a type argument")
+                }
+                1 => format!("`{name}` takes only one type argument"),
+                n => format!("`{name}` takes only {n} type arguments"),
+            }
+        }
+        _ => "an ordinary type cannot be applied to another type".to_owned(),
+    };
+    // Synthesized arguments may carry locations outside the written application.
+    let site = if span.start <= argument.start
+        && argument.start < argument.end
+        && argument.end <= span.end
+    {
+        argument
+    } else {
+        span
+    };
+    Error::type_(
+        site,
+        format!(
+            "{message} (see {})",
+            crate::documentation_help("{base}/specs/grammar.md#kind-grammar")
+        ),
+    )
+}
+
+/// Name a parameter only when it belongs to the declaration that supplied
+/// the requirement. A partly applied type and a binder can lack that name.
+pub(super) fn type_argument_mismatch(
+    owner: Option<&str>,
+    parameter: Option<&crate::ast::TypeParam>,
+    expected: &crate::ast::Kind,
+    actual: &crate::ast::Kind,
+    argument: &str,
+) -> String {
+    use crate::ast::Kind;
+    let Some(param) = parameter else {
+        return format!("expected {expected}, but `{argument}` is {actual}");
+    };
+    let name = param.written_name().unwrap_or(&param.name);
+    let stars = "*".repeat(expected.arity());
+    let binder = format!("[{stars}{name}]");
+    let subject = match owner {
+        Some(name) => format!("parameter `{binder}` of `{name}`"),
+        None => format!("type parameter `{binder}`"),
+    };
+    // Written stars admit ordinary types in every slot. For an argument of
+    // the right arity, point out which slot would reject that application.
+    if expected.arity() == actual.arity() {
+        let mut remaining = actual;
+        let mut position = 1;
+        while let Kind::Arrow(input, tail) = remaining {
+            if !matches!(input.as_ref(), Kind::Star) {
+                let (requirement, slot) = if expected.arity() == 1 {
+                    let example = ["A", "B", "C", "D"]
+                        .into_iter()
+                        .find(|&candidate| {
+                            candidate != name && candidate != argument && Some(candidate) != owner
+                        })
+                        .expect("four examples and at most three names in use");
+                    (
+                        format!(
+                            "{subject} must allow `{name}[{example}]` for every ordinary type `{example}`"
+                        ),
+                        format!("`{example}`"),
+                    )
+                } else {
+                    (
+                        format!("{subject} expects {expected}"),
+                        format!("argument {position}"),
+                    )
+                };
+                return format!(
+                    "{requirement}. Passing `{argument}` here would require {slot} to be {input}"
+                );
+            }
+            position += 1;
+            remaining = tail;
+        }
+    }
+    format!("{subject} expects {expected}, but `{argument}` is {actual}")
+}
+
 pub(super) fn require_star_kind_for_value_type<P: crate::ast::Phase>(
     kind: crate::ast::Kind,
     ty: &crate::ast::Type<P>,
@@ -915,30 +1005,33 @@ pub(super) fn require_star_kind_for_value_type<P: crate::ast::Phase>(
     if kind == crate::ast::Kind::Star {
         return Ok(());
     }
-    let reason = format!("value type requires kind `*`, found kind `{kind}`");
-    // A constructor may be partially applied as an argument. Only a
-    // value position requires all its remaining arguments.
-    if let crate::ast::Type::Path { segments, args, .. } = ty {
-        let name = segments
-            .iter()
-            .map(|s| s.as_str())
-            .collect::<Vec<_>>()
-            .join(".");
-        let given = args.len();
-        let required = given + kind.arity();
-        let noun = if required == 1 {
-            "argument"
-        } else {
-            "arguments"
-        };
+    if let crate::ast::Type::Path { .. } = ty {
+        // An alias can have all its arguments and still expand to a constructor.
         return Err(Error::type_(
             span,
             format!(
-                "`{name}` arity mismatch: expected {required} type {noun}, got {given} ({reason})"
+                "type arity mismatch: a value needs a complete type, but `{}` denotes {kind}",
+                display_type(ty)
             ),
         ));
     }
-    Err(Error::type_(span, reason))
+    Err(Error::type_(
+        span,
+        format!("a value needs a complete type, but found {kind}"),
+    ))
+}
+
+pub(super) fn forall_kind<P: crate::ast::Phase>(
+    body: &crate::ast::Type<P>,
+    body_kind: crate::ast::Kind,
+    demand: super::kind_scheme::KindDemand,
+) -> Result<crate::ast::Kind, Error> {
+    if demand.validates_tree() {
+        require_star_kind_for_value_type(body_kind, body, body.span())?;
+        Ok(crate::ast::Kind::Star)
+    } else {
+        Ok(body_kind)
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // recursive kind analysis carries one explicit walk state without a second analyzer
@@ -1092,13 +1185,7 @@ where
             );
             embedded_binders.pop();
             infer.exit_forall();
-            let kind = result?;
-            if demand.validates_tree() {
-                require_star_kind_for_value_type(kind, body, body.span())?;
-                Ok(Kind::Star)
-            } else {
-                Ok(kind)
-            }
+            forall_kind(body, result?, demand)
         }
         crate::ast::Type::Path { segments, args, .. } => {
             let embedded_kind = if segments.len() == 1 {
@@ -1110,7 +1197,7 @@ where
             } else {
                 None
             };
-            let head_kind = resolve_nominal_head_kind_with_provider(
+            let (head_kind, parameters) = resolve_nominal_head_kind_with_provider(
                 segments,
                 args.len(),
                 span,
@@ -1132,34 +1219,16 @@ where
             {
                 infer.observe_binder_reference(segments[0].span, segments[0].as_str());
             }
-            // Subtract one arrow per supplied argument; each argument
-            // must match the consumed arrow's domain kind (so a
-            // kind-`*→*` brand slot admits a kind-`*→*` argument, and
-            // an ordinary kind-`*` slot admits only kind-`*`).
             let mut remaining = head_kind;
-            for arg in args {
-                let (domain, codomain) = match remaining {
-                    Kind::Arrow(domain, codomain) => (*domain, *codomain),
-                    Kind::Star => {
-                        return Err(Error::type_(
-                            span,
-                            format!(
-                                "`{}` has kind `*` and cannot be applied to a type argument \
-                                 (see {})",
-                                segments
-                                    .iter()
-                                    .map(|s| s.name.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join("."),
-                                crate::documentation_help("{base}/specs/grammar.md#kind-grammar"),
-                            ),
-                        ));
-                    }
-                };
+            for (index, arg) in args.iter().enumerate() {
                 let arg_span = match demand {
                     super::kind_scheme::KindDemand::Head => span,
                     super::kind_scheme::KindDemand::Tree => arg.span(),
                 };
+                let Kind::Arrow(domain, codomain) = remaining else {
+                    return Err(extra_type_argument(Some(segments), index, span, arg_span));
+                };
+                let (domain, codomain) = (*domain, *codomain);
                 let arg_kind = compute_kind_with_embedded_binders(
                     arg,
                     arg_span,
@@ -1176,14 +1245,18 @@ where
                     validate_source_path,
                 )?;
                 if arg_kind != domain {
+                    let mismatch = type_argument_mismatch(
+                        Some(&segments.join(".")),
+                        parameters.get(index),
+                        &domain,
+                        &arg_kind,
+                        &display_type(arg),
+                    );
                     return Err(Error::type_(
-                        span,
+                        arg_span,
                         format!(
-                            "type application argument `{}` has kind `{arg_kind}`, but a \
-                             kind-`{domain}` argument is required here \
-                             (see {})",
-                            display_type(arg),
-                            crate::documentation_help("{base}/specs/grammar.md#kind-grammar"),
+                            "{mismatch} (see {})",
+                            crate::documentation_help("{base}/specs/grammar.md#kind-grammar")
                         ),
                     ));
                 }
@@ -2105,7 +2178,7 @@ where
 
 /// Render a [`Type`] as a human-readable string for diagnostics.
 /// The format is the surface syntax: `.` / `!` / `A & B` /
-/// `A | B` / `(A & B) -> C` / `Foo(A, B)`. Used by the typer's
+/// `A | B` / `(A & B) -> C` / `Foo[A][B]`. Used by the typer's
 /// `expected … found …` error messages and any other diagnostic
 /// that wants a recognisable type name.
 ///
@@ -2880,7 +2953,8 @@ mod tests {
                         NominalHeadBinding::AmbientOrEmbedded(None),
                         true,
                     )
-                    .expect("exact nominal head kind"),
+                    .expect("exact nominal head kind")
+                    .0,
                     crate::ast::Kind::Star,
                 );
             }
@@ -3024,7 +3098,8 @@ mod tests {
                         NominalHeadBinding::AmbientOrEmbedded(None),
                         false,
                     )
-                    .expect("written qualified nominal head kind"),
+                    .expect("written qualified nominal head kind")
+                    .0,
                     crate::ast::Kind::Star,
                 );
             }

@@ -1,0 +1,13 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+type { Tag[A]: String { pub mk; pub get } }
+
+fn retag(x: Tag[[F] . -> .]) -> Tag[[*F] . -> .] { Tag.mk[[*F] . -> .](Tag.get[[F] . -> .](x)) }
+
+pub fn main() {
+  let first = Tag.mk[[F] . -> .]("retagged\n"[String]);
+  print(Tag.get[[*F] . -> .](retag(first)));
+}

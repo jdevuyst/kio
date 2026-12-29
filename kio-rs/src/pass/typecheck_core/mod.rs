@@ -73,7 +73,8 @@ type Expr = crate::ast::Expr<Lowered>;
 
 use crate::error::Error;
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 mod contract_tests;
 pub(crate) mod declarations;
 pub(crate) use declarations::{AuxiliaryItemChecks, BodyItemChecks, NoHeaderRecording};
@@ -137,7 +138,8 @@ pub(crate) use goals::{
     RigidScope, ScopedType, ScopedTypeBinaryKind, ScopedTypeEdge, contains_goal_beneath_forall,
     solve_canonical_specialization_by_name, solve_scoped_specialization_by_name,
 };
-#[cfg(all(feature = "surface", test))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) use goals::{
     GoalContextCapability, publication_validation_work, reset_publication_validation_work,
 };
@@ -145,7 +147,8 @@ pub(crate) use goals::{
 mod intern;
 #[cfg(feature = "lsp")]
 pub(crate) use intern::PackageTypecheckRevisionStore;
-#[cfg(all(feature = "surface", test))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) use intern::TransientTypeKey;
 pub use intern::{InternedType, PackageTypecheckScope, TypeInterner};
 #[cfg(feature = "surface")]
@@ -179,7 +182,8 @@ mod aliases;
 #[cfg(test)]
 pub(crate) use aliases::AliasTransportEdge;
 pub(crate) use aliases::canonicalize_deep_for_comparison;
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) use aliases::{
     deep_canonicalization_calls_for_test, reset_deep_canonicalization_calls_for_test,
 };
@@ -206,7 +210,8 @@ pub use env::{
 #[cfg(feature = "surface")]
 pub(crate) use env::{PreparedRecOrderCommit, RetainedTypeBinder};
 
-#[cfg(all(test, feature = "repl-core"))]
+#[cfg(test)]
+#[cfg(feature = "repl-core")]
 thread_local! {
     pub(crate) static FOCUSED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static REUSED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -219,7 +224,8 @@ pub(crate) use modules::TypecheckExecution;
 pub(crate) use modules::check_host_type_parameters;
 #[cfg(any(feature = "surface", feature = "prime"))]
 pub(crate) use modules::check_module_in_package_with_typecheck_scope_collect_errors;
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 pub(crate) use modules::check_module_sequential_for_test;
 #[cfg(feature = "cli")]
 pub(crate) use modules::check_module_signatures;

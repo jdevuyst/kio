@@ -12,6 +12,11 @@ def bracket (name : String) (k : Kind) := "[" ++ stars k ++ name ++ "]"
 def freshType (scope : List String) : String :=
   "A" ++ String.ofList (List.replicate (scope.foldl (fun n (s : String) => max n s.length) 0) 'a')
 
+private def groupForall (ty : Ty) (text : String) : String :=
+  match ty with
+  | .all .. => "(" ++ text ++ ")"
+  | _ => text
+
 def typeIn (scope : List String) : Ty → String
   | .unit => "."
   | .bottom => "!"
@@ -21,15 +26,12 @@ def typeIn (scope : List String) : Ty → String
     let name := freshType scope
     bracket name k ++ " " ++ typeIn (name :: scope) body
   | .binary op l r =>
-    -- A leading quantifier would otherwise extend over the right operand.
-    let lhs := match l with
-      | .all .. => "(" ++ typeIn scope l ++ ")"
-      | _ => typeIn scope l
+    let lhs := groupForall l (typeIn scope l)
     let rhs := typeIn scope r
     match op with
     | .apply => lhs ++ "[" ++ rhs ++ "]"
-    | .product => "(" ++ lhs ++ " & " ++ rhs ++ ")"
-    | .sum => "(" ++ lhs ++ " | " ++ rhs ++ ")"
+    | .product => "(" ++ lhs ++ " & " ++ groupForall r rhs ++ ")"
+    | .sum => "(" ++ lhs ++ " | " ++ groupForall r rhs ++ ")"
     | .arrow => "(" ++ lhs ++ " -> " ++ rhs ++ ")"
 
 end Kio.Prime.Source

@@ -6,25 +6,11 @@ import macros/spine_macros { macro widen_sum }
 import testapi { type String }
 import testapi/io { fn print }
 
-// A non-canonical brand: payload `. | A` is not the bare type-
-// parameter `a`, so the brand-crossing is not a runtime identity.
-// `Maybe` is a kind-`*→*` brand, so a `Monad[*F]` instance can be
-// instantiated for it; the `Monad(Maybe)` instance below mediates
-// every brand crossing through `Maybe.mk` / `Maybe.get`.
 pub type { Maybe[A]: . | A { pub mk; pub get } }
 
-// A `Monad[*F]` dictionary with a polymorphic-function payload:
-// The bind function takes a branded value and a continuation, hands the
-// unwrapped value to the continuation, returns its re-branded
-// result. The Forall binders flow to the inherent projector
-// method as generic type-params; the dictionary instance below
-// is the `Maybe` interpretation.
 pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 
-// `Maybe`'s monad instance. The body unwraps via `Maybe.get`,
-// case-splits on the `. | A` payload (`nothing` short-circuits to
-// `nothing`, `just(v)` hands `v` to the continuation `k`), and
-// re-wraps the continuation's result via `Maybe.mk`.
+// An empty input must bypass the continuation.
 fn maybe_monad() -> Monad[Maybe] {
   Monad.mk[Maybe] (
     , .[A][B](m, k) {
@@ -35,11 +21,6 @@ fn maybe_monad() -> Monad[Maybe] {
     );
 }
 
-// Two `just` values composed through `do`-bind: pull each value
-// out, concatenate, brand the result. The `do` block desugars to
-// `Monad.get(monad)` calls; the brand-crossing happens via
-// `Maybe.mk` / `Maybe.get` inside the instance's bind
-// body.
 fn use_dictionary() -> String {
   let monad = maybe_monad();
   let just_hello = Maybe.mk(widen_sum("monad on maybe ok\n"[String])[. | String]);

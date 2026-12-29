@@ -2777,7 +2777,13 @@ v(1) { nonbreaking { add { mod api {
 } } } }
 "#;
         let error = replay_error_at(src, "Box {");
-        assert!(error.diag().1.contains("kind"), "{error:?}");
+        assert!(
+            error
+                .diag()
+                .1
+                .contains("`api.Box` denotes a type constructor taking one ordinary type"),
+            "{error:?}"
+        );
     }
 
     #[test]

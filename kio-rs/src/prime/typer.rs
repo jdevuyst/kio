@@ -3,19 +3,13 @@
 //! Walks `Package<Prime>` and validates it under Kio's type system.
 //! Surface-form-bearing expression variants are uninhabited at `Prime`, so this
 //! slice runs no surface `substitute` pass (the full pipeline does).
-//! Literal typing reduces to a single premise per
-//! `specs/formal/prime.md` § 2.2: each literal carries its
-//! `(Type)` host-type annotation directly on the AST (the Kio'
-//! grammar requires it — see `specs/grammar.md` § Kio' grammar),
-//! and the typer just checks the annotation matches the literal's lexical
-//! shape via [`check_literal_annotation`]. Literal typing therefore records
-//! nothing; the bake step below handles call/lambda completion and intrinsic values.
+//! Each literal carries its `[Type]` annotation on the AST. The typer checks
+//! the host role and records the canonical value of each numeric literal
+//! as required by `specs/formal/prime.md` § 2.2.
 //!
-//! The rewrites the Prime typer still performs are **call-arg
-//! canonicalization**, checked-lambda parameter annotation, and typed function
-//! materialization of intrinsic values,
-//! recorded in a [`PrimeElaborations`] side-channel and stamped back into the AST by
-//! [`bake_prime_elaborations`]. Written type arguments are explicit AST type
+//! [`PrimeElaborations`] records those values, call arguments, checked lambda
+//! parameters and typed functions for intrinsic values. [`bake_prime_elaborations`]
+//! writes them into the AST. Written type arguments are explicit AST type
 //! operands. Newtype constructors additionally
 //! infer their existential-witness suffix under Kio's introduction
 //! rule. The bake pass rewrites each affected `Expr::Call`'s args
@@ -438,9 +432,9 @@ impl Typer<Prime> for PrimeTyper {
     }
 }
 
-/// Type a Kio' literal expression. The `(Type)` annotation is
+/// Type a Kio' literal expression. The `[Type]` annotation is
 /// mandatory per the Kio' grammar (`specs/grammar.md` § Kio'
-/// grammar — `LiteralCall ::= LITERAL '(' Type ')'`); it is
+/// grammar — `LiteralCall` ends in `'[' Type ']'`); it is
 /// non-optional on the AST at `Prime` ([`crate::ast::Phase::LitAnnotation`]),
 /// so a bare Kio' literal is statically unrepresentable and this
 /// helper takes the annotation type directly. The annotation must
@@ -474,7 +468,7 @@ fn synth_prime_literal<'m>(
 /// The prime pipeline's typer side-channel — the `Prime`-phase
 /// counterpart of `typecheck_full::Elaborations`. Surface-form-bearing
 /// extension variants and `Type::Infer` are all uninhabited at Prime,
-/// and Kio' literals carry their `(Type)` annotation directly on the
+/// and Kio' literals carry their `[Type]` annotation directly on the
 /// AST (see `specs/grammar.md` § Kio' grammar — `LiteralCall`'s
 /// annotation slot is mandatory), so the only recording paths whose
 /// targets are inhabited at this phase are `Expr::Call` type-arg and
@@ -644,15 +638,6 @@ impl TyperPhase for Prime {
 }
 
 impl crate::pass::typecheck_core::DeclarationPhase for Prime {
-    // `Prime` admits no surface-form-bearing extension variants and no
-    // `Type::Infer` — all are uninhabited at this phase, and Kio' literals
-    // carry their `(Type)` annotation
-    // directly on the AST (see `specs/grammar.md` § Kio' grammar —
-    // `LiteralCall`'s annotation slot is mandatory). The inhabited
-    // recording paths are `Expr::Call` type-arg and implicit-Unit slots plus
-    // checked `Expr::FnExpr` value-parameter types and intrinsic-value schemes.
-    // See the struct doc for the
-    // full picture.
     type Elaborations = PrimeElaborations;
     type HeaderRecording = crate::pass::typecheck_core::NoHeaderRecording;
     type AuxiliaryItems = crate::pass::typecheck_core::BodyItemChecks;
@@ -1187,7 +1172,8 @@ fn canonicalize_call_args(
     new_args
 }
 
-#[cfg(all(test, feature = "prime"))]
+#[cfg(test)]
+#[cfg(feature = "prime")]
 mod tests {
     use super::*;
     use crate::error::Error;
@@ -2146,6 +2132,34 @@ fn nested_replay[Eta](value: Eta) -> Eta & Eta {
             "mod x; import __intrinsics__; type { Hidden <U> : U { pub mk; pub get; }; }; type { Pack[A] <U> : A & U { pub mk; pub get; }; }; fn hidden[U](value: U) -> Hidden { Hidden.mk(value) } fn direct[A][U](a: A, u: U) -> Pack[A] { Pack.mk[A](__pair__[A][U](a, u)) } fn partial[A][U](a: A, u: U) -> Pack[A] { Pack.mk[A](__pair__[A][U](a, u)) }",
         );
         check_package(&package).expect("constructor existential suffix remains inferable");
+    }
+
+    #[test]
+    fn existential_constructor_infers_and_records_a_concrete_witness() {
+        use crate::ast::{CallArg, Expr, Item, Type};
+
+        let typed = check_package(&build_package(
+            "mod x; type { Hidden <U> : U { pub mk; pub get; }; };
+             fn hidden_unit() -> Hidden { Hidden.mk(()) }",
+        ))
+        .expect("the constructor infers Unit for the hidden type");
+        let module = typed.module("x").unwrap().module();
+        let Some(Item::FnDef(definition)) = module.items.last() else {
+            panic!("expected hidden_unit")
+        };
+        let Expr::Call { args, .. } = &definition.body else {
+            panic!("expected a constructor call")
+        };
+        assert!(
+            matches!(
+                args.as_slice(),
+                [
+                    CallArg::Type(Type::Unit { .. }),
+                    CallArg::Value(Expr::Unit { .. })
+                ]
+            ),
+            "the inferred witness must precede the payload: {args:?}"
+        );
     }
 
     #[test]

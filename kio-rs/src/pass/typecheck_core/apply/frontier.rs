@@ -1989,7 +1989,8 @@ impl<'m> ConnectedCallFrontier<'_, 'm> {
     }
 }
 
-#[cfg(all(test, feature = "surface"))]
+#[cfg(test)]
+#[cfg(feature = "surface")]
 mod tests {
     use super::*;
     use crate::ast::{Kind, Meta, Type, TypeParam};

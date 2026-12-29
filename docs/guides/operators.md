@@ -1,7 +1,8 @@
 # Operators
 
-`op` gives a function or macro a symbolic spelling. Operators such as `+` and `::`
-come from declarations or explicit imports. This guide assumes familiarity
+Use `op` for a function or nominal member and `op_macro` for a macro.
+Operators such as `+` and `::` come from declarations or explicit imports.
+This guide assumes familiarity
 with [functions and modules](../tutorials/language.md).
 
 <!--kio {harness=module placeholder="__INSERT_CODE_HERE__"}
@@ -36,7 +37,7 @@ fn three() -> Int { 1 + 2 }
 Each `_` is an operand slot: `1 + 2` calls `add_int(1, 2)`. Slots supply the
 function's arguments in written order. The body contains one `impl` target:
 a function name, an imported path such as `math.add`, or a nominal member such
-as `List.cons`. Put any argument reordering or other adaptation in a named
+as `Box.mk`. Put any argument reordering or other adaptation in a named
 helper; calls and inline lambdas cannot be `impl` targets.
 Parentheses around the whole target are transparent: `impl ((math.add))`
 selects the same function as `impl math.add`. Formatting removes that grouping.
@@ -190,7 +191,7 @@ the same visibility requirement.
 
 Use `op_macro` for a macro target, for example the control library declares
 `pub op_macro _ && .__ { impl and }`. Its target is a macro; an ordinary
-`op` targets a function. Both follow the same visibility rules.
+`op` targets a function or nominal member. Both follow the same visibility rules.
 
 Import the complete pattern, including its slot kinds and token quotation:
 `import math {op _ + __}`. For example, the dictionary library exports `=>`

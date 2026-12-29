@@ -169,10 +169,9 @@ main = do
 
 ## How Haskell hosts the package
 
-Haskell's own type system expresses higher-kinded and rank-N
-polymorphism, so Kio's kind-`*→*` carriers map straight onto Haskell
-type constructors (`F[A]` → `f a`) — there is nothing to wrap or unwrap
-at the boundary. This matters in practice in two ways:
+Haskell supports higher-kinded types and rank-N polymorphism directly.
+If a Kio function takes a parameter `[*F]` and uses `F[A]`, the Haskell
+signature can use `f a` without an extra wrapper.
 
 - A higher-kinded value (a `Functor` / `Monad` dictionary's `F[A]`)
   rides Haskell's own type-constructor application; the host pays no
@@ -252,8 +251,9 @@ Define a context type, then an owner `Types` instance selecting every live
 host type. Names are local to their owner: `host type Str` in `greeter` becomes
 `Str h` in `Greeter.Host.Source`. A second owner can have its own `Str` with a
 different equation. A parameterized declaration such as `host type Array[T]`
-expects a type constructor of kind `Type -> Type`, not one equation per
-element. The host makes these choices even for role-bearing types.
+expects a Haskell type constructor that takes one type argument. One
+equation covers every element type. The host also supplies the types
+that have roles.
 
 GHC rejects an instance that omits a live type equation. Missing live `Host`
 instances fail at `create`. A method with a wrong argument, result or monad is

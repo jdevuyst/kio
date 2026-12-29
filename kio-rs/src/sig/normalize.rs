@@ -23,6 +23,14 @@
 use crate::ast::{Phase, Type, TypeParam};
 use std::collections::HashMap;
 
+/// Preserve the binder encoding in sealed contracts and dependency digests.
+/// A written binder has one ordinary argument per star.
+pub(super) fn binder_kind_key(param: &TypeParam) -> String {
+    let mut key = "*→".repeat(param.effective_kind().arity());
+    key.push('*');
+    key
+}
+
 /// Render `ty` to its canonical alpha+kind-normalized string.
 ///
 /// `qualify_head` maps a *head* path's segments (the nominal type's
@@ -70,7 +78,7 @@ pub fn canonical_declaration<P: Phase>(
     let mut out = String::new();
     for param in existentials {
         out.push_str("exists<");
-        out.push_str(&param.effective_kind().to_string());
+        out.push_str(&binder_kind_key(param));
         out.push('>');
     }
     ctx.render(ty, &mut out);
@@ -141,7 +149,7 @@ impl<F: Fn(&[String]) -> Vec<String>> Ctx<'_, F> {
                 let shadowed = self.bound.insert(param.name.clone(), level);
                 out.push_str("forall<");
                 // Binder kind is part of identity.
-                out.push_str(&param.effective_kind().to_string());
+                out.push_str(&binder_kind_key(param));
                 out.push('>');
                 self.render(body, out);
                 self.depth -= 1;
@@ -229,6 +237,8 @@ mod tests {
             meta: crate::ast::Meta::new(span),
         };
         assert_ne!(canonical(&star, &id), canonical(&higher, &id));
+        assert!(canonical(&star, &id).starts_with("forall<*>"));
+        assert!(canonical(&higher, &id).starts_with("forall<*→*>"));
     }
 
     #[test]

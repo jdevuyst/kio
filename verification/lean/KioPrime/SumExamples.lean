@@ -51,8 +51,11 @@ private def residual (a : Ty) : Ty :=
 def write (dir : System.FilePath) : IO Unit := do
   let _ ← writeCase dir "partial" "" constants (.tapp e x) (residual (.bound 2)) true
   let _ ← writeCase dir "captured-outer-type" "" constants (.tapp e x) (residual (.bound 1)) false
-  let ctx := constants ++ [x, x]
   let payload := Term.var 3
+  let identity := Ty.all .star (.binary .arrow (.bound 0) (.bound 0))
+  let _ ← writeCase dir "polymorphic-right" "payload: [T] T -> T" (constants ++ [identity])
+    (inject r x identity payload) (.binary .sum x identity) true
+  let ctx := constants ++ [x, x]
   -- In each handler, index zero is the lambda argument. The right branch
   -- captures 'backup' from the enclosing ordinary function.
   let left := Term.lam x (.var 0)
