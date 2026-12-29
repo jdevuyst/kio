@@ -1,5 +1,29 @@
   fail equiv `stuck_if_ne` in host/m: arms split into 2 normal-form groups
-    group A (arms 1): __if_then_else__(condition(__param_x__), .() { __fst__(__snd__(_kg0))(()) } [captured values: __pair__(condition(__param_x__), __pair__(.() { foo(()) }, .() { bar(()) }))], .() { __snd__(__snd__(_kg0))(()) } [captured values: __pair__(condition(__param_x__), __pair__(.() { foo(()) }, .() { bar(()) }))])
-    group B (arms 2): __if_then_else__(condition(__param_x__), .() { __fst__(__snd__(_kg0))(()) } [captured values: __pair__(condition(__param_x__), __pair__(.() { foo(()) }, .() { baz(()) }))], .() { __snd__(__snd__(_kg0))(()) } [captured values: __pair__(condition(__param_x__), __pair__(.() { foo(()) }, .() { baz(()) }))])
+    group A (arms 1): if condition(x) then foo(()) else bar(())  [unknown truth value of `condition(x)`]
+    group B (arms 2): if condition(x) then foo(()) else baz(())  [unknown truth value of `condition(x)`]
+  fail equiv `always_denied` in host/m: arms split into 2 normal-form groups
+    group A (arms 1): if (excluded OR .t) then .f else allowed  [OR tests `excluded` first, but its truth value is unknown]
+    group B (arms 2): .f
+  fail equiv `false_right_operand` in host/m: arms split into 2 normal-form groups
+    group A (arms 1): (enabled AND .f)  [AND tests `enabled` first, but its truth value is unknown]
+    group B (arms 2): .f
+  fail equiv `parameter_and_host_condition` in host/m: arms split into 2 normal-form groups
+    group A (arms 1): if condition(x) then foo(()) else bar(())  [unknown truth value of `condition(x)`]
+    group B (arms 2): if host.condition(x) then foo(()) else bar(())  [unknown truth value of `host.condition(x)`]
+  fail equiv `parameter_and_host_action` in host/m: arms split into 2 normal-form groups
+    group A (arms 1): if b then call parameter `foo` else bar(())  [unknown truth value of `b`]
+    group B (arms 2): if b then foo(()) else bar(())  [unknown truth value of `b`]
+  fail equiv `returned_action` in host/m: arms split into 2 normal-form groups
+    group A (arms 1): if b then parameter `foo` else bar  [unknown truth value of `b`]
+    group B (arms 2): if b then foo else bar  [unknown truth value of `b`]
+  fail equiv `through_helpers` in host/m: arms split into 2 normal-form groups
+    group A (arms 1): if b then positive(()) else .f  [unknown truth value of `b`]
+    group B (arms 2): if b then negative(()) else .f  [unknown truth value of `b`]
+  fail equiv `distinct_type_arguments` in host/m: arms split into 2 normal-form groups
+    group A (arms 1): if b then marked[Input](()) else .f  [unknown truth value of `b`]
+    group B (arms 2): if b then marked[Bool](()) else .f  [unknown truth value of `b`]
+  fail equiv `returned_thunk` in host/m: arms split into 2 normal-form groups
+    group A (arms 1): if b then .()() { .t }(()) else .()() { .f }(())  [unknown truth value of `b`]
+    group B (arms 2): .() { .f }
 
-result: 1/1 equiv block failed
+result: 9/9 equiv blocks failed

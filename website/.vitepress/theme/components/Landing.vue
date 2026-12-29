@@ -328,10 +328,10 @@ function copyInstall(id: string) {
         </div>
         <div class="lang-feature">
           <h3>Provable equivalence</h3>
-          <code>equiv { … }</code>
+          <code>equiv identity { … }</code>
           <p>
-            Assert that two expressions reduce to the same normal form — the compiler proves it,
-            decidably and exhaustively, running nothing.
+            Use <code>kio test</code> to check that two expressions reduce to the same normal form
+            without running host code.
           </p>
         </div>
         <div class="lang-feature">

@@ -3,27 +3,18 @@ mod testapi/main;
 import testapi { type String }
 import testapi/io { fn print }
 
-// The canonical brand-eligible arity-1 newtype.
 pub type { Box[A]: A { pub mk; pub get } }
 
-// A `Monad[*F]` dictionary with a single polymorphic-function
-// payload: `Monad.get` takes a branded value and a continuation, hands
-// the unwrapped value to the continuation, returns its re-branded
-// result. The Forall binders flow to the inherent projector method
-// as generic type-params; the Rust backend erases them at the
-// struct boundary and re-instantiates via up/downcast adapters per
-// `specs/backends/rust.md` § Polymorphic newtype payloads.
+// Monad.get returns a bind function. The same dictionary must work
+// for any choice of the input type A and the result type B.
 pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 
-// The Box instance: peel via `Box.get`, hand the unwrapped
-// value to the continuation. Polymorphic in `[A][B]`; the body operates
-// uniformly across instantiations.
+// The continuation takes the value inside the Box and returns a new Box.
 fn box_monad() -> Monad[Box] {
   Monad.mk[Box](.[A][B](m, k) { k(Box.get[A](m)) });
 }
 
-// Use the dictionary: brand a literal, run a peel-and-rebrand
-// step through `Monad.get`, peel the brand back.
+// Use the bind function to unwrap the string and wrap it again.
 fn use_dictionary() -> String {
   let monad = box_monad();
   let lifted = Box.mk[String]("monad dictionary ok\n"[String]);

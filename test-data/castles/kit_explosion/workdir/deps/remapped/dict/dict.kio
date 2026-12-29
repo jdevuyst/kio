@@ -25,16 +25,16 @@ pub type { Ord_lt: .; Ord_eq: .; Ord_gt: . }
 pub type Ordering = Ord_lt | Ord_eq | Ord_gt;
 
 /// Builds the less-than ordering case for a key comparison result.
-pub fn lt() -> Ordering { widen_sum(Ord_lt.mk(()))[Ord_lt | Ord_eq | Ord_gt] }
+pub pure fn lt() -> Ordering { widen_sum(Ord_lt.mk(()))[Ord_lt | Ord_eq | Ord_gt] }
 
 /// Builds the equal ordering case for a key comparison result.
-pub fn eq() -> Ordering { widen_sum(Ord_eq.mk(()))[Ord_lt | Ord_eq | Ord_gt] }
+pub pure fn eq() -> Ordering { widen_sum(Ord_eq.mk(()))[Ord_lt | Ord_eq | Ord_gt] }
 
 /// Builds the greater-than ordering case for a key comparison result.
-pub fn gt() -> Ordering { widen_sum(Ord_gt.mk(()))[Ord_lt | Ord_eq | Ord_gt] }
+pub pure fn gt() -> Ordering { widen_sum(Ord_gt.mk(()))[Ord_lt | Ord_eq | Ord_gt] }
 
 /// Selects a caller-chosen result for each comparison outcome.
-pub fn ord_select[A](on_lt: A, on_eq: A, on_gt: A, o: Ordering) -> A {
+pub pure fn ord_select[A](on_lt: A, on_eq: A, on_gt: A, o: Ordering) -> A {
   match (o) {
     (.(_l: Ord_lt) { on_lt }, .(_e: Ord_eq) { on_eq }, .(_g: Ord_gt) { on_gt });
   };
@@ -44,18 +44,18 @@ pub fn ord_select[A](on_lt: A, on_eq: A, on_gt: A, o: Ordering) -> A {
 pub type Flag = Library_bool;
 
 /// Returns true.
-pub fn yes() -> Flag { .t }
+pub pure fn yes() -> Flag { .t }
 
 /// Returns false.
-pub fn no() -> Flag { .f }
+pub pure fn no() -> Flag { .f }
 
 /// Selects between already evaluated values.
-pub fn bool_select[A](on_true: A, on_false: A, b: Flag) -> A {
+pub pure fn bool_select[A](on_true: A, on_false: A, b: Flag) -> A {
   if (b) { on_true } else { on_false };
 }
 
 /// Collapses two Boolean arms into one.
-pub fn collapse_bool(doubled: Flag | Flag) -> Flag { narrow_sum(doubled)[Flag] }
+pub pure fn collapse_bool(doubled: Flag | Flag) -> Flag { narrow_sum(doubled)[Flag] }
 
 // Red-black trees colour each node red or black to bound the longest
 // root-to-leaf path at twice the shortest — O(log n) operations.
@@ -66,13 +66,13 @@ type { Red: .; Black: . }
 type Colour = Red | Black;
 
 /// Builds the red tree-color case.
-fn c_red() -> Colour { widen_sum(Red.mk(()))[Red | Black] }
+pure fn c_red() -> Colour { widen_sum(Red.mk(()))[Red | Black] }
 
 /// Builds the black tree-color case.
-fn c_black() -> Colour { widen_sum(Black.mk(()))[Red | Black] }
+pure fn c_black() -> Colour { widen_sum(Black.mk(()))[Red | Black] }
 
 /// Reports whether a tree node color is red.
-fn is_red(c: Colour) -> Flag {
+pure fn is_red(c: Colour) -> Flag {
   match (c) {
     (.(_r: Red) { yes() }, .(_b: Black) { no() });
   };
@@ -83,26 +83,28 @@ fn is_red(c: Colour) -> Flag {
 pub rec type { Dict[K][V]: . | (Colour & K & V & Dict[K][V] & Dict[K][V]) { mk; get } }
 
 /// Builds an empty dictionary.
-pub fn empty[K][V] -> Dict[K][V] {
+pub pure fn empty[K][V] -> Dict[K][V] {
   Dict.mk(widen_sum(())[. | (Colour & K & V & Dict[K][V] & Dict[K][V])]);
 }
 
 // Rebuild a raw node only within the balancing and traversal implementation.
-fn node[K][V](c: Colour, key: K, val: V, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
+pure fn node[K][V](c: Colour, key: K, val: V, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
   Dict.mk(widen_sum((c, key, val, l, r))[. | (Colour & K & V & Dict[K][V] & Dict[K][V])]);
 }
 
 /// `singleton(k, v)` is the one-entry map — a single black node.
-pub fn singleton[K][V](key: K, val: V) -> Dict[K][V] {
+pub pure fn singleton[K][V](key: K, val: V) -> Dict[K][V] {
   node(c_black(), key, val, empty[_][_], empty[_][_]);
 }
 
 /// One-step destructor: `()` for the empty tree, or the node 5-tuple.
 /// Every walk projects through this.
-fn un_node[K][V](d: Dict[K][V]) -> . | (Colour & K & V & Dict[K][V] & Dict[K][V]) { d.>Dict.get }
+pure fn un_node[K][V](d: Dict[K][V]) -> . | (Colour & K & V & Dict[K][V] & Dict[K][V]) {
+  d.>Dict.get;
+}
 
 /// `is_empty(d)` is the pure emptiness predicate.
-pub fn is_empty[K][V](d: Dict[K][V]) -> Flag {
+pub pure fn is_empty[K][V](d: Dict[K][V]) -> Flag {
   match (un_node(d)) {
     (.(_n: Colour & K & V & Dict[K][V] & Dict[K][V]) { no() }, .(_e: .) { yes() });
   };
@@ -111,7 +113,7 @@ pub fn is_empty[K][V](d: Dict[K][V]) -> Flag {
 // `insert` paints the root black as its final step, restoring the "root is
 // black" invariant after the red-black fixup.
 /// Recolors a dictionary node while preserving its key, value, and children.
-fn paint[K][V](c: Colour, d: Dict[K][V]) -> Dict[K][V] {
+pure fn paint[K][V](c: Colour, d: Dict[K][V]) -> Dict[K][V] {
   match (un_node(d)) {
     (
       , .(p: Colour & K & V & Dict[K][V] & Dict[K][V]) {
@@ -146,7 +148,7 @@ fn paint[K][V](c: Colour, d: Dict[K][V]) -> Dict[K][V] {
 // then the red grandchild. Anything that doesn't match the four shapes
 // is returned unchanged. The cascade of `match`/`if` over the colour
 // labels is verbose but flat — no recursion, O(1).
-fn rotated[K][V] (
+pure fn rotated[K][V] (
   , xk: K
   , xv: V
   , a: Dict[K][V]
@@ -161,11 +163,11 @@ fn rotated[K][V] (
   node(c_red(), yk, yv, node(c_black(), xk, xv, a, b), node(c_black(), zk, zv, c, d));
 }
 
-fn hit[K][V](d: Dict[K][V]) -> Dict[K][V] | . { widen_sum(d)[Dict[K][V] | .] }
+pure fn hit[K][V](d: Dict[K][V]) -> Dict[K][V] | . { widen_sum(d)[Dict[K][V] | .] }
 
-fn miss[K][V] -> Dict[K][V] | . { widen_sum(())[Dict[K][V] | .] }
+pure fn miss[K][V] -> Dict[K][V] | . { widen_sum(())[Dict[K][V] | .] }
 
-fn with_red_node[K][V][R] (
+pure fn with_red_node[K][V][R] (
   , d: Dict[K][V]
   , on_other: . -> R
   , on_red: (K & V & Dict[K][V] & Dict[K][V]) -> R
@@ -184,7 +186,7 @@ fn with_red_node[K][V][R] (
   };
 }
 
-fn try_balance_left[K][V](zk: K, zv: V, l: Dict[K][V], d: Dict[K][V]) -> Dict[K][V] | . {
+pure fn try_balance_left[K][V](zk: K, zv: V, l: Dict[K][V], d: Dict[K][V]) -> Dict[K][V] | . {
   with_red_node (
     , l
     , .() -> Dict[K][V] | . { miss[_][_] }
@@ -210,7 +212,7 @@ fn try_balance_left[K][V](zk: K, zv: V, l: Dict[K][V], d: Dict[K][V]) -> Dict[K]
     );
 }
 
-fn try_balance_right[K][V](xk: K, xv: V, a: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] | . {
+pure fn try_balance_right[K][V](xk: K, xv: V, a: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] | . {
   with_red_node (
     , r
     , .() -> Dict[K][V] | . { miss[_][_] }
@@ -236,13 +238,13 @@ fn try_balance_right[K][V](xk: K, xv: V, a: Dict[K][V], r: Dict[K][V]) -> Dict[K
     );
 }
 
-fn balance_black_right[K][V](xk: K, xv: V, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
+pure fn balance_black_right[K][V](xk: K, xv: V, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
   match (try_balance_right(xk, xv, l, r)) {
     (.(t: Dict[K][V]) { t }, .(_absent: .) { node(c_black(), xk, xv, l, r) });
   };
 }
 
-fn balance_black[K][V](zk: K, zv: V, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
+pure fn balance_black[K][V](zk: K, zv: V, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
   match (try_balance_left(zk, zv, l, r)) {
     (.(t: Dict[K][V]) { t }, .(_absent: .) { balance_black_right(zk, zv, l, r) });
   };
@@ -252,7 +254,7 @@ fn balance_black[K][V](zk: K, zv: V, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V]
 /// when the node is black and a red-red violation is present in a child.
 /// `c` is the node's intended colour; only the black case can trigger a
 /// rotation (a red parent with a red child is fixed one level up).
-fn balance[K][V](c: Colour, key: K, val: V, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
+pure fn balance[K][V](c: Colour, key: K, val: V, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
   bool_select(node(c, key, val, l, r), balance_black(key, val, l, r), is_red(c));
 }
 
@@ -262,7 +264,7 @@ fn balance[K][V](c: Colour, key: K, val: V, l: Dict[K][V], r: Dict[K][V]) -> Dic
 /// search key) and routes to the matching continuation. The loop driver
 /// supplies continuations that either exit (`on_found` / `on_empty`) or
 /// continue into a child (`go_left` / `go_right`).
-fn lookup_step[K][V][R] (
+pure fn lookup_step[K][V][R] (
   , cmp_at: K -> Ordering
   , on_found: V -> R
   , go_left: Dict[K][V] -> R
@@ -295,12 +297,12 @@ type { Step_left[K][V]: Colour & K & V & Dict[K][V]; Step_right[K][V]: Colour & 
 type Crumb[K][V] = Step_left[K][V] | Step_right[K][V];
 
 /// Records that insertion descended into the left subtree of a dictionary node.
-fn crumb_left[K][V](c: Colour, key: K, val: V, sibling: Dict[K][V]) -> Crumb[K][V] {
+pure fn crumb_left[K][V](c: Colour, key: K, val: V, sibling: Dict[K][V]) -> Crumb[K][V] {
   widen_sum(Step_left.mk((c, key, val, sibling)))[Step_left[K][V] | Step_right[K][V]];
 }
 
 /// Records that insertion descended into the right subtree of a dictionary node.
-fn crumb_right[K][V](c: Colour, key: K, val: V, sibling: Dict[K][V]) -> Crumb[K][V] {
+pure fn crumb_right[K][V](c: Colour, key: K, val: V, sibling: Dict[K][V]) -> Crumb[K][V] {
   widen_sum(Step_right.mk((c, key, val, sibling)))[Step_left[K][V] | Step_right[K][V]];
 }
 
@@ -309,7 +311,7 @@ fn crumb_right[K][V](c: Colour, key: K, val: V, sibling: Dict[K][V]) -> Crumb[K]
 /// that level. This is the pure per-step work of the rebuild loop: given
 /// the breadcrumb (which way we turned + the sibling) and the rebalanced
 /// child, produce the rebalanced parent.
-fn rebuild_step[K][V](crumb: Crumb[K][V], child: Dict[K][V]) -> Dict[K][V] {
+pure fn rebuild_step[K][V](crumb: Crumb[K][V], child: Dict[K][V]) -> Dict[K][V] {
   match (crumb) {
     (
       , .(sl: Step_left[K][V]) {
@@ -330,14 +332,14 @@ fn rebuild_step[K][V](crumb: Crumb[K][V], child: Dict[K][V]) -> Dict[K][V] {
 /// reaches when the key is absent. New nodes are red (Okasaki): a red
 /// leaf preserves black-height, and the rebuild's `balance` plus the
 /// final root-repaint restore the colour invariants.
-fn insert_at_leaf[K][V](key: K, val: V) -> Dict[K][V] {
+pure fn insert_at_leaf[K][V](key: K, val: V) -> Dict[K][V] {
   node(c_red(), key, val, empty[_][_], empty[_][_]);
 }
 
 /// `replace_value(key, val, c, l, r)` rebuilds an existing node with a new
 /// value, keeping colour and children — last-write-wins when the key is
 /// already present.
-fn replace_value[K][V](key: K, val: V, c: Colour, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
+pure fn replace_value[K][V](key: K, val: V, c: Colour, l: Dict[K][V], r: Dict[K][V]) -> Dict[K][V] {
   node(c, key, val, l, r);
 }
 
@@ -420,9 +422,11 @@ pub macro get_or_lazy : [K][V] ((Compare[K] & Dict[K][V] & K) & (. -> V)) -> V {
 // rebuild one search path, then restores the black root invariant.
 rec type { Crumbs[K][V]: . | (Crumb[K][V] & Crumbs[K][V]) { mk; get } }
 
-fn no_crumbs[K][V] -> Crumbs[K][V] { Crumbs.mk(widen_sum(())[. | (Crumb[K][V] & Crumbs[K][V])]) }
+pure fn no_crumbs[K][V] -> Crumbs[K][V] {
+  Crumbs.mk(widen_sum(())[. | (Crumb[K][V] & Crumbs[K][V])]);
+}
 
-fn push_crumb[K][V](head: Crumb[K][V], tail: Crumbs[K][V]) -> Crumbs[K][V] {
+pure fn push_crumb[K][V](head: Crumb[K][V], tail: Crumbs[K][V]) -> Crumbs[K][V] {
   Crumbs.mk(widen_sum((head, tail))[. | (Crumb[K][V] & Crumbs[K][V])]);
 }
 
@@ -434,9 +438,11 @@ type { Done[K][V]: Zip[K][V] }
 
 type Step[K][V] = Zip[K][V] | Done[K][V];
 
-fn step_go[K][V](z: Zip[K][V]) -> Step[K][V] { widen_sum(z)[Zip[K][V] | Done[K][V]] }
+pure fn step_go[K][V](z: Zip[K][V]) -> Step[K][V] { widen_sum(z)[Zip[K][V] | Done[K][V]] }
 
-fn step_done[K][V](z: Zip[K][V]) -> Step[K][V] { widen_sum(Done.mk(z))[Zip[K][V] | Done[K][V]] }
+pure fn step_done[K][V](z: Zip[K][V]) -> Step[K][V] {
+  widen_sum(Done.mk(z))[Zip[K][V] | Done[K][V]];
+}
 
 fn insert_descend[K][V](cmp: Compare[K], d: Dict[K][V], key: K, val: V) -> Zip[K][V] {
   let stopped =
@@ -510,9 +516,11 @@ pub fn insert[K][V](cmp: Compare[K], d: Dict[K][V], key: K, val: V) -> Dict[K][V
 // once in ascending order without materializing a collection of entries.
 rec type { Work[K][V]: . | (K & V & Dict[K][V] & Work[K][V]) { mk; get } }
 
-fn no_work[K][V] -> Work[K][V] { Work.mk(widen_sum(())[. | (K & V & Dict[K][V] & Work[K][V])]) }
+pure fn no_work[K][V] -> Work[K][V] {
+  Work.mk(widen_sum(())[. | (K & V & Dict[K][V] & Work[K][V])]);
+}
 
-fn push_work[K][V](key: K, val: V, right: Dict[K][V], rest: Work[K][V]) -> Work[K][V] {
+pure fn push_work[K][V](key: K, val: V, right: Dict[K][V], rest: Work[K][V]) -> Work[K][V] {
   Work.mk(widen_sum((key, val, right, rest))[. | (K & V & Dict[K][V] & Work[K][V])]);
 }
 
@@ -626,7 +634,7 @@ pub fn intersection[K][V](cmp: Compare[K], d1: Dict[K][V], d2: Dict[K][V]) -> Di
 }
 
 /// Produces an empty comparator-applied dictionary builder.
-pub fn empty_builder[K][V]() -> Compare[K] -> Dict[K][V] {
+pub pure fn empty_builder[K][V]() -> Compare[K] -> Dict[K][V] {
   .(_cmp: Compare[K]) -> Dict[K][V] { empty[_][_] };
 }
 
@@ -637,7 +645,7 @@ pub fn insert_entry[K][V](build: Compare[K] -> Dict[K][V], key: K, val: V) -> Co
 }
 
 /// Constructs a key/value pair for a dictionary literal.
-pub fn entry[K][V](key: K, val: V) -> K & V { (key, val) }
+pub pure fn entry[K][V](key: K, val: V) -> K & V { (key, val) }
 
 /// Constructs one ordinary key/value element.
 pub op _ => _ { impl entry }

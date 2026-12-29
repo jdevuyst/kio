@@ -12,7 +12,7 @@ pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 
 pub fn run_a() -> String {
   let dict = Functor.mk[Box](.[A][B](step, m) { Box.mk[B](step(Box.get[A](m))) });
-  let branded = Box.mk[String]("left ok\n"[String]);
-  let mapped = Functor.get[Box](dict)[String][String](.(s) { s }, branded);
+  let wrapped = Box.mk[String]("left ok\n"[String]);
+  let mapped = Functor.get[Box](dict)[String][String](.(s) { s }, wrapped);
   Box.get[String](mapped);
 }

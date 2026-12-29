@@ -5,27 +5,13 @@ import __intrinsics__;
 import testapi { type String }
 import testapi/io { fn print }
 
-// A non-trivial arity-1 type constructor: `Maybe[A] : . | A`
-// carries an optional `A`. Its payload `. | A` (a sum) differs from
-// the bare type-parameter `A`, so the carrier `Maybe(A)` is the sum
-// shape, not a transparent `A`. It is nonetheless a kind-`*→*`
-// constructor, so a `Functor[*F]` instance can be instantiated for
-// it.
+// Maybe takes one type argument but stores a sum. The mapping function
+// has to handle both the absent case and the present case.
 pub type { Maybe[A]: . | A { pub mk; pub get } }
 
-// A `Functor[*F]` dictionary with a polymorphic-function payload:
-// `Functor.get` lifts an `A -> B` through the brand to an `F(A) ->
-// F(B)`. Every brand crossing is mediated by the concrete brand's
-// constructor / projector at the instance site, which is what makes
-// the dictionary work for non-canonical brands like `Maybe`.
 pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 
-// `Maybe`'s functor instance. The brand-crossing goes through
-// `Maybe.mk` / `Maybe.get`. `get` returns `. | A`;
-// we `__either__` on that sum: the `()` branch re-wraps nothing
-// (the carrier carries no `B`), and the `A` branch lifts the
-// payload through the user's step function `s` and re-wraps the
-// result.
+// Only the branch containing an A calls the supplied function.
 fn maybe_functor() -> Functor[Maybe] {
   Functor.mk[Maybe] (
     , .[A][B](s, m) {
@@ -38,10 +24,7 @@ fn maybe_functor() -> Functor[Maybe] {
     );
 }
 
-// Exercise the dictionary on a present value: brand a String into
-// a `Just`-shaped `Maybe(String)`, lift the identity through
-// `Functor.get`, then peel the brand back via `get` and inject the
-// recovered string into the output stream.
+// Mapping the identity function over a present string must preserve it.
 fn use_dictionary() -> String {
   let dict = maybe_functor();
   let m = Maybe.mk[String](__right__[.][String]("functor on maybe ok\n"[String]));

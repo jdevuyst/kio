@@ -74,7 +74,7 @@ Compare `specs/prime.md` and `specs/language.md`, the full and Prime parser entr
 The surface forms that must not survive are:
 
 - Tuple literals (n-ary `(a, b, …)`)
-- Generic trailing block calls to imported macros (including `if`/`else`, `scope`, `do(<receiver>) { … }`, and `match`)
+- Trailing block calls to earlier local or imported macros (including `if`/`else`, `scope`, `do(<receiver>) { … }`, and `match`)
 - Macros (algebraic): `iso`, `into`, `onto`, `align`, `ease`, `atom`
 - Macros (spine): `fit`, `reorder_sum`, `reorder_prod`, `narrow_sum`, `narrow_prod`, `widen_sum`, `widen_prod`, `flatten_sum`, `flatten_prod`, `one_sum`, `one_prod`
 - Macro call with explicit target type (`convert(e)[T]`)
@@ -82,14 +82,21 @@ The surface forms that must not survive are:
 - `.stem. { ... }` placeholder lambdas and `.{ ... }` Unit-argument thunk shorthand
 - `lit` declarations
 - Compact nominal declarations expanded into ordinary nominal entries and aliases, including multiple entries, named mixed type expressions, and omitted member bodies
-- `op` user-operator bindings
+- Macro declarations, including `impl(fills)`, the `__comptime__` import,
+  and selective imports of macros, literal aliases and operators
+- `op`, `op_macro` and `op_var` bindings and operator syntax
+- Recursive function groups and `recur` calls. Recursive type declarations
+  belong to the shared grammar.
+- Parameter destructuring, `let` annotations and `let` patterns, including
+  numbered bindings and existential opening
+- Literals without a written type and explicit type holes
 - `equiv` blocks
 
 For each, confirm `specs/language.md` documents the surface form and `specs/prime.md` confirms Kio' does not include it. For compact nominal declarations, verify the emitted entries and alias using a fresh standalone parse.
 
 ## 3. Prime AST shape
 
-Read `kio-rs/src/prime/` (the Prime AST and its types). The Prime AST should contain no variant whose construction requires any surface-only form. For phase-polymorphic AST nodes used at both Surface/Lowered and Prime:
+Read the phase definitions and shared AST in `kio-rs/src/ast.rs` and the Prime checker in `kio-rs/src/prime/typer.rs`. The Prime AST should contain no variant whose construction requires any surface-only form. For phase-polymorphic AST nodes used at both Surface/Lowered and Prime:
 
 - The phase-extension field for Prime should be `Infallible` (or equivalent uninhabited type) for every variant that represents a surface-only form.
 - The shared helpers in `typecheck_core` recurse via `Typer<P>` — confirm `PrimeTyper` discharges every elaboration arm via `match *ext {}`.
@@ -98,13 +105,20 @@ Flag any Prime AST variant that admits a surface-only construction.
 
 ## 4. `prime::lower` rejects surface forms
 
-Read `kio-rs/src/prime/lower.rs` (or wherever `prime::lower` lives). For each surface form enumerated in step 2, confirm the lowering pass rejects it with a parse error. Cross-reference against the kio-prime binary's behavior: every surface-only form should produce a parse-error exit code matching `specs/exit-codes.md`.
+Follow the parser, [Prime walk](../../../kio-rs/src/prime/walk.rs)
+and [rejection hooks](../../../kio-rs/src/prime/lower.rs). For each form
+in step 2, identify what reaches the check. For example, opening an
+existential in a `let` produces `e[_](continuation)`. Check the rejection
+of the inferred result type argument. A test that stops at a
+forbidden import only covers the import. Use a separate input to exercise
+the call when it has its own check. Confirm the parse error and
+[exit code](../../../specs/exit-codes.md) with `kio-prime`.
 
 If any form is silently passed through, that's the finding.
 
 ## 5. Elaboration substitution at the Lowered → Prime boundary
 
-Generic trailing block calls are projected before desugaring according to ordinary imported macro declarations: product blocks become independent values, thunk blocks become lambdas, and sequence blocks become nested ordinary bind calls. The whole final prefix value and projected block values form one right-associated product for one Function layer; earlier stages remain separate. The resulting imported calls, including `if`, `scope`, `do`, and `match`, use the same boundary-local elaboration path as other user macros when their removal needs completed types. `typecheck_full` records the elaboration and substitution swaps it into the AST at the Lowered → Prime boundary; UFCS is projected before desugaring. Macro calls stay as elaboration variants rather than being folded into the intrinsic-scheme registry — this preserves the phase-typed elimination invariant (`PrimeTyper` discharges every elaborator arm via `match *ext {}`). Check:
+Generic trailing block calls are projected before desugaring according to the selected macro declaration: product blocks become independent values, thunk blocks become lambdas, and sequence blocks become nested ordinary bind calls. The whole final prefix value and projected block values form one right-associated product for one Function layer; earlier stages remain separate. The resulting calls, including `if`, `scope`, `do`, and `match`, use the same boundary-local elaboration path as other user macros when their removal needs completed types. `typecheck_full` records the elaboration and substitution swaps it into the AST at the Lowered → Prime boundary; UFCS is projected before desugaring. Macro calls stay as elaboration variants rather than being folded into the intrinsic-scheme registry — this preserves the phase-typed elimination invariant (`PrimeTyper` discharges every elaborator arm via `match *ext {}`). Check:
 
 - Every dispatch position that produces an elaboration records it in the `Elaborations` table.
 - The substitute pass consumes every recorded elaboration and emits only ordinary nodes admitted by the shared Kio'/Kio subset.
@@ -114,7 +128,7 @@ Look for `Elaborations`, `substitute`, `lower_post_typecheck`, or similar symbol
 
 ## 6. Cargo feature gating
 
-The `kio-prime` binary should exclude every kio-only module (`desugar`, `macro_registry`, `full`, `label_elab`, `op_fold`, `substitute`, `typecheck_full`) via Cargo feature flags. Read `kio-rs/Cargo.toml` and the relevant `#[cfg(feature = "...")]` annotations to confirm. A kio-only module visible from the kio-prime build is a leak.
+The standalone `kio-prime` build (`--no-default-features --features prime,cli`) should exclude every surface-only module (`block_projection`, `desugar`, `macro_registry`, `full`, `label_elab`, `op_fold`, `substitute`, `typecheck_full`) via Cargo feature flags. Read `kio-rs/Cargo.toml` and the relevant `#[cfg(feature = "...")]` annotations to confirm. A kio-only module visible from the kio-prime build is a leak.
 
 ## 7. Surface-provenance fields on Prime-surviving nodes
 

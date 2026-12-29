@@ -32,13 +32,10 @@ import testapi/io { fn print }
 
 // optics — host-facing tour of the optic library.
 //
-// Drop the contents of `optics.kio` (the pure optic
-// vocabulary, with its laws) plus this file into your own Kio package
-// and the API works as-is. The optic logic is host-capability-free and
-// lives in the root module; this file supplies the host display
-// and a demonstrative `main` that exercises the whole surface, named-API
-// and operator-DSL alike. No external dependency beyond the host items
-// this demo imports.
+// This demo fetches the optics library as `library`. If you copy optics.kio
+// into your package instead, declare its `macros` dependency and remove the
+// `library/` prefix from the imports above. Point the testapi imports at
+// your host's display functions.
 
 // =====================================================================
 // Display helpers

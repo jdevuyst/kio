@@ -1,7 +1,10 @@
 //! A check-only invocation cannot discharge a reachable law. Keep the
 //! search byte-based so unrelated malformed files retain their verdict.
 use crate::corpus::{self, Entry, Mode};
-use std::{fs, io, path::PathBuf};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 fn declaration(line: &[u8]) -> bool {
     let line = line.trim_ascii_start();
@@ -20,11 +23,20 @@ pub(super) fn required(entry: &Entry<'_>) -> io::Result<Vec<PathBuf>> {
     // check can see only the package rooted in its working directory.
     let work = entry.dir.join("workdir");
     let package = case.mode == Mode::CheckOnly && corpus::has_package(&work)?;
-    let mut pending = vec![if package {
-        work.clone()
+    if package {
+        sources(&work, Some(&work))
     } else {
-        entry.dir.to_path_buf()
-    }];
+        sources(entry.dir, None)
+    }
+}
+
+pub(super) fn loader_sources(work: &Path) -> io::Result<Vec<PathBuf>> {
+    // Only the interpreter's own modules identify the staged package.
+    sources(&work.join("src"), Some(work))
+}
+
+fn sources(root: &Path, package: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+    let mut pending = vec![root.to_path_buf()];
     let mut laws = Vec::new();
     while let Some(dir) = pending.pop() {
         for file in fs::read_dir(dir)? {
@@ -43,7 +55,8 @@ pub(super) fn required(entry: &Entry<'_>) -> io::Result<Vec<PathBuf>> {
             } else if ty.is_file()
                 && corpus::is_module_file(&path)
                 && fs::read(&path)?.split(|&c| c == b'\n').any(declaration)
-                && (!package || corpus::module_path(&path)?.is_some_and(|(owner, _)| owner == work))
+                && (package.is_none()
+                    || corpus::module_path(&path)?.map(|(owner, _)| owner) == package)
             {
                 laws.push(path);
             }

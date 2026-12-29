@@ -30,14 +30,11 @@ fn box_monad() -> Monad[Box] {
   Monad.mk[Box](.[A][B](boxed, next) { next(__fst__[A][.](Box.get[A](boxed))) });
 }
 
-// Build the dictionary, hand it across the host boundary, and use the
-// dictionary the host hands back: brand a literal, lift an identity
-// step through `fmap`, peel the brand. Printing the recovered string
-// proves the round-tripped dictionary still functions as a dictionary.
+// Use the mapping function from the dictionary returned by the host.
 pub fn main() {
   let dict = round_functor(box_functor());
-  let branded = Box.mk[String](__pair__[String][.]("functor dict roundtrip ok\n"[String], ()));
-  let mapped = Functor.get[Box](dict)[String][String](.(s) { s }, branded);
+  let wrapped = Box.mk[String](__pair__[String][.]("functor dict roundtrip ok\n"[String], ()));
+  let mapped = Functor.get[Box](dict)[String][String](.(s) { s }, wrapped);
   print(__fst__[String][.](Box.get[String](mapped)));
   let returned = round_monad(box_monad());
   let seed = Box.mk[String](__pair__[String][.]("monad input\n"[String], ()));

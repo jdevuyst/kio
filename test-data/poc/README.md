@@ -67,6 +67,19 @@ corpus-wide review that resolves or explicitly reclassifies every existing
 violation. A policy-only change must not knowingly leave the corpus in
 violation of its new rule.
 
+## Purity in reusable libraries
+
+In library POCs and starter dependencies, mark ordinary
+functions and their helpers [`pure`](../../docs/guides/declarations.md#explicit-transitive-purity)
+where the library implementation allows it. A `pure fn` can only refer to
+another ordinary function if that function also declares `pure`.
+
+A pure function can use host types such as `I32` and call a supplied
+function, as the Option library’s `map` does. The callback can still have
+effects. Leave a function unrestricted if it depends on a host function
+such as `loop`, even through a helper. Don’t add callback parameters just
+to obtain the marker.
+
 ## Host-facing demos
 
 Every POC still has a `main` so the test runner can execute a concrete tour and
@@ -78,8 +91,8 @@ root package through `library.dep.kio` and uses `rehost` to bind those host
 requirements to small local adapter modules such as `list_host.kio` or
 `dict_host.kio`.
 
-`testapi/` is reserved for the test-runner protocol: `demo/testapi/main.kio`
-is the demo entry, and `demo/testapi/**` names the canonical runner-provided
+`testapi/` is reserved for the test-runner protocol: `demo/src/testapi/main.kio`
+is the demo entry, and `demo/src/testapi/**` names the canonical runner-provided
 host functions. Do not put reusable library host requirements under
 `testapi/`, and do not invent a bundled capability parameter when direct host
 declarations and `rehost` express the same boundary.

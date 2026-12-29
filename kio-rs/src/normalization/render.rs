@@ -31,9 +31,160 @@ pub(crate) fn value_to_string_in_module(v: &Value, module: Option<&Module<EvalPh
         reference_heads: None,
         closure_origin: None,
         remaining_capture_depth: None,
+        parameters: None,
+        detailed_closures: false,
     }
     .render(v)
 }
+
+#[cfg(all(feature = "surface", feature = "cli"))]
+mod equiv {
+    use super::*;
+    use crate::normalization::{EvalExpr, core_product_value_parts};
+
+    pub(crate) fn render_equiv_groups<'a>(
+        module: &Module<EvalPhase>,
+        env: &crate::normalization::Env,
+        representatives: impl Iterator<Item = &'a Value> + Clone,
+    ) -> Vec<String> {
+        let parameters = env
+            .flattened_bindings()
+            .into_iter()
+            .filter_map(|(name, value)| {
+                if let Value::Atom(atom) = value {
+                    Some((atom, name))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let render = |value: &Value, detailed_closures| {
+            let renderer = ValueRenderer {
+                detailed_closures,
+                diagnostic_module: Some(module),
+                reference_heads: None,
+                closure_origin: None,
+                remaining_capture_depth: None,
+                parameters: Some(&parameters),
+            };
+            if let Some((expression, reason)) = renderer.boolean_test(value) {
+                format!("{expression}  [{reason}]")
+            } else {
+                ValueRenderer {
+                    parameters: None,
+                    ..renderer
+                }
+                .render(value)
+            }
+        };
+        // When distinct groups look identical, show the types in calls and
+        // distinguish captured parameters from names in the closure body.
+        let texts: Vec<_> = representatives.clone().map(|v| render(v, false)).collect();
+        let mut seen = std::collections::BTreeSet::new();
+        if texts.iter().any(|s| !seen.insert(s)) {
+            return representatives.map(|v| render(v, true)).collect();
+        }
+        texts
+    }
+
+    impl ValueRenderer<'_> {
+        // Describe the operation, without assuming any particular macro or
+        // operator binding in the module where the claim was written.
+        fn boolean_test(&self, value: &Value) -> Option<(String, String)> {
+            let Value::Stuck(head, args) = value else {
+                return None;
+            };
+            let Value::Atom(name) = head.as_ref() else {
+                return None;
+            };
+            match (name.as_str(), args.as_slice()) {
+                ("__if_then_else__", [condition, yes, no]) => {
+                    let (test, reason) = self.boolean_test(condition).unwrap_or_else(|| {
+                        let test = self.render(condition);
+                        let reason = format!("unknown truth value of `{test}`");
+                        (test, reason)
+                    });
+                    let yes = self.thunk_body(yes);
+                    let no = self.thunk_body(no);
+                    Some((format!("if {test} then {yes} else {no}"), reason))
+                }
+                ("__or__" | "__and__", [left, right]) => {
+                    let op = if name == "__or__" { "OR" } else { "AND" };
+                    let (left, reason) = self.boolean_test(left).unwrap_or_else(|| {
+                        let left = self.render(left);
+                        let reason =
+                            format!("{op} tests `{left}` first, but its truth value is unknown");
+                        (left, reason)
+                    });
+                    let right = self.thunk_body(right);
+                    Some((format!("({left} {op} {right})"), reason))
+                }
+                _ => None,
+            }
+        }
+
+        // A lowered block may forward to a thunk held in a captured tuple.
+        // Follow only references to existing values. Running a thunk just
+        // to print it could observe a fault in an unselected branch.
+        fn thunk_body(&self, mut value: &Value) -> String {
+            while let Value::EvalClosure { function, captured } = value {
+                if function.slot_arity() != 0 || function.value_groups.len() != 1 {
+                    break;
+                }
+                match function.body.as_ref() {
+                    EvalExpr::Call { callee, args }
+                        if args.is_empty()
+                            || matches!(args.as_slice(), [v] if matches!(v.as_ref(), EvalExpr::Unit)) =>
+                    {
+                        if let Some(next) = captured_value(callee, captured) {
+                            value = next;
+                            continue;
+                        }
+                    }
+                    body => {
+                        if let Some(result) = captured_value(body, captured) {
+                            return self.for_captures().render(result);
+                        }
+                    }
+                }
+                if function.param_count() == 0 && captured.is_empty() {
+                    return render_eval_expr(&function.diagnostic_body, self.detailed_closures);
+                }
+                break;
+            }
+            if let Value::Atom(name) = value
+                && let Some(parameter) = self.parameters.and_then(|p| p.get(name))
+            {
+                return format!("call parameter `{parameter}`");
+            }
+            format!("{}(())", self.for_captures().render(value))
+        }
+    }
+
+    fn captured_value<'a>(mut expr: &EvalExpr, captures: &'a [Value]) -> Option<&'a Value> {
+        let mut projections = Vec::new();
+        while let EvalExpr::CoreProj { name, pair } = expr {
+            projections.push(*name);
+            expr = pair;
+        }
+        let EvalExpr::Local(slot) = expr else {
+            return None;
+        };
+        let mut value = captures.get(*slot)?;
+        for projection in projections.into_iter().rev() {
+            let (left, right) = core_product_value_parts(value)?;
+            value = match projection {
+                "__fst__" => left,
+                "__snd__" => right,
+                _ => return None,
+            };
+        }
+        Some(value)
+    }
+}
+
+#[cfg(all(feature = "surface", feature = "cli"))]
+pub(crate) use equiv::render_equiv_groups;
 
 fn selective_name<'a, P: crate::ast::Phase>(
     module: &'a Module<P>,
@@ -102,6 +253,8 @@ where
         diagnostic_module: None,
         reference_heads: Some(&reference_heads),
         closure_origin: Some(origin),
+        parameters: None,
+        detailed_closures: false,
         remaining_capture_depth: None,
     }
     .render(v);
@@ -241,6 +394,8 @@ struct ValueRenderer<'a> {
     reference_heads: Option<&'a BTreeMap<(String, String), String>>,
     closure_origin: Option<&'a ClosureOrigin<'a>>,
     remaining_capture_depth: Option<usize>,
+    parameters: Option<&'a BTreeMap<String, String>>,
+    detailed_closures: bool,
 }
 
 impl ValueRenderer<'_> {
@@ -254,6 +409,41 @@ impl ValueRenderer<'_> {
             }
             .render_inner(v),
         }
+    }
+
+    fn for_captures(&self) -> Self {
+        Self {
+            remaining_capture_depth: self.remaining_capture_depth.or(Some(8)),
+            ..*self
+        }
+    }
+
+    fn atom_name(&self, name: &str) -> String {
+        if let Some(parameter) = self.parameters.and_then(|p| p.get(name)) {
+            if self.detailed_closures && self.remaining_capture_depth.is_some() {
+                return format!("parameter `{parameter}`");
+            }
+            return parameter.clone();
+        }
+        let Some((owner, leaf)) = name.split_once('.') else {
+            return name.to_owned();
+        };
+        self.reference_head(owner, leaf)
+            .or_else(|| {
+                let module = self.diagnostic_module?;
+                let available = |local: &str| {
+                    !self
+                        .parameters
+                        .is_some_and(|p| p.values().any(|s| s == local))
+                };
+                if owner == module_path_string(module) {
+                    available(leaf).then_some(leaf)
+                } else {
+                    selective_name(module, owner, leaf, available)
+                }
+            })
+            .unwrap_or(name)
+            .to_owned()
     }
 
     fn render_inner(&self, v: &Value) -> String {
@@ -293,21 +483,7 @@ impl ValueRenderer<'_> {
                 || member.display.clone(),
                 |head| format!("{head}.{}", member.member_name),
             ),
-            Value::Atom(name) => match name.split_once('.') {
-                Some((owner, leaf)) => self
-                    .reference_head(owner, leaf)
-                    .or_else(|| {
-                        let module = self.diagnostic_module?;
-                        if owner == module_path_string(module) {
-                            Some(leaf)
-                        } else {
-                            selective_name(module, owner, leaf, |_| true)
-                        }
-                    })
-                    .unwrap_or(name)
-                    .to_owned(),
-                _ => name.clone(),
-            },
+            Value::Atom(name) => self.atom_name(name),
             Value::Data(data) => {
                 if let Some(identity) = data.structural_recur_identity() {
                     return match identity {
@@ -390,17 +566,14 @@ impl ValueRenderer<'_> {
                 if let Some(origin) = self.closure_origin {
                     return render_closure_origin(function, origin);
                 }
-                let source = render_closure_source(function);
+                let source = render_closure_source(function, self.detailed_closures);
                 if captured.is_empty() {
                     return source;
                 }
                 // Captures are already evaluated values. Limit every Value
                 // descent within their display without forcing a closure or
                 // changing ordinary residual rendering outside captures.
-                let captures = Self {
-                    remaining_capture_depth: self.remaining_capture_depth.or(Some(8)),
-                    ..*self
-                };
+                let captures = self.for_captures();
                 let values = captured
                     .iter()
                     .map(|value| captures.render(value))
@@ -440,15 +613,53 @@ fn render_closure_stages(function: &EvalFunction) -> String {
         .collect()
 }
 
-fn render_closure_source(function: &EvalFunction) -> String {
+fn render_closure_source(function: &EvalFunction, show_types: bool) -> String {
     format!(
         ".{} {{ {} }}",
         render_closure_stages(function),
-        render_eval_expr(&function.diagnostic_body)
+        render_eval_expr(&function.diagnostic_body, show_types)
     )
 }
 
-fn render_eval_expr(expr: &EvalAstExpr) -> String {
+fn render_call(mut head: String, args: &[CallArg<EvalPhase>], show_types: bool) -> String {
+    // Only elide a leading run of type arguments. A later type argument
+    // separates calls and must never turn f(x)[T](y) into f(x, y).
+    let start = if show_types {
+        0
+    } else {
+        args.iter()
+            .position(|a| matches!(a, CallArg::Value(_)))
+            .unwrap_or(0)
+    };
+    let mut in_group = false;
+    for arg in &args[start..] {
+        match arg {
+            CallArg::Type(ty) => {
+                if in_group {
+                    head.push(')');
+                    in_group = false;
+                }
+                head.push('[');
+                head.push_str(&crate::pass::typecheck_core::display_type(ty));
+                head.push(']');
+            }
+            CallArg::Value(value) => {
+                head.push_str(if in_group { ", " } else { "(" });
+                head.push_str(&render_eval_expr(value, show_types));
+                in_group = true;
+            }
+        }
+    }
+    if in_group {
+        head.push(')');
+    } else if args.is_empty() {
+        head.push_str("()");
+    }
+    head
+}
+
+fn render_eval_expr(expr: &EvalAstExpr, show_types: bool) -> String {
+    let render = |child| render_eval_expr(child, show_types);
     match expr {
         crate::ast::Expr::BlockCall { ext, .. } => match *ext {},
         Expr::Unit { .. } => "()".to_string(),
@@ -457,30 +668,16 @@ fn render_eval_expr(expr: &EvalAstExpr) -> String {
         Expr::IntLit { digits, .. } | Expr::FloatLit { digits, .. } => digits.clone(),
         Expr::StrLit { value, .. } => format!("{value:?}"),
         Expr::Path { segments, .. } => segments.join("."),
-        Expr::Call { callee, args, .. } => {
-            let args = args
-                .iter()
-                .filter_map(|arg| match arg {
-                    CallArg::Value(value) => Some(render_eval_expr(value)),
-                    CallArg::Type(_) => None,
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("{}({args})", render_eval_expr(callee))
-        }
+        Expr::Call { callee, args, .. } => render_call(render(callee), args, show_types),
         Expr::Let {
             name, value, body, ..
-        } => format!(
-            "let {name} = {}; {}",
-            render_eval_expr(value),
-            render_eval_expr(body)
-        ),
+        } => format!("let {name} = {}; {}", render(value), render(body)),
         Expr::Seq { value, body, .. } => {
-            format!("{}; {}", render_eval_expr(value), render_eval_expr(body))
+            format!("{}; {}", render(value), render(body))
         }
         Expr::FnExpr { sig, body, .. } => {
             let params = collect_value_param_names(&sig.params).join(", ");
-            format!(".({params}) {{ {} }}", render_eval_expr(body))
+            format!(".({params}) {{ {} }}", render(body))
         }
         Expr::RecOrder { ext, .. }
         | Expr::RecQuote { ext, .. }

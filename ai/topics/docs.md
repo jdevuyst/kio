@@ -314,9 +314,40 @@ For a hosted program, build for the stated target or choose a suitable one
 if unspecified. Supply the required capabilities and call the exposed entry
 through the public host interface. Derive host behavior from the documented
 interface, independent of the answer under test. Replay REPL queries in the
-REPL and check `equiv` claims with `kio test`. Check deliberate failures
-for the stated reason. Use disposable packages for reconstructions and
-clean them up on success, failure or interruption.
+REPL. Check deliberate failures for the stated reason. Use a disposable
+directory for reconstructions and clean it up on success, failure or
+interruption.
+
+Kiodoc can typecheck an `equiv` declaration without comparing its arms.
+Run `kio test` to verify the comparison. Look for the expected `pass` or
+`fail` line for that law and module. Exit status alone can mislead.
+A different law can fail, and `no equiv blocks found` exits successfully.
+If the example should fail before comparison, verify the diagnostic.
+
+Reconstruct complete modules, including any `mod` header supplied by a
+harness. For a module that starts with `mod pair;`, choose the setup
+that matches the example.
+
+- Without a package file, save it as `pair.kio` and run `kio test pair.kio`.
+  List all the files the example needs, including modules it imports.
+  `kio check` accepts the same file list.
+- In a package, save it as `src/pair.kio` and run `kio test` at the package
+  root. A module beside the package file is outside the source directory.
+  `kio doc check` also skips its doc comments.
+
+### Compare expected output
+
+Capture the program’s stdout and stderr separately. Apply the [Kiodoc output matching
+rule](../../specs/kiodoc.md#output-matching) to each stream with an
+expectation. Compare the original fence contents and the captured text
+line by line. For example, a program that prints `55` without a newline
+matches a fence showing `55`.
+
+Use the original Markdown. The snippet parser removes one LF, which can
+leave a CR behind or make one blank line look like an empty fence.
+Shell command substitution also loses trailing newlines. Capture each
+stream in a file. If the prose promises exact bytes or a final newline,
+check that claim separately against the capture.
 
 ### Verify documented exit codes
 

@@ -164,6 +164,62 @@ This declaration typechecks, but `kio test` reports it as failed. Likewise, an
 `if` whose condition is an opaque host value stays residual; only the literal
 tokens `.t` and `.f` select a branch during partial evaluation.
 
+## When the results agree but `equiv` fails
+
+Suppose a booking service stops selling tickets when an event sells out or
+sales close. Once sales close, nobody can book, even if seats remain.
+
+This example uses the [macro library](using-libraries.md#the-minimal-dependency-workflow).
+Add `macros/types` to the package’s `bridge` block and put the imports
+after the module header.
+
+<!--kio {harness=booking placeholder="__INSERT_CODE_HERE__"}
+bridge {
+  kiodoc;
+  macros/types;
+}
+
+mod kiodoc;
+
+__INSERT_CODE_HERE__
+-->
+
+```kio {@booking}
+import macros/control { macro if; op_macro _ || .__ }
+import macros/types { type Bool }
+
+fn can_book(sold_out: Bool, closed: Bool) -> Bool {
+  if (sold_out || closed) { .f } else { .t };
+}
+
+equiv sales_closed(sold_out: Bool) {
+  can_book(sold_out, .t);
+  .f[Bool];
+}
+
+equiv sales_closed_examples() {
+  can_book(.f, .t);
+  can_book(.t, .t);
+  .f[Bool];
+}
+```
+
+`kio test` reports that `sales_closed` fails. The first arm reduces to
+`if (sold_out OR .t) then .f else .t`. The operator tests `sold_out` first.
+Kio doesn’t know its truth value, so it stops there. The second arm is
+already `.f`. The two forms differ even though both give the same answer
+whenever the function runs.
+
+`sales_closed_examples` passes. Each call supplies a literal for
+`sold_out`, so Kio can follow the branch it takes. Trying both literals
+can help explain a failure. It doesn’t prove a law for every host value.
+
+Here, writing `closed || sold_out` makes both checks pass because Kio
+sees `.t` first. In general, swapping operands can change which calls run.
+It can also change the value of `||` itself. If `x` is true, `x || .t`
+returns `x`, while `.t || x` returns `.t`. A host can have several distinct
+values that count as true.
+
 ## Symbolic sums
 
 An opaque sum parameter still has a closed set of possible constructors.

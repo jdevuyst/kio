@@ -1,4 +1,4 @@
-/// Ready-to-use right-biased Result library with constructors, folds, mapping, binding, recovery, and operators.
+/// Map successful values, propagate errors and provide defaults.
 mod result;
 
 import __comptime__;
@@ -19,20 +19,20 @@ import macros/types { type Bool as Library_bool }
 // =====================================================================
 // The type
 // =====================================================================
-/// Right-biased success-or-error sum with success in the left arm and error in the right arm.
+/// The left arm holds a success value of type `T`. The right arm holds an error of type `E`.
 pub type Result[T][E] = T | E;
 
 /// Boolean values shared with the control library.
 pub type Bool = Library_bool;
 
 /// Returns true.
-pub fn yes() -> Bool { .t }
+pub pure fn yes() -> Bool { .t }
 
 /// Returns false.
-pub fn no() -> Bool { .f }
+pub pure fn no() -> Bool { .f }
 
 /// Selects between already evaluated values.
-pub fn bool_to[A](on_true: A, on_false: A, b: Bool) -> A {
+pub pure fn bool_to[A](on_true: A, on_false: A, b: Bool) -> A {
   if (b) { on_true } else { on_false };
 }
 
@@ -40,10 +40,10 @@ pub fn bool_to[A](on_true: A, on_false: A, b: Bool) -> A {
 // Constructors
 // =====================================================================
 /// Injects a success payload into the left arm of a `Result`.
-pub fn ok[T][E](v: T) -> Result[T][E] { widen_sum(v)[T | E] }
+pub pure fn ok[T][E](v: T) -> Result[T][E] { widen_sum(v)[T | E] }
 
 /// Injects an error payload into the right arm of a `Result`.
-pub fn err[T][E](x: E) -> Result[T][E] { widen_sum(x)[T | E] }
+pub pure fn err[T][E](x: E) -> Result[T][E] { widen_sum(x)[T | E] }
 
 // =====================================================================
 // The eliminator
@@ -52,7 +52,7 @@ pub fn err[T][E](x: E) -> Result[T][E] { widen_sum(x)[T | E] }
 // Every consumer below routes through `fold`, so this two-arm `match` is
 // the only place the sum is taken apart.
 /// Eliminates a `Result` by dispatching to the success or error handler.
-pub fn fold[T][E][R](on_ok: T -> R, on_err: E -> R, result: Result[T][E]) -> R {
+pub pure fn fold[T][E][R](on_ok: T -> R, on_err: E -> R, result: Result[T][E]) -> R {
   match (result) {
     (.(v: T) { on_ok(v) }, .(x: E) { on_err(x) });
   };
@@ -62,12 +62,12 @@ pub fn fold[T][E][R](on_ok: T -> R, on_err: E -> R, result: Result[T][E]) -> R {
 // Predicates
 // =====================================================================
 /// Reports whether a result is in the success arm.
-pub fn is_ok[T][E](result: Result[T][E]) -> Bool {
+pub pure fn is_ok[T][E](result: Result[T][E]) -> Bool {
   fold(.(_v: T) { yes() }, .(_x: E) { no() }, result);
 }
 
 /// Reports whether a result is in the error arm.
-pub fn is_err[T][E](result: Result[T][E]) -> Bool {
+pub pure fn is_err[T][E](result: Result[T][E]) -> Bool {
   fold(.(_v: T) { no() }, .(_x: E) { yes() }, result);
 }
 
@@ -75,30 +75,30 @@ pub fn is_err[T][E](result: Result[T][E]) -> Bool {
 // Functor / bifunctor
 // =====================================================================
 /// Transforms success payloads and passes errors through unchanged.
-pub fn map[T][E][U](f: T -> U, result: Result[T][E]) -> Result[U][E] {
+pub pure fn map[T][E][U](f: T -> U, result: Result[T][E]) -> Result[U][E] {
   fold(.(v: T) { ok[_][E](f(v)) }, .(x: E) { err[U][_](x) }, result);
 }
 
 /// Maps the error payload while leaving successes untouched.
-pub fn map_err[T][E][G](f: E -> G, result: Result[T][E]) -> Result[T][G] {
+pub pure fn map_err[T][E][G](f: E -> G, result: Result[T][E]) -> Result[T][G] {
   fold(.(v: T) { ok[_][G](v) }, .(x: E) { err[T][_](f(x)) }, result);
 }
 
 /// Maps both success and error payloads in one pass.
-pub fn bimap[T][E][U][G](f: T -> U, h: E -> G, result: Result[T][E]) -> Result[U][G] {
+pub pure fn bimap[T][E][U][G](f: T -> U, h: E -> G, result: Result[T][E]) -> Result[U][G] {
   fold(.(v: T) { ok[_][G](f(v)) }, .(x: E) { err[U][_](h(x)) }, result);
 }
 
 // =====================================================================
-// Monad in the success slot (right-biased, Rust convention)
+// Bind on success and propagate errors unchanged.
 // =====================================================================
 /// Sequences a fallible computation, short-circuiting on the first error.
-pub fn bind[T][E][U](result: Result[T][E], k: T -> Result[U][E]) -> Result[U][E] {
+pub pure fn bind[T][E][U](result: Result[T][E], k: T -> Result[U][E]) -> Result[U][E] {
   fold(.(v: T) { k(v) }, .(x: E) { err[U][_](x) }, result);
 }
 
 /// Applies a wrapped function to a wrapped value, propagating errors.
-pub fn apply[T][E][U](rf: Result[T -> U][E], result: Result[T][E]) -> Result[U][E] {
+pub pure fn apply[T][E][U](rf: Result[T -> U][E], result: Result[T][E]) -> Result[U][E] {
   bind(rf, .(f: T -> U) { map(f, result) });
 }
 
@@ -106,17 +106,17 @@ pub fn apply[T][E][U](rf: Result[T -> U][E], result: Result[T][E]) -> Result[U][
 // Recovery
 // =====================================================================
 /// Keeps the current success value, falling back only on error.
-pub fn or_else[T][E](result: Result[T][E], alt: Result[T][E]) -> Result[T][E] {
+pub pure fn or_else[T][E](result: Result[T][E], alt: Result[T][E]) -> Result[T][E] {
   fold(.(v: T) { ok[_][E](v) }, .(_x: E) { alt }, result);
 }
 
 /// Extracts the success payload or returns the provided default.
-pub fn unwrap_or[T][E](default: T, result: Result[T][E]) -> T {
+pub pure fn unwrap_or[T][E](default: T, result: Result[T][E]) -> T {
   fold(.(v: T) { v }, .(_x: E) { default }, result);
 }
 
 /// Extracts the error payload or returns the provided default.
-pub fn unwrap_err_or[T][E](default: E, result: Result[T][E]) -> E {
+pub pure fn unwrap_err_or[T][E](default: E, result: Result[T][E]) -> E {
   fold(.(_v: T) { default }, .(x: E) { x }, result);
 }
 
@@ -200,7 +200,7 @@ pub macro unwrap_err_or_lazy : [T][E] (Result[T][E] & (. -> E)) -> E { block thu
 // Bridge
 // =====================================================================
 /// Exchanges the success and error arms of a `Result`.
-pub fn swap[T][E](result: Result[T][E]) -> Result[E][T] {
+pub pure fn swap[T][E](result: Result[T][E]) -> Result[E][T] {
   fold(.(v: T) { err[E][_](v) }, .(x: E) { ok[_][T](x) }, result);
 }
 
@@ -212,10 +212,10 @@ pub fn swap[T][E](result: Result[T][E]) -> Result[E][T] {
 // the operator reads `(result, f)`, and likewise `unwrap_or` vs `??`. These
 // thin wrappers give the operators their receiver-first reading.
 /// Maps over a result with the result argument first, as required by the operator binding.
-pub fn flip_map[T][E][U](result: Result[T][E], f: T -> U) -> Result[U][E] { map(f, result) }
+pub pure fn flip_map[T][E][U](result: Result[T][E], f: T -> U) -> Result[U][E] { map(f, result) }
 
 /// Recovers with the result argument first, as required by the operator binding.
-pub fn recover[T][E](result: Result[T][E], default: T) -> T { unwrap_or(default, result) }
+pub pure fn recover[T][E](result: Result[T][E], default: T) -> T { unwrap_or(default, result) }
 
 /// Sequences a successful `Result` into the next fallible computation.
 pub op _ ?> _ { impl bind }
@@ -233,14 +233,8 @@ pub op _ <*> _ { impl apply }
 // Algebraic laws (`equiv`)
 // =====================================================================
 //
-// A bare `Result[T][E]` parameter is an opaque sum atom the reducer cannot
-// dispatch on — `match` on it is stuck — so the laws that walk the sum are
-// stated on the two concrete spines `ok(x)` and `err(y)`. That pair *is* the
-// universal statement: a `Result` is one of those two shapes, so the arm-wise
-// laws cover every inhabitant. Laws whose left side already injects a known
-// arm discharge directly. The identity laws use a monomorphic identity lambda
-// at each use site, since a polymorphic `id` can't be passed first-class
-// without type arguments.
+// Checking ok and err separately shows whether a failure concerns the
+// selected arm or the one that should pass through unchanged.
 
 // ---- Constructor / eliminator round-trips ----
 equiv fold_ok_is_ok[T][E](x: T) {
@@ -284,6 +278,11 @@ equiv map_err_id_ok[T][E](x: T) {
 equiv map_err_id_err[T][E](y: E) {
   map_err(.(w: E) { w }, err[T][_](y));
   err[T][_](y);
+}
+
+equiv map_err_compose[T][E][P][Q](f: E -> P, g: P -> Q, r: Result[T][E]) {
+  map_err(g, map_err(f, r));
+  map_err(.(e: E) { g(f(e)) }, r);
 }
 
 // ---- Bifunctor identity: bimap(id, id, r) ≡ r ----
@@ -349,6 +348,16 @@ equiv bind_assoc_err[T][E][U][W](f: T -> Result[U][E], g: U -> Result[W][E], y: 
   bind(err[T][_](y), .(v: T) { bind(f(v), g) });
 }
 
+equiv apply_function_error[T][E][U](e: E, r: Result[T][E]) {
+  apply(err[T -> U][_](e), r);
+  err[U][_](e);
+}
+
+equiv apply_argument_error[T][E][U](f: T -> U, e: E) {
+  apply(ok[_][E](f), err[T][_](e));
+  err[U][_](e);
+}
+
 // ---- swap is an involution: swap(swap(r)) ≡ r ----
 equiv swap_involution_ok[T][E](x: T) {
   swap(swap(ok[_][E](x)));
@@ -382,6 +391,16 @@ equiv unwrap_or_err[T][E](y: E, d: T) {
   d;
 }
 
+equiv unwrap_err_or_ok[T][E](x: T, d: E) {
+  unwrap_err_or(d, ok[_][E](x));
+  d;
+}
+
+equiv unwrap_err_or_err[T][E](y: E, d: E) {
+  unwrap_err_or(d, err[T][_](y));
+  y;
+}
+
 // ---- bool_to eliminates the predicates' boolean correctly ----
 equiv is_ok_of_ok[T][E][A](x: T, on_true: A, on_false: A) {
   bool_to(on_true, on_false, is_ok(ok[_][E](x)));
@@ -391,4 +410,14 @@ equiv is_ok_of_ok[T][E][A](x: T, on_true: A, on_false: A) {
 equiv is_ok_of_err[T][E][A](y: E, on_true: A, on_false: A) {
   bool_to(on_true, on_false, is_ok(err[T][_](y)));
   on_false;
+}
+
+equiv is_err_of_ok[T][E][A](x: T, on_true: A, on_false: A) {
+  bool_to(on_true, on_false, is_err(ok[_][E](x)));
+  on_false;
+}
+
+equiv is_err_of_err[T][E][A](y: E, on_true: A, on_false: A) {
+  bool_to(on_true, on_false, is_err(err[T][_](y)));
+  on_true;
 }

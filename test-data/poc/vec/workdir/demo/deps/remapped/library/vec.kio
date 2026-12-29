@@ -55,11 +55,11 @@ pub fn lt_i32(p0: I32, p1: I32) -> Bool { _rehost_hggfgdfpgigphdhe.lt_i32(p0, p1
 
 pub fn loop[S][R](p0: S -> (S | R), p1: S) -> R { _rehost_hggfgdfpgigphdhe.loop[S][R](p0, p1) }
 
-fn present[A](value: A) -> A | . { widen_sum(value)[A | .] }
+pure fn present[A](value: A) -> A | . { widen_sum(value)[A | .] }
 
-fn absent[A] -> A | . { widen_sum(())[A | .] }
+pure fn absent[A] -> A | . { widen_sum(())[A | .] }
 
-fn fold_result[A][B](default: B, present_value: A -> B, result: A | .) -> B {
+pure fn fold_result[A][B](default: B, present_value: A -> B, result: A | .) -> B {
   match (result) {
     (.(value: A) { present_value(value) }, .(_empty: .) { default });
   };
@@ -77,9 +77,9 @@ pub type { Vecbody[A]: I32 & I32 & Tree[A] }
 /// Persistent vector backed by a fanout-2 trie.
 pub type Vec[A] = Vecbody[A] | .;
 
-fn vempty[A] -> Vec[A] { widen_sum(())[Vecbody[A] | .] }
+pure fn vempty[A] -> Vec[A] { widen_sum(())[Vecbody[A] | .] }
 
-fn vfull[A](count: I32, depth: I32, root: Tree[A]) -> Vec[A] {
+pure fn vfull[A](count: I32, depth: I32, root: Tree[A]) -> Vec[A] {
   widen_sum(Vecbody.mk((count, depth, root)))[Vecbody[A] | .];
 }
 
@@ -229,13 +229,13 @@ fn perfect_absent[A](depth: I32) -> Tree[A] {
 // Public API - basic queries
 // =====================================================================
 /// Builds the empty vector.
-pub fn empty[A] -> Vec[A] { vempty[A] }
+pub pure fn empty[A] -> Vec[A] { vempty[A] }
 
 /// Builds a one-element vector.
-pub fn singleton[A](x: A) -> Vec[A] { vfull(1, 0, leaf(present(x))) }
+pub pure fn singleton[A](x: A) -> Vec[A] { vfull(1, 0, leaf(present(x))) }
 
 /// Returns the number of present elements.
-pub fn length[A](v: Vec[A]) -> I32 {
+pub pure fn length[A](v: Vec[A]) -> I32 {
   match (v) {
     (
       , .(b: Vecbody[A]) {
@@ -258,7 +258,7 @@ fn in_bounds_bool(i: I32, count: I32) -> Bool {
   if (leq_i32(0, i)) { lt_i32(i, count) } else { .f };
 }
 
-fn to_bounds(b: Bool) -> Bounds {
+pure fn to_bounds(b: Bool) -> Bounds {
   if (b) { widen_sum(yes_bnd())[Bounds] } else { widen_sum(no_bnd())[Bounds] };
 }
 

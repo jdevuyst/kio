@@ -30,34 +30,34 @@ import macros/types { type Bool as Library_bool }
 pub type Bool = Library_bool;
 
 /// Returns true.
-pub fn yes() -> Bool { .t }
+pub pure fn yes() -> Bool { .t }
 
 /// Returns false.
-pub fn no() -> Bool { .f }
+pub pure fn no() -> Bool { .f }
 
 /// Selects between already evaluated values.
-pub fn bool_to[A](on_true: A, on_false: A, b: Bool) -> A {
+pub pure fn bool_to[A](on_true: A, on_false: A, b: Bool) -> A {
   if (b) { on_true } else { on_false };
 }
 
 /// Returns the conjunction of two already evaluated values.
-pub fn band(x: Bool, y: Bool) -> Bool { bool_to(y, no(), x) }
+pub pure fn band(x: Bool, y: Bool) -> Bool { bool_to(y, no(), x) }
 
-fn present[A](value: A) -> A | . { widen_sum(value)[A | .] }
+pure fn present[A](value: A) -> A | . { widen_sum(value)[A | .] }
 
-fn absent[A] -> A | . { widen_sum(())[A | .] }
+pure fn absent[A] -> A | . { widen_sum(())[A | .] }
 
-fn fold_result[A][B](default: B, present_value: A -> B, result: A | .) -> B {
+pure fn fold_result[A][B](default: B, present_value: A -> B, result: A | .) -> B {
   match (result) {
     (.(value: A) { present_value(value) }, .(_empty: .) { default });
   };
 }
 
-fn has_value[A](result: A | .) -> Bool {
+pure fn has_value[A](result: A | .) -> Bool {
   fold_result(no(), .(_value: A) -> Bool { yes() }, result);
 }
 
-fn list_is_empty[A](xs: List[A]) -> Bool {
+pure fn list_is_empty[A](xs: List[A]) -> Bool {
   match (uncons(xs)) {
     (.(_pair: A & List[A]) { no() }, .(_empty: .) { yes() });
   };
@@ -76,14 +76,14 @@ pub type { Queue[A]: List[A] & List[A] { pub mk; pub get } }
 /// `front(q)` / `back(q)` project the two spines out of a queue. They are
 /// the pure reads the loop-driven layer in `queue.kio` threads through
 /// `mkq` / `enqueue` / `dequeue`.
-pub fn front[A](q: Queue[A]) -> List[A] {
+pub pure fn front[A](q: Queue[A]) -> List[A] {
   match (q.>Queue.get) {
     .(f: List[A], _b: List[A]) { f };
   };
 }
 
 /// Projects the reversed back spine from a queue.
-pub fn back[A](q: Queue[A]) -> List[A] {
+pub pure fn back[A](q: Queue[A]) -> List[A] {
   match (q.>Queue.get) {
     .(_f: List[A], b: List[A]) { b };
   };
@@ -94,22 +94,22 @@ pub fn back[A](q: Queue[A]) -> List[A] {
 // =====================================================================
 /// `empty[A]` is the canonical empty queue: both spines `nil`. It
 /// trivially satisfies the invariant (front empty, back empty).
-pub fn empty[A] -> Queue[A] { Queue.mk((nil[A], nil[A])) }
+pub pure fn empty[A] -> Queue[A] { Queue.mk((nil[A], nil[A])) }
 
 /// `singleton(x)` is the one-element queue. The element lives at the
 /// front so the invariant ("front empty only when back empty") holds
 /// directly, with no reversal — hence `singleton` stays pure.
-pub fn singleton[A](x: A) -> Queue[A] { Queue.mk((cons(x, nil[A]), nil[A])) }
+pub pure fn singleton[A](x: A) -> Queue[A] { Queue.mk((cons(x, nil[A]), nil[A])) }
 
 /// `is_empty(q)` reads the front head in O(1). The invariant guarantees a
 /// non-empty queue has a non-empty front, so an empty front means an
 /// empty queue: `back` need not be inspected.
-pub fn is_empty[A](q: Queue[A]) -> Bool { list_is_empty(front(q)) }
+pub pure fn is_empty[A](q: Queue[A]) -> Bool { list_is_empty(front(q)) }
 
 /// `peek(q)` reads the head element without removing it, or returns `()`. By
 /// the invariant the head is always the front head, so this is O(1) and
 /// pure.
-pub fn peek[A](q: Queue[A]) -> A | . { head(front(q)) }
+pub pure fn peek[A](q: Queue[A]) -> A | . { head(front(q)) }
 
 /// `reverse(q)` reverses the FIFO order in O(1) by swapping the two
 /// spines — the front (oldest-first) becomes the back and vice versa. It
@@ -117,7 +117,7 @@ pub fn peek[A](q: Queue[A]) -> A | . { head(front(q)) }
 /// resulting pair may violate the front-non-empty invariant, so `reverse`
 /// is paired with a `mkq` re-canonicalization in the loop-driven layer;
 /// the raw swap itself is the pure O(1) core.)
-pub fn swap_spines[A](q: Queue[A]) -> Queue[A] {
+pub pure fn swap_spines[A](q: Queue[A]) -> Queue[A] {
   match (q.>Queue.get) {
     .(f: List[A], b: List[A]) { Queue.mk((b, f)) };
   };
@@ -127,7 +127,7 @@ pub fn swap_spines[A](q: Queue[A]) -> Queue[A] {
 // The representation invariant, as a checkable predicate
 // =====================================================================
 /// Checks the two-list queue invariant: empty front implies empty back.
-pub fn well_formed[A](q: Queue[A]) -> Bool {
+pub pure fn well_formed[A](q: Queue[A]) -> Bool {
   bool_to(list_is_empty(back(q)), yes(), list_is_empty(front(q)));
 }
 
@@ -139,13 +139,13 @@ pub fn well_formed[A](q: Queue[A]) -> Bool {
 // `loop`) lives in `queue.kio`.
 /// `count_step(succ, carry, _x)` counts one more element in the fold
 /// for `length`. The caller supplies the successor function `succ`.
-pub fn count_step[A][N](succ: N -> N, carry: N, _x: A) -> N { succ(carry) }
+pub pure fn count_step[A][N](succ: N -> N, carry: N, _x: A) -> N { succ(carry) }
 
 /// `snoc_into_back(x, q)` conses `x` onto the back spine, leaving the
 /// front untouched — the O(1) part of `enqueue` before `mkq` restores
 /// the invariant. Pure; the only non-pure part of enqueue is the `mkq`
 /// reversal when the front is empty.
-pub fn snoc_into_back[A](x: A, q: Queue[A]) -> Queue[A] {
+pub pure fn snoc_into_back[A](x: A, q: Queue[A]) -> Queue[A] {
   match (q.>Queue.get) {
     .(f: List[A], b: List[A]) { Queue.mk((f, cons(x, b))) };
   };
@@ -156,7 +156,7 @@ pub fn snoc_into_back[A](x: A, q: Queue[A]) -> Queue[A] {
 /// empty. The residual still needs `mkq` to restore the invariant (if the
 /// front tail emptied); that re-canonicalization is the loop-driven part
 /// in `queue.kio`. This pure step does the O(1) head split.
-pub fn pop_front[A](q: Queue[A]) -> (A & Queue[A]) | . {
+pub pure fn pop_front[A](q: Queue[A]) -> (A & Queue[A]) | . {
   match (q.>Queue.get) {
     .(f: List[A], b: List[A]) {
       match (uncons(f)) {

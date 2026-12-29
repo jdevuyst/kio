@@ -17,5 +17,6 @@ cp "$case_dir/workdir/src/testapi/main.kio" "$work/src/testapi/main.kio"
 cp "$case_dir"/workdir/src/*.kio "$work/src/"
 cp "$case_dir"/workdir/*.pkg.kio "$work/"
 ( cd "$work" && "$KIO_BIN" check ) >&2
+( cd "$work" && "$KIO_BIN" test >/dev/null )
 ( cd "$work" && "$KIO_BIN" build "$KIO_TARGET" ) >&2
 "$KIO_RUNNER" --package-name literal_and_boolean_aliases --protocol testapi-dyn-load "$work/out/$KIO_TARGET" < /dev/null

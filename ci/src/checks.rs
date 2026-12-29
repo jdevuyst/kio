@@ -940,6 +940,7 @@ mod tests {
             std::fs::write(dir.join("expected.exit"), "0").unwrap();
         }
         std::fs::write(data.join("poc/README.md"), "").unwrap();
+        std::fs::create_dir_all(data.join("poc/engine/workdir/src")).unwrap();
         std::fs::write(data.join("goldens/b/renamed/DYN_LOAD_HOST"), "").unwrap();
         let args = [
             "--impls=js",

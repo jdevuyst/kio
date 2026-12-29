@@ -7,6 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { firefox } from 'playwright-core'
 import { preview } from 'vite'
+import { checkExampleSource } from './repl-example.mjs'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 export const defaultDist = fileURLToPath(new URL('../.vitepress/dist', import.meta.url))
@@ -478,13 +479,20 @@ async function checkNativeEditing(page) {
 }
 
 async function checkExampleTranscript(page, name, fn) {
-  await page.locator('.repl-poc-button[aria-pressed="true"]').filter({ hasText: name }).waitFor()
+  await page.getByRole('button', { name, exact: true, pressed: true }).waitFor()
   await page.waitForFunction(fn => {
     const lines = [...document.querySelectorAll('.repl-row, .repl-input')].map(row => row.textContent.trim()).filter(Boolean)
-    const source = lines.indexOf('kio> :source ' + fn)
-    return source >= 0 && lines.slice(source + 1).some(line => line.startsWith('pub fn ' + fn + '['))
-      && lines.at(-2) === '}' && lines.at(-1) === 'kio> :help'
+    return lines.includes('kio> :source ' + fn) && lines.at(-1) === 'kio> :help'
   }, fn)
+  const lines = (await page.locator('.repl-row, .repl-input').allTextContents()).map(row => row.trim()).filter(Boolean)
+  const enter = lines.indexOf('kio> :enter ' + name)
+  const listing = lines.indexOf('kio> :ls -v')
+  const source = lines.indexOf('kio> :source ' + fn)
+  assert.ok(enter >= 0 && listing > enter && source > listing + 2, `unexpected command order for ${name}`)
+  assert.equal(lines[enter + 1], 'entered ' + name)
+  assert.equal(lines[listing + 1], name + ':')
+  const signature = checkExampleSource(name, fn, lines.slice(listing + 2, source), lines.slice(source + 1, -1))
+  assert.match(signature, /^pub /)
   assert.doesNotMatch(await page.locator('.repl-panel-head').innerText(), /:ls\b/)
   const terminal = page.locator('.repl-terminal')
   await page.waitForFunction(() => {
@@ -493,14 +501,6 @@ async function checkExampleTranscript(page, name, fn) {
     return prompt.top >= panel.top && prompt.bottom <= panel.bottom + 1
   })
   await terminal.evaluate(el => { el.scrollTop = 0 })
-  await page.waitForFunction(({ module, fn }) => {
-    const lines = [...document.querySelectorAll('.repl-row, .repl-input')].map(row => row.textContent.trim())
-    const enter = lines.indexOf('kio> :enter ' + module)
-    const listing = lines.indexOf('kio> :ls -v')
-    return enter >= 0 && lines[enter + 1] === 'entered ' + module
-      && listing > enter && lines[listing + 1] === module + ':' && lines[listing + 2]?.length > 0
-      && lines.indexOf('kio> :source ' + fn) > listing + 2
-  }, { module: name, fn })
   assert.ok(await terminal.evaluate(el => {
     const listing = [...el.querySelectorAll('.repl-row')].find(row => row.textContent.trim() === 'kio> :ls -v')
     const panel = el.getBoundingClientRect()

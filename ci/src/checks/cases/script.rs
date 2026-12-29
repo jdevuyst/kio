@@ -86,7 +86,8 @@ pub(super) struct Script {
     package: Option<String>,
     pub(super) host: host::Build,
     checks: Checks,
-    laws: Vec<std::path::PathBuf>,
+    laws: Vec<PathBuf>,
+    loader_laws: Arc<[PathBuf]>,
     law_status: u8,
 }
 
@@ -97,6 +98,7 @@ impl Script {
         ordinal: usize,
         checks: Checks,
         initial_bytes: u64,
+        loader_laws: Arc<[PathBuf]>,
     ) -> Result<Job, String> {
         crate::shell::validate(&entry.dir.join("run.sh"))?;
         let script = Self {
@@ -108,6 +110,7 @@ impl Script {
             },
             host: host::Build::script(entry, plan, ordinal, matches!(checks, Checks::Case(_)))?,
             checks,
+            loader_laws,
             laws: equiv::required(entry).map_err(|e| format!("checking equiv sources: {e}"))?,
             law_status: if entry.case.status == 50 { 50 } else { 0 },
         };
@@ -267,7 +270,7 @@ impl Script {
             unit.observe(run, &mut cmd)?;
         }
         let scope = private.root.join("equiv");
-        if !self.laws.is_empty() {
+        if !self.laws.is_empty() || !self.loader_laws.is_empty() {
             self.scope(&scope, &private.case)
                 .map_err(|e| format!("preparing equivalence check: {e}"))?;
             cmd.env("KIO_TEST_EQUIV_SCOPE", &scope);
@@ -279,11 +282,25 @@ impl Script {
             &result,
             tool.map(|t| t.version.as_str()),
         );
-        if !self.laws.is_empty() && !scope.join("discharged").is_file() {
-            let reason = format!(
-                "run.sh needs a completed kio test (exit {}) for the case package",
-                self.law_status
-            );
+        for (laws, marker, status, package) in [
+            (
+                &self.laws[..],
+                "discharged",
+                self.law_status,
+                "case package",
+            ),
+            (
+                &self.loader_laws[..],
+                "loader-discharged",
+                0,
+                "staged loader",
+            ),
+        ] {
+            if laws.is_empty() || scope.join(marker).is_file() {
+                continue;
+            }
+            let reason =
+                format!("run.sh needs a completed kio test (exit {status}) for the {package}");
             return Err(match comparison {
                 Err(e) => format!("{e}\n{reason}"),
                 Ok(()) => reason,
@@ -295,15 +312,21 @@ impl Script {
     fn scope(&self, scope: &Path, case: &Path) -> std::io::Result<()> {
         fs::create_dir(scope)?;
         let sources = scope.join("sources");
-        let mut list = String::new();
-        for path in &self.laws {
-            list.push_str(
-                path.to_str()
-                    .ok_or_else(|| std::io::Error::other("non-Unicode law path"))?,
-            );
-            list.push('\n');
+        let write = |name: &Path, paths: &[PathBuf]| {
+            let mut list = String::new();
+            for path in paths {
+                list.push_str(
+                    path.to_str()
+                        .ok_or_else(|| std::io::Error::other("non-Unicode law path"))?,
+                );
+                list.push('\n');
+            }
+            fs::write(name, list)
+        };
+        write(&sources, &self.laws)?;
+        if !self.loader_laws.is_empty() {
+            write(&scope.join("loader-sources"), &self.loader_laws)?;
         }
-        fs::write(&sources, list)?;
         fs::write(
             scope.join("inputs"),
             format!(

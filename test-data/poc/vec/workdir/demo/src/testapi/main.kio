@@ -129,16 +129,25 @@ pub fn main() {
         )
     );
   show("to_list(slice(v, 0, 5))", vec_to_string(from_list(to_list(slice(v, 0, 5)))));
-  show (
-    , "map(+1, slice(v, 0, 5))"
-    , vec_to_string(map(.(n: I32) -> I32 { add(n, 1) }, slice(v, 0, 5)))
-    );
+  let prefix = slice(v, 0, 5);
+  let increment = .(n: I32) -> I32 { add(n, 1) };
   let double = .(n: I32) -> I32 { mul(n, 2) };
+  let incremented = map(increment, prefix);
+  let composed = .(n: I32) -> I32 { double(increment(n)) };
+  show("map(+1, slice(v, 0, 5))", vec_to_string(incremented));
+  show("map(id, prefix)", vec_to_string(map(.(n: I32) { n }, prefix)));
+  show("map(double, map(+1, prefix))", vec_to_string(map(double, incremented)));
+  show("map(double after +1, prefix)", vec_to_string(map(composed, prefix)));
   show("v <@> *2 (first 5)", vec_to_string(slice(v <@> double, 0, 5)));
   show("fold(+, 0, slice(v, 0, 5))", int_to_string(fold(add, 0, slice(v, 0, 5))));
   let a = slice(v, 0, 3);
   let b = slice(v, 17, 20);
   show("concat(slice(0,3), slice(17,20))", vec_to_string(concat(a, b)));
+  let middle = slice(v, 3, 5);
+  show("concat(empty, a)", vec_to_string(concat(empty[I32], a)));
+  show("concat(a, empty)", vec_to_string(concat(a, empty[I32])));
+  show("concat(concat(a, middle), b)", vec_to_string(concat(concat(a, middle), b)));
+  show("concat(a, concat(middle, b))", vec_to_string(concat(a, concat(middle, b))));
   show("a ~~ b", vec_to_string(a ~~ b));
   show("slice(v, 5, 9)", vec_to_string(slice(v, 5, 9)));
   let .(source_list: List[I32]) = [* 1, 2, 3 *];

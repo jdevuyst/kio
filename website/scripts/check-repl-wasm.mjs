@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { examples } from '../.vitepress/theme/replExamples.ts'
+import { checkExampleSource } from './repl-example.mjs'
 
 const checkExamples = process.argv[2] === '--site-examples'
 assert.equal(process.argv.length, checkExamples ? 3 : 2, 'usage: node scripts/check-repl-wasm.mjs [--site-examples]')
@@ -28,13 +29,8 @@ function checkExampleVisits(repl) {
     const listing = output(repl.eval(':ls -v')).split('\n')
     assert.equal(listing[0], `${module}:`, id)
     const source = output(repl.eval(`:source ${fn}`)).split('\n')
-    const signature = output(repl.eval(`:signature ${fn}`))
-    assert.ok(listing.some(line => line.trim() === signature), `${id}: ${module} does not list ${fn} (${signature})`)
-    const header = `${signature} {`
-    const start = source.findIndex(line => line.startsWith(header))
-    assert.ok(start >= 0, `${id}: expected ${header} in ${source.join('\n')}`)
-    const body = source.slice(start).join('\n').slice(header.length)
-    assert.ok(body.endsWith('}') && body.slice(0, -1).trim(), `${id}: expected a body for ${fn}`)
+    const signature = checkExampleSource(id, fn, listing, source)
+    assert.equal(signature, output(repl.eval(`:signature ${fn}`)), id)
   }
   console.log('All browser examples entered their module, listed its declarations and displayed the selected function.')
 }

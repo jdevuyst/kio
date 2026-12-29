@@ -58,12 +58,22 @@ fn own_modules(package: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn declaration(line: &str) -> Option<(&str, &str)> {
-    let mut words = line.strip_prefix("pub ")?.split_whitespace();
-    let mut kind = words.next()?;
-    if kind == "pure" {
-        kind = words.next()?;
+// Kio permits both `pub pure` and `pure pub`.
+fn item(line: &str) -> (bool, &str) {
+    let line = line.strip_prefix("pure ").unwrap_or(line);
+    match line.strip_prefix("pub ") {
+        Some(rest) => (true, rest.strip_prefix("pure ").unwrap_or(rest)),
+        None => (false, line),
     }
+}
+
+fn declaration(line: &str) -> Option<(&str, &str)> {
+    let (public, body) = item(line);
+    if !public {
+        return None;
+    }
+    let mut words = body.split_whitespace();
+    let kind = words.next()?;
     if !matches!(
         kind,
         "fn" | "type" | "lit" | "op" | "op_macro" | "op_var" | "macro" | "rec"
@@ -145,7 +155,8 @@ fn corpus() -> io::Result<bool> {
             println!("{} {} lines", path.display(), lines.len());
             for line in &lines {
                 ops += usize::from(line.starts_with("pub op "));
-                functions += usize::from(line.starts_with("pub fn ") || line.starts_with("fn "));
+                let (_, body) = item(line);
+                functions += usize::from(body.starts_with("fn "));
                 laws += usize::from(line.starts_with("equiv "));
             }
             if scaffold(relative) || !seen.insert(path.canonicalize()?) {

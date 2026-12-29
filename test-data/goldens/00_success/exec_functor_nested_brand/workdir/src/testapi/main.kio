@@ -5,25 +5,15 @@ import __intrinsics__;
 import testapi { type String }
 import testapi/io { fn print }
 
-// `Either[E][A] : E | A` — the arity-2 "one of two shapes" sum,
-// error-arm `e` and value-arm `a`. Kind `*→*→*`; partially applying
-// it to one argument leaves a kind-`*→*` brand.
 pub type { Either[E][A]: E | A { pub mk; pub get } }
 
 // Fix the error type of Either and keep its success type as the parameter of Wrapped.
 pub type { Wrapped[A]: Either[String][A] { pub mk; pub get } }
 
-// A `Functor[*F]` dictionary with a polymorphic-function payload:
-// `Functor.get` lifts an `A -> B` through the brand to an `F(A) ->
-// F(B)`. Every brand crossing is mediated by the concrete brand's
-// constructor / projector at the instance site.
 pub type { Functor[*F]: [A][B] ((A -> B) & F[A]) -> F[B] { pub mk; pub get } }
 
-// `Wrapped`'s functor instance. `Wrapped.get` peels the outer brand to
-// the inner `Either(String, A)`; `__either__` on its `String | A`
-// payload re-wraps a `left` error unchanged and lifts a `right` value
-// through the user's step function `s`, re-wrapping both legs through
-// `Either.mk` / `Wrapped.mk`.
+// Wrapped.get returns an Either[String][A]. Keep a left error intact
+// and apply the supplied function only to a right value.
 fn wrapped_functor() -> Functor[Wrapped] {
   Functor.mk[Wrapped] (
     , .[A][B](s, m) {
@@ -37,9 +27,7 @@ fn wrapped_functor() -> Functor[Wrapped] {
     );
 }
 
-// Exercise the dictionary on a `right` value: brand a String into a
-// `Wrapped(String)`, lift the identity through `Functor.get`, then peel both
-// brand layers and surface the recovered string (or the error arm).
+// Map the identity function over a successful result and recover the string.
 fn use_dictionary() -> String {
   let dict = wrapped_functor();
   let m =

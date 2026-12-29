@@ -25,7 +25,9 @@ Nothing in the library is magic — each optic is two functions in a tuple,
 plus the structural glue that builds and takes apart tuples and sums. The
 library is **host-capability-free**: it depends on nothing but the spine
 macros and `match`, so the whole vocabulary is one file you can copy
-into your own package and use as-is.
+into your own package and use as-is. Every combinator is declared
+[`pure`](../guides/declarations.md#explicit-transitive-purity), so you can
+use it in a `pure fn`. A callback you pass to `over` can still have effects.
 
 ## How the package is laid out
 
@@ -212,11 +214,11 @@ lets `one_prod` pick each one out of the pair unambiguously.
 The three core lens combinators pull the two functions out and apply them:
 
 ```kio {@optics}
-pub fn view[S][A](l: Lens[S][A], x: S) -> A { one_prod(l)[S -> A](x) }
+pub pure fn view[S][A](l: Lens[S][A], x: S) -> A { one_prod(l)[S -> A](x) }
 
-pub fn set[S][A](l: Lens[S][A], new_a: A, x: S) -> S { one_prod(l)[(A & S) -> S](new_a, x) }
+pub pure fn set[S][A](l: Lens[S][A], new_a: A, x: S) -> S { one_prod(l)[(A & S) -> S](new_a, x) }
 
-pub fn over[S][A](l: Lens[S][A], f: A -> A, x: S) -> S { set(l, f(view(l, x)), x) }
+pub pure fn over[S][A](l: Lens[S][A], f: A -> A, x: S) -> S { set(l, f(view(l, x)), x) }
 ```
 
 A lens stores two functions. Their types tell `one_prod` which to pick.
@@ -236,13 +238,13 @@ The library ships three concrete lenses. The first two focus a positional
 component of a pair:
 
 ```kio {@optics}
-pub fn fst_lens[A][B] -> Lens[A & B][A] {
+pub pure fn fst_lens[A][B] -> Lens[A & B][A] {
   let get = .((x: A, _y: B)) -> A { x };
   let put = .(new_a: A, (_x: A, y: B)) -> A & B { (new_a, y) };
   (get, put);
 }
 
-pub fn snd_lens[A][B] -> Lens[A & B][B] {
+pub pure fn snd_lens[A][B] -> Lens[A & B][B] {
   let get = .((_x: A, y: B)) -> B { y };
   let put = .(new_b: B, (x: A, _y: B)) -> A & B { (x, new_b) };
   (get, put);
@@ -261,7 +263,7 @@ The third concrete lens is the identity lens, which focuses the whole
 container — it is the unit of lens composition:
 
 ```kio {@optics}
-pub fn id_lens[A] -> Lens[A][A] {
+pub pure fn id_lens[A] -> Lens[A][A] {
   let get = .(x: A) -> A { x };
   let put = .(new_a: A, _old: A) -> A { new_a };
   (get, put);
@@ -278,7 +280,7 @@ The point of optics is that they *compose*. A lens `S → A` and a lens
 `A → B` make a lens `S → B`:
 
 ```kio {@optics}
-pub fn compose_lens[S][A][B](outer: Lens[S][A], inner: Lens[A][B]) -> Lens[S][B] {
+pub pure fn compose_lens[S][A][B](outer: Lens[S][A], inner: Lens[A][B]) -> Lens[S][B] {
   let get = .(x: S) -> B { view(inner, view(outer, x)) };
   let put =
     .(new_b: B, x: S) -> S { let focus = view(outer, x); set(outer, set(inner, new_b, focus), x) };
@@ -311,9 +313,9 @@ the same `one_prod` projection the lens combinators use, picking the right
 half of the pair by type:
 
 ```kio {@optics}
-pub fn preview[S][A](p: Prism[S][A], x: S) -> A | . { one_prod(p)[S -> (A | .)](x) }
+pub pure fn preview[S][A](p: Prism[S][A], x: S) -> A | . { one_prod(p)[S -> (A | .)](x) }
 
-pub fn review[S][A](p: Prism[S][A], v: A) -> S { one_prod(p)[A -> S](v) }
+pub pure fn review[S][A](p: Prism[S][A], v: A) -> S { one_prod(p)[A -> S](v) }
 ```
 
 `over_prism` applies a function through the prism when the source is in the
@@ -321,7 +323,7 @@ matching arm, and leaves it unchanged otherwise. This is where `match`
 eliminates the `(A | .)` that `preview` produces:
 
 ```kio {@optics}
-pub fn over_prism[S][A](p: Prism[S][A], f: A -> A, x: S) -> S {
+pub pure fn over_prism[S][A](p: Prism[S][A], f: A -> A, x: S) -> S {
   match (preview(p, x)) {
     (.(av: A) { review(p, f(av)) }, .(_u: .) { x });
   };
@@ -340,7 +342,7 @@ source's left arm to the target's `A` arm and the right arm to `()`; each
 `widen_sum`. Its review is a single left-injection:
 
 ```kio {@optics}
-pub fn left_prism[A][B] -> Prism[A | B][A] {
+pub pure fn left_prism[A][B] -> Prism[A | B][A] {
   let pre =
     .(x: A | B) -> A | . {
       match (x) {
@@ -351,7 +353,7 @@ pub fn left_prism[A][B] -> Prism[A | B][A] {
   (pre, rev);
 }
 
-pub fn right_prism[A][B] -> Prism[A | B][B] {
+pub pure fn right_prism[A][B] -> Prism[A | B][B] {
   let pre =
     .(x: A | B) -> B | . {
       match (x) {
@@ -389,7 +391,7 @@ exactly this when it composes prisms (see § The deep-prism tour).
 Two prisms compose into a prism for a nested focus:
 
 ```kio {@optics}
-pub fn compose_prism[S][A][B](psa: Prism[S][A], pab: Prism[A][B]) -> Prism[S][B] {
+pub pure fn compose_prism[S][A][B](psa: Prism[S][A], pab: Prism[A][B]) -> Prism[S][B] {
   let pre =
     .(x: S) -> B | . {
       match (preview(psa, x)) {
@@ -430,7 +432,7 @@ slot and cannot select the second by type alone. The iso combinators
 therefore use `match` *positional* destructuring instead:
 
 ```kio {@optics}
-pub fn view_iso[S][A](i: Iso[S][A], x: S) -> A {
+pub pure fn view_iso[S][A](i: Iso[S][A], x: S) -> A {
   let fwd =
     match (i) {
       .(f: S -> A, _b: A -> S) { f };
@@ -438,7 +440,7 @@ pub fn view_iso[S][A](i: Iso[S][A], x: S) -> A {
   fwd(x);
 }
 
-pub fn review_iso[S][A](i: Iso[S][A], v: A) -> S {
+pub pure fn review_iso[S][A](i: Iso[S][A], v: A) -> S {
   let bwd =
     match (i) {
       .(_f: S -> A, b: A -> S) { b };
@@ -446,7 +448,7 @@ pub fn review_iso[S][A](i: Iso[S][A], v: A) -> S {
   bwd(v);
 }
 
-pub fn over_iso[S][A](i: Iso[S][A], f: A -> A, x: S) -> S { review_iso(i, f(view_iso(i, x))) }
+pub pure fn over_iso[S][A](i: Iso[S][A], f: A -> A, x: S) -> S { review_iso(i, f(view_iso(i, x))) }
 ```
 
 `match (i) { .(f: S -> A, _b: A -> S) { f } }` binds the pair positionally — `f` is the first
@@ -466,13 +468,13 @@ The library ships two concrete isos. `swap_iso` swaps the components of a
 pair; `assoc_iso` re-associates a left-nested triple to the right:
 
 ```kio {@optics}
-pub fn swap_iso[A][B] -> Iso[A & B][B & A] {
+pub pure fn swap_iso[A][B] -> Iso[A & B][B & A] {
   let to = .((x: A, y: B)) -> B & A { (y, x) };
   let from = .((y: B, x: A)) -> A & B { (x, y) };
   (to, from);
 }
 
-pub fn assoc_iso[A][B][C] -> Iso[(A & B) & C][A & B & C] {
+pub pure fn assoc_iso[A][B][C] -> Iso[(A & B) & C][A & B & C] {
   let to = .(((av: A, bv: B), cv: C)) -> A & B & C { (av, (bv, cv)) };
   let from = .((av: A, (bv: B, cv: C))) -> (A & B) & C { ((av, bv), cv) };
   (to, from);
@@ -492,7 +494,7 @@ Two isos compose into one round-trip conversion. The forward map runs both
 forward; the backward map runs both backward, inside-out:
 
 ```kio {@optics}
-pub fn compose_iso[S][A][B](isa: Iso[S][A], iab: Iso[A][B]) -> Iso[S][B] {
+pub pure fn compose_iso[S][A][B](isa: Iso[S][A], iab: Iso[A][B]) -> Iso[S][B] {
   let to = .(x: S) -> B { view_iso(iab, view_iso(isa, x)) };
   let from = .(v: B) -> S { review_iso(isa, review_iso(iab, v)) };
   (to, from);
@@ -505,13 +507,13 @@ Because an iso is both lossless *and* total, every iso *is* a lens and *is* a
 prism. The library provides the two forward coercions:
 
 ```kio {@optics}
-pub fn iso_to_lens[S][A](i: Iso[S][A]) -> Lens[S][A] {
+pub pure fn iso_to_lens[S][A](i: Iso[S][A]) -> Lens[S][A] {
   let get = .(x: S) -> A { view_iso(i, x) };
   let put = .(new_a: A, _old: S) -> S { review_iso(i, new_a) };
   (get, put);
 }
 
-pub fn iso_to_prism[S][A](i: Iso[S][A]) -> Prism[S][A] {
+pub pure fn iso_to_prism[S][A](i: Iso[S][A]) -> Prism[S][A] {
   let pre = .(x: S) -> A | . { widen_sum(view_iso(i, x))[A | .] };
   let rev = .(v: A) -> S { review_iso(i, v) };
   (pre, rev);

@@ -21,6 +21,7 @@ cp "$PKG_SRC"/src/testapi/*.kio "$work/src/testapi/"
 cp "$CASE_DIR/workdir/src/testapi/main.kio" "$work/src/testapi/main.kio"
 cp "$CASE_DIR/workdir/exec_dyn_load_member_signature_scopes.pkg.kio" "$work/exec_dyn_load_member_signature_scopes.pkg.kio"
 
+( cd "$work" && "$KIO_BIN" test >/dev/null )
 ( cd "$work" && "$KIO_BIN" build "$KIO_TARGET" ) >&2
 
 "$KIO_RUNNER" --protocol testapi-dyn-load "$work/out/$KIO_TARGET" < /dev/null

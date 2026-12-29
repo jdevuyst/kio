@@ -23,6 +23,7 @@ cp "$PKG_SRC"/src/testapi/*.kio "$work/src/testapi/"
 cp "$CASE_DIR/workdir/src/testapi/main.kio" "$work/src/testapi/main.kio"
 cp "$CASE_DIR/workdir/integration.pkg.kio" "$work/integration.pkg.kio"
 
+( cd "$work" && "$KIO_BIN" test >/dev/null )
 ( cd "$work" && "$KIO_BIN" build "$KIO_TARGET" ) >&2
 
 "$KIO_RUNNER" --protocol testapi-dyn-load "$work/out/$KIO_TARGET"

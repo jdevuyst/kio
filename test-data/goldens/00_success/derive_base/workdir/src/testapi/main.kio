@@ -4,11 +4,9 @@ import macros/derive { macro derive }
 import testapi { type String }
 import testapi/io { fn print }
 
-// The canonical brand-eligible arity-1 newtype.
 pub type { Box[A]: A { pub mk; pub get } }
 
-// A `Monad[*F]` dictionary with a single polymorphic-function
-// payload: the bind function takes a branded value and a continuation.
+// The bind function in a Monad dictionary works for every A and B.
 pub type { Monad[*F]: [A][B] (F[A] & (A -> F[B])) -> F[B] { pub mk; pub get } }
 
 // The Box instance — a zero-precondition base rule (`. -> R`).

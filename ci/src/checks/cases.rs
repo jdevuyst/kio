@@ -551,6 +551,7 @@ pub(super) fn prepare(
         .transpose()?
         .map(|pocs| root.join(pocs.loader));
     let mut jobs = BTreeMap::new();
+    let staged_laws = OnceLock::new();
     for (ordinal, (suite, entry)) in entries.into_iter().enumerate() {
         let id = format!("{}/{}", suite.name(), entry.name);
         if suite == Suite::Kiodoc {
@@ -635,6 +636,20 @@ pub(super) fn prepare(
                     || (suite.golden()
                         && crate::corpus::loader_host(entry.dir)
                             .map_err(|e| format!("{id}: {e}"))?));
+            let loader_laws = if builds_loader && suite.golden() {
+                staged_laws
+                    .get_or_init(|| -> Result<Arc<[PathBuf]>, String> {
+                        let loader = root
+                            .join(crate::poc::Libraries::read(root)?.loader)
+                            .join("workdir");
+                        equiv::loader_sources(&loader).map(Arc::from).map_err(|e| {
+                            format!("checking loader laws in {}: {e}", loader.display())
+                        })
+                    })
+                    .clone()?
+            } else {
+                Arc::default()
+            };
             for plan in plans {
                 let target = plan.host;
                 let mut job = if let Some(checks) = &script_checks {
@@ -643,7 +658,14 @@ pub(super) fn prepare(
                     } else {
                         0
                     };
-                    script::Script::prepare(&entry, &plan, ordinal, checks.clone(), bytes)
+                    script::Script::prepare(
+                        &entry,
+                        &plan,
+                        ordinal,
+                        checks.clone(),
+                        bytes,
+                        Arc::clone(&loader_laws),
+                    )
                 } else {
                     let Route::Run(action) = route(&entry, target) else {
                         return Err(format!("{id}: cannot run {target}"));

@@ -5,6 +5,7 @@ mod option;
 import core {
   type Option;
   fn and_then;
+  fn apply;
   fn bind;
   fn cat_step;
   fn from_option;
@@ -91,23 +92,23 @@ pub fn join_options[A](show: A -> String, empty: String, xs: List[Option[A]]) ->
 // These speak the host's `Bool`, so they live here rather than in the
 // pure core.
 /// Reports whether an option carries a value.
-pub fn is_some[A](m: Option[A]) -> Bool {
+pub pure fn is_some[A](m: Option[A]) -> Bool {
   option(.f, .(_x: A) -> Bool { .t }, m);
 }
 
 /// Reports whether an option is absent.
-pub fn is_none[A](m: Option[A]) -> Bool {
+pub pure fn is_none[A](m: Option[A]) -> Bool {
   option(.t, .(_x: A) -> Bool { .f }, m);
 }
 
 // Bridges a host `Bool` verdict to an `Option` via the bare sum `A | .`,
 // keeping the `some` label internal to the core.
-fn one_or_none[A](b: Bool, x: A) -> Option[A] {
+pure fn one_or_none[A](b: Bool, x: A) -> Option[A] {
   from_sum(if (b) { widen_sum(x)[A | .] } else { widen_sum(())[A | .] });
 }
 
 /// Keeps a present value only when `pred` accepts it.
-pub fn filter[A](pred: A -> Bool, m: Option[A]) -> Option[A] {
+pub pure fn filter[A](pred: A -> Bool, m: Option[A]) -> Option[A] {
   bind(m, .(x: A) -> Option[A] { one_or_none(pred(x), x) });
 }
 
@@ -115,16 +116,16 @@ pub fn filter[A](pred: A -> Bool, m: Option[A]) -> Option[A] {
 // Operator DSL
 // =====================================================================
 /// Unwraps an option with a default.
-pub fn unwrap_or[A](m: Option[A], default: A) -> A { from_option(default, m) }
+pub pure fn unwrap_or[A](m: Option[A], default: A) -> A { from_option(default, m) }
 
 /// Chains an option with a receiver-first function slot.
-pub fn bind_with[A][B](m: Option[A], f: A -> Option[B]) -> Option[B] { bind(m, f) }
+pub pure fn bind_with[A][B](m: Option[A], f: A -> Option[B]) -> Option[B] { bind(m, f) }
 
 /// Falls back to another option.
-pub fn or_else_with[A](m: Option[A], alt: Option[A]) -> Option[A] { or_else(m, alt) }
+pub pure fn or_else_with[A](m: Option[A], alt: Option[A]) -> Option[A] { or_else(m, alt) }
 
 /// Maps over an option in receiver-first order.
-pub fn flip_map[A][B](m: Option[A], f: A -> B) -> Option[B] { map(f, m) }
+pub pure fn flip_map[A][B](m: Option[A], f: A -> B) -> Option[B] { map(f, m) }
 
 /// Unwraps an option with a default.
 pub op _ ?? _ { impl unwrap_or }
@@ -142,10 +143,8 @@ pub op _ <?> _ { impl flip_map }
 // equiv-law battery
 // =====================================================================
 //
-// The laws below pin the module's algebra. A law that reduces a combinator
-// over an *opaque* option (`map`/`bind`'s `flatten_sum`+`narrow_sum` retype
-// walks an opaque sum and can't reduce) is stated on concrete spines — the
-// admissible restatement called out in `test-data/poc/README.md`.
+// Check map identity on each constructor. With an unknown option, the
+// present arm would still wrap the projection of an unknown Present value.
 
 // ---- Functor laws ----
 
@@ -224,6 +223,27 @@ equiv monad_assoc_none[A][B][C](f: A -> B, g: B -> C) {
     );
 }
 
+// The continuations may themselves return none.
+equiv bind_after_some[A][B](x: A, f: A -> Option[B]) {
+  bind(some(x), f);
+  f(x);
+}
+
+equiv bind_associative[A][B][C](m: Option[A], f: A -> Option[B], g: B -> Option[C]) {
+  bind(bind(m, f), g);
+  bind(m, .(v: A) { bind(f(v), g) });
+}
+
+equiv apply_missing_function[A][B](m: Option[A]) {
+  apply(none[A -> B], m);
+  none[B];
+}
+
+equiv apply_missing_argument[A][B](f: A -> B) {
+  apply(some(f), none[A]);
+  none[B];
+}
+
 // ---- Eliminator laws ----
 
 // `from_option(d, some(x)) ≡ x`.
@@ -248,6 +268,16 @@ equiv option_present[A][B](d: B, f: A -> B, x: A) {
 equiv option_absent[A][B](d: B, f: A -> B) {
   option(d, f, none[A]);
   d;
+}
+
+equiv predicates_present[A](x: A) {
+  (is_some(some(x)), is_none(some(x)));
+  (.t[Bool], .f[Bool]);
+}
+
+equiv predicates_absent[A]() {
+  (is_some(none[A]), is_none(none[A]));
+  (.f[Bool], .t[Bool]);
 }
 
 // ---- Combinator laws ----

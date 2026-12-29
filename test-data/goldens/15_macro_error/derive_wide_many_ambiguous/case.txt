@@ -1,4 +1,2 @@
-A wide candidate tuple where four candidates derive the requested
-brand. This keeps the ambiguity count stable while exercising the
-resolver's indexed lookup with multiple matching rules and
-irrelevant rules around them.
+Count all four candidates that can supply the requested instance,
+even with unrelated candidates in the same tuple.

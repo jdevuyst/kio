@@ -28,17 +28,17 @@ host fn add_i32(p0: I32, p1: I32) -> I32;
 
 host fn loop[S][R](p0: S -> (S | R), p1: S) -> R;
 
-fn present[A](value: A) -> A | . { widen_sum(value)[A | .] }
+pure fn present[A](value: A) -> A | . { widen_sum(value)[A | .] }
 
-fn absent[A] -> A | . { widen_sum(())[A | .] }
+pure fn absent[A] -> A | . { widen_sum(())[A | .] }
 
-fn fold_result[A][B](default: B, present_value: A -> B, result: A | .) -> B {
+pure fn fold_result[A][B](default: B, present_value: A -> B, result: A | .) -> B {
   match (result) {
     (.(value: A) { present_value(value) }, .(_empty: .) { default });
   };
 }
 
-fn has_value[A](result: A | .) -> Bool {
+pure fn has_value[A](result: A | .) -> Bool {
   fold_result(no(), .(_value: A) -> Bool { yes() }, result);
 }
 
@@ -169,7 +169,7 @@ pub fn snoc[A](q: Queue[A], x: A) -> Queue[A] { enqueue(x, q) }
 pub fn unsnoc[A](q: Queue[A]) -> (A & Queue[A]) | . { dequeue(q) }
 
 /// Peek wrapper used by the postfix `^?` operator.
-pub fn peek_op[A](q: Queue[A]) -> A | . { peek(q) }
+pub pure fn peek_op[A](q: Queue[A]) -> A | . { peek(q) }
 
 /// Concatenation wrapper used by the `++` operator.
 pub fn concat_op[A](q1: Queue[A], q2: Queue[A]) -> Queue[A] { concat(q1, q2) }

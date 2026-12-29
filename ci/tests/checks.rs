@@ -1069,6 +1069,81 @@ fn compiler_scripts_execute_the_whole_file() {
 }
 
 #[test]
+fn staged_loader_and_guest_must_each_run_their_laws() {
+    let p = Project::new();
+    p.shared_pocs();
+    let id = "goldens/00_success/scripted";
+    let probe = p.compiler_probe();
+    let prime =
+        p.0.join(format!("prime-probe{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(&probe, &prime).unwrap();
+    let bin = env!("CARGO_BIN_EXE_kio-ci");
+    let run = |script: &str, success: bool, diagnostic: &str| {
+        p.put(
+            &format!("test-data/{id}/run.sh"),
+            &format!("set -eu\n{script}\n"),
+        );
+        let out = p
+            .command(bin)
+            .args(["test", "run", "--impls=js", "--no-history", id])
+            .env("KIO_CI_EXPECTED_SHARED_JOBS", "1")
+            .env("KIO_CI_SCHEDULE_JOBS", "1")
+            .env("KIO_CI_SCHEDULE_COMPILER_JOBS", "1")
+            .env("KIO_BIN", &probe)
+            .env("KIO_PRIME_BIN", &prime)
+            .env("KIO_RUNNER", bin)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), success, "{out:?}");
+        assert!(log.contains(diagnostic), "{log}");
+    };
+    let put = |name: &str, text: &str| p.put(&format!("test-data/{id}/{name}"), text);
+    put("expected.exit", "0\n");
+    put("expected.stdout", "");
+    put("expected.stderr", "");
+    put("DYN_LOAD_HOST", "");
+    put("workdir/guest.pkg.kio", "build {\n target js {\n }\n}\n");
+    let loader = "test-data/poc/interpreter/workdir";
+    p.put(&format!("{loader}/loader.pkg.kio"), "pkg loader;\n");
+    p.put(
+        &format!("{loader}/src/law.kio"),
+        "mod law;\nequiv loader_law() { (); (); }\n",
+    );
+    let host = r#"cp -R "$KIO_TEST_ROOT/test-data/poc/interpreter/workdir" "$TMPDIR/app"
+( cd "$TMPDIR/app" && "$KIO_BIN" test >/dev/null )"#;
+    let guest = r#"( cd workdir && "$KIO_BIN" test >/dev/null )"#;
+    run(guest, false, "staged loader");
+    run(host, true, "");
+    run(
+        r#"( cd "$KIO_TEST_ROOT/test-data/poc/interpreter/workdir" && "$KIO_BIN" test >/dev/null )"#,
+        false,
+        "staged loader",
+    );
+    let failed = host.replace("&& \"$KIO_BIN\"", "&& : > reject && \"$KIO_BIN\"");
+    run(&format!("{failed} || :"), false, "staged loader");
+    put(
+        "workdir/src/law.kio",
+        "mod law;\nequiv guest_law() { (); (); }\n",
+    );
+    run(host, false, "case package");
+    run(guest, false, "staged loader");
+    run(&format!("{host}\n{guest}"), true, "");
+
+    // A dependency shared by both packages does not identify either one.
+    for package in [loader, &format!("test-data/{id}/workdir")] {
+        p.put(&format!("{package}/shared.dep.kio"), "dep shared;\n");
+        p.put(
+            &format!("{package}/deps/remapped/shared/core.kio"),
+            "mod shared/core;\nequiv dependency_law() { (); (); }\n",
+        );
+    }
+    run(guest, false, "staged loader");
+    run(host, false, "case package");
+    run(&format!("{guest}\n{host}"), true, "");
+}
+
+#[test]
 fn host_scripts_run_unchanged_for_the_requested_host_but_not_compile_only() {
     let p = Project::new();
     let id = "goldens/00_success/scripted";

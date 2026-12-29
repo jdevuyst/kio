@@ -109,6 +109,14 @@ function leakedFenceAttribute(html) {
 }
 
 const index = read(assertFile('index.html'))
+if (!index.includes('<code>equiv identity { … }</code>')) {
+  fail('landing page is missing the named equivalence example')
+}
+for (const name of ['hello.pkg.kio', 'src/hello.kio']) {
+  if (!index.includes(`<figcaption>${name}</figcaption>`)) {
+    fail(`landing page is missing the example file ${name}`)
+  }
+}
 const hostLanguageCount = fs.readdirSync(path.join(repoRoot, 'specs', 'backends'))
   .filter((name) => name.endsWith('.md') && name !== 'README.md')
   .length

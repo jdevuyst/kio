@@ -16,5 +16,6 @@ cp "$PKG_SRC"/src/testapi/*.kio "$work/src/testapi/"
 cp "$case_dir/workdir/src/testapi/main.kio" "$work/src/testapi/main.kio"
 cp "$case_dir/workdir/grouped_conditional.pkg.kio" "$work/grouped_conditional.pkg.kio"
 ( cd "$work" && "$KIO_BIN" check ) >&2
+( cd "$work" && "$KIO_BIN" test >/dev/null )
 ( cd "$work" && "$KIO_BIN" build "$KIO_TARGET" ) >&2
 "$KIO_RUNNER" --package-name grouped_conditional --protocol testapi-dyn-load "$work/out/$KIO_TARGET" < /dev/null

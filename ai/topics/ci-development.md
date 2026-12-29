@@ -835,6 +835,9 @@ For loader scripts, pass the path of the generated Kio′ package to
 alongside `KIO_BIN`. Keep shared Kio fixture sources under `test-data/`.
 Verify byte-for-byte encoding of the guest, including the manifest,
 nested modules, control characters and input assembled by the script.
+Run `kio test` in the staged loader package before building it. If the
+guest also declares laws, test both packages. Check that skipping either
+invocation fails the case.
 
 The harness sends `input.stdin` when
 present and compares the program output and diagnostics. Pass the open

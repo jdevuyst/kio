@@ -52,9 +52,8 @@ layout:
   — the nested runnable package. It imports the root macro package as
   `library` and supplies the runner-facing host modules.
 - [`demo/src/macros/main.kio`](../../test-data/poc/macros/workdir/demo/src/macros/main.kio)
-  — the demonstrative entry module. It imports every macro, runs one
-  smoke-test `_case` function per form, and carries the `equiv` laws that pin
-  each form's rule. This page is organized around that module.
+  — the demo imports most of the library’s macros. Its `_case` functions
+  show how to call them, and its `equiv` laws check the results.
 - The reusable macro modules under `src/` include
   [`types.kio`](../../test-data/poc/macros/workdir/src/types.kio) (`Bool`),
   [`control.kio`](../../test-data/poc/macros/workdir/src/control.kio)
@@ -129,7 +128,7 @@ how the written body becomes an ordinary value argument:
 | `sequence.scope` | `scope { body }` has one `thunk` block. Generated code invokes that body once and returns its result. |
 | `control.and`, `control.or` | `and (left) { right }` invokes the right thunk only if left is true; `or (left) { right }` invokes it only if left is false. The skipped result is the original left value. |
 | `control.&&`, `control.\|\|` | The operators `_ && .__` and `_ \|\| .__` give these macros right-chaining spellings with a delayed right operand. |
-| `control.not` | `not(value)` negates a `Bool`. |
+| `control.not` | `not(value)` negates a `Bool` and can be used in a `pure fn`. |
 | `sequence.do` | `do (bind) { body }` has one `sequence` block. Its implementation applies that sequence to the supplied bind value. |
 
 The `if` and `scope` macros use `impl(fills)`. `if_checked` constructs a
@@ -967,7 +966,7 @@ mapped in [`using-libraries.md`](../guides/using-libraries.md):
   ```text
   equiv lookup_present_label_law(a: I32) {
     lookup(widen_sum(Foo.mk(a))[Foo | (Bar & Flag)])[Foo];
-    __left__[Foo][.](Foo.mk(a))
+    __left__[Foo][.](Foo.mk(a));
   }
   ```
 
@@ -983,8 +982,8 @@ mapped in [`using-libraries.md`](../guides/using-libraries.md):
 
   ```text
   equiv tuple_zip_law[A][B][C][D](a: A, b: B, c: C, d: D) {
-    zip((a, b), (c, d), (A & C) & B & D);
-    ((a, c), (b, d))
+    zip((a, b))((c, d))[(A & C) & B & D];
+    ((a, c), (b, d));
   }
   ```
 
@@ -995,12 +994,12 @@ mapped in [`using-libraries.md`](../guides/using-libraries.md):
   ```text
   equiv row_with_single_update_law(old: I32, new: I32, b: String) {
     (Foo.mk(old), Bar.mk(b)).>with_ { Foo.mk(new) };
-    (Foo.mk(new), Bar.mk(b))
+    (Foo.mk(new), Bar.mk(b));
   }
 
   equiv row_select_multi_law(a: I32, b: String) {
     (Foo.mk(a), Bar.mk(b)).>select { Foo.get; Bar.get };
-    (a, b)
+    (a, b);
   }
   ```
 
@@ -1026,7 +1025,7 @@ mapped in [`using-libraries.md`](../guides/using-libraries.md):
   ```text
   equiv type_of_product_law() {
     type_of[. & .](());
-    rep_product(rep_unit(), rep_unit())
+    rep_product(rep_unit(), rep_unit());
   }
   ```
 
@@ -1072,6 +1071,7 @@ derive polymorphic recursive: ok
 derive functor: ok
 type reflection: ok
 (show, 42, true)
+boolean operators: false, true, true, true
 ```
 
 <!-- markdownlint-disable-next-line MD033 -->

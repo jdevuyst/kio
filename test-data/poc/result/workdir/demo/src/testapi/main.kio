@@ -91,8 +91,7 @@ fn run() {
   line("bimap(inc, shout, ok)", show(bimap(inc, shout, good)));
   line("bimap(inc, shout, err)", show(bimap(inc, shout, bad)));
   // ---------- Monad ----------
-  // `bind` chains a fallible step. `checked_inc` only succeeds on the
-  // success arm; threading binds shows the short-circuit.
+  // `bind` calls `checked_inc` only for `ok`. An error passes through unchanged.
   let checked_inc = .(n: I32) -> Result[I32][String] { ok(inc(n)) };
   line("bind(ok, checked_inc)", show(bind(good, checked_inc)));
   line("bind(err, checked_inc)", show(bind(bad, checked_inc)));

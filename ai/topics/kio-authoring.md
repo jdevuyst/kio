@@ -47,6 +47,8 @@ compiler-repository obligations.
   [`test-data/poc/README.md` § General-purpose abstraction ownership](../../test-data/poc/README.md#general-purpose-abstraction-ownership).
   Do not introduce competing public owners or mistake materialized shared
   dependencies for the case's own subject.
+  Follow the [POC purity guidance](../../test-data/poc/README.md#purity-in-reusable-libraries)
+  for library code and starter dependencies.
 - The public [Kio' debugging guide](../../docs/guides/debugging-with-kio-prime.md)
   owns inspection commands. Reading the backend-neutral phase artifact does not
   authorize golden-owned inspection of generated host-language files.

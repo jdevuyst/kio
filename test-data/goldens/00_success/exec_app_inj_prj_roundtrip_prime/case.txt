@@ -1,5 +1,3 @@
-Round-trip pipeline: build to Kio' source, then re-build that
-Kio' source to the impl's primary target, then run it through
-the impl's runner. Asserts that the kinded HKT surface -- the
-applied brand `Wrap(a)` and the brand-crossing members
-`Wrap.mk` / `Wrap.get` -- survives the Kio' boundary intact.
+Compile the program to Kio′, build the generated package for the selected
+backend and run it. The string must survive a round trip through Wrap.mk
+and Wrap.get.

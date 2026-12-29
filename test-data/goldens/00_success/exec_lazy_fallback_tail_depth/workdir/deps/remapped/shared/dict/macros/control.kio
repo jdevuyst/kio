@@ -99,7 +99,7 @@ pub macro and : (Bool & (. -> Bool)) -> Bool { block thunk; impl(fills) and_chec
 pub macro or : (Bool & (. -> Bool)) -> Bool { block thunk; impl(fills) or_checked }
 
 /// Negates a Boolean value.
-pub fn not(value: Bool) -> Bool {
+pub pure fn not(value: Bool) -> Bool {
   if (value) { .f } else { .t };
 }
 

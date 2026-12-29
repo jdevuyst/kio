@@ -14,8 +14,6 @@ import testapi/io { fn print }
 // convert payload, re-inject); previously a sum slot fell to an
 // identity `clone()` that handed the typed enum where the erased enum
 // was required (and vice versa), which does not type-check in Rust.
-
-// A canonical arity-1 brand to instantiate the dictionary at.
 pub type { Cell[A]: A { pub mk; pub get } }
 
 // `Swap[*F]` stores `[A] (F[A] | F[A]) -> (F[A] | F[A])`: a function

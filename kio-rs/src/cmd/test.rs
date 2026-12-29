@@ -48,7 +48,7 @@ use crate::cmd::check::{
 use crate::exit_code::ExitCode;
 use crate::normalization::{
     AuthenticatedEvalCtx, Env, EvalCtx, EvalMetrics, EvalMetricsSnapshot, EvalTypeBinding, Value,
-    comptime_fault, eval_authenticated_in_type_scope, nf_eq_checked, value_to_string_in_module,
+    comptime_fault, eval_authenticated_in_type_scope, nf_eq_checked, render_equiv_groups,
 };
 use crate::pass::full::FullPipeline;
 use crate::pass::resolve::Package;
@@ -731,13 +731,17 @@ fn discharge_one_equiv(
             job.path_str,
             groups.len()
         ));
-        for (gi, indices) in groups.iter().enumerate() {
+        let descriptions = render_equiv_groups(
+            job.module.module(),
+            &env,
+            groups.iter().map(|indices| &nfs[indices[0]]),
+        );
+        for (gi, (indices, nf)) in groups.iter().zip(descriptions).enumerate() {
             let arm_list: Vec<String> = indices.iter().map(|i| (i + 1).to_string()).collect();
             out.push_str(&format!(
                 "    group {label} (arms {arms}): {nf}\n",
                 label = group_label(gi),
                 arms = arm_list.join(", "),
-                nf = value_to_string_in_module(&nfs[indices[0]], Some(job.module.module())),
             ));
         }
         EquivDischargeResult::Completed {

@@ -5,29 +5,14 @@ import __intrinsics__;
 import testapi { type String }
 import testapi/io { fn print }
 
-// `Tree[E][A] : . | (E & A & Tree(E, A))` — a recursive arity-2
-// type constructor: the leaf arm `()`, the branch arm
-// `(E & A & Tree(E, A))` carrying a label `E`, a value `A`, and a
-// recursive subtree. Both type-parameters thread through the
-// recursive use *in the same positions* — `e` stays leading, `a`
-// stays trailing.
+// Tree[E][A] keeps both parameters in the same order at each level.
 pub rec type { Tree[E][A]: . | (E & A & Tree[E][A]) { pub mk; pub get } }
 
-// `Wrap[X] : Tree(X, String)` — an arity-1 type constructor whose
-// carrier nests the recursive arity-2 `Tree`, fixing the *trailing*
-// arm to `String` and binding the varying parameter `x` to `Tree`'s
-// *leading* arm `e`. The varying binder therefore reaches a *leading*
-// argument of a *recursive* inner type constructor — the shape under
-// test: a carrier whose abstract parameter lands in the leading slot
-// of a recursive nested constructor.
+// Wrap[X] fixes the second argument of Tree[X][String]. The first
+// argument must follow X all the way through the recursive payload.
 pub type { Wrap[X]: Tree[X][String] { pub mk; pub get } }
 
-// A dictionary whose polymorphic-function payload simply hands an
-// applied carrier `f(A)` straight back: `[A](f(A)) -> f(A)`. The value
-// crosses the dictionary boundary on the way in and is recovered on
-// the way out. Instantiated at `Wrap`, that round-trips a whole
-// `Wrap`-wrapped tree through the abstract carrier at runtime,
-// exercising the recursive leading-slot nesting end-to-end.
+// Pass the wrapped tree into and out of a polymorphic function.
 pub type { Cross[*F]: [A] F[A] -> F[A] { pub mk; pub get } }
 
 fn wrap_cross() -> Cross[Wrap] {

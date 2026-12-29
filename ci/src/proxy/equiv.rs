@@ -11,12 +11,37 @@ pub(super) fn observe(scope: &Path, status: i32) -> Result<(), String> {
     else {
         return Err("invalid equivalence scope".into());
     };
+    let cwd = env::current_dir().map_err(|e| e.to_string())?;
+    // A scripted host can run the guest's tests successfully without
+    // testing the separately staged interpreter.
+    let loader = scope.join("loader-sources");
+    let staged = loader.is_file();
+    if staged {
+        let private = scope
+            .parent()
+            .ok_or("missing private invocation directory")?;
+        let private = private.canonicalize().map_err(|e| e.to_string())?;
+        if !cwd
+            .canonicalize()
+            .map_err(|e| e.to_string())?
+            .starts_with(private)
+        {
+            return Ok(());
+        }
+    }
+    if status == 0
+        && staged
+        && copied_law(&cwd, &loader, true).map_err(|e| format!("checking loader laws: {e}"))?
+    {
+        fs::write(scope.join("loader-discharged"), [])
+            .map_err(|e| format!("recording loader test result: {e}"))?;
+    }
     if status.to_string() != expected {
         return Ok(());
     }
-    let cwd = env::current_dir().map_err(|e| e.to_string())?;
     if cwd == Path::new(workdir)
-        || copied_law(&cwd, Path::new(sources)).map_err(|e| format!("checking copied laws: {e}"))?
+        || copied_law(&cwd, Path::new(sources), staged)
+            .map_err(|e| format!("checking copied laws: {e}"))?
     {
         fs::write(scope.join("discharged"), [])
             .map_err(|e| format!("recording test result: {e}"))?;
@@ -24,9 +49,14 @@ pub(super) fn observe(scope: &Path, status: i32) -> Result<(), String> {
     Ok(())
 }
 
-fn copied_law(cwd: &Path, sources: &Path) -> io::Result<bool> {
+fn copied_law(cwd: &Path, sources: &Path, own_modules_only: bool) -> io::Result<bool> {
     let package = crate::corpus::has_package(cwd)?;
-    let roots = if package {
+    let roots = if own_modules_only {
+        if !package {
+            return Ok(false);
+        }
+        &["src"][..]
+    } else if package {
         &["src", "deps/remapped"][..]
     } else {
         &[""][..]
@@ -38,8 +68,13 @@ fn copied_law(cwd: &Path, sources: &Path) -> io::Result<bool> {
         };
         // Loose templates contribute a filename. A staged module keeps its
         // whole logical path, including any dependency name.
-        let relative =
-            crate::corpus::module_path(source)?.map_or_else(|| Path::new(name), |(_, path)| path);
+        let relative = match crate::corpus::module_path(source)? {
+            Some((root, _)) if own_modules_only && !source.starts_with(root.join("src")) => {
+                continue;
+            }
+            Some((_, path)) => path,
+            None => Path::new(name),
+        };
         for root in roots {
             let copy = cwd.join(root).join(relative);
             if copy.is_file()

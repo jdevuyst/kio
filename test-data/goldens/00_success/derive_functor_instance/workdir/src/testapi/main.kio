@@ -23,11 +23,11 @@ fn derived_identity_functor() -> Functor[Identity] { derive[_]((box_functor, ide
 
 fn use_derived() -> String {
   let functor = derived_identity_functor();
-  let branded = Identity.mk("derive! functor"[String]);
+  let wrapped = Identity.mk("derive! functor"[String]);
   let mapped =
     Functor.get(functor)[String][String] (
       , .(value) { string_concat(value, ": ok\n"[String]) }
-      , branded
+      , wrapped
       );
   Identity.get(mapped);
 }

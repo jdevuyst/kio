@@ -124,9 +124,21 @@ pub fn main() {
         , dequeue(q4)
         )
     );
-  line("map(+10, [1, 2, 3])", show_queue(map(.(n: I32) -> I32 { add_i32(n, 10) }, q3)));
+  let plus_ten = .(n: I32) -> I32 { add_i32(n, 10) };
+  let double = .(n: I32) -> I32 { add_i32(n, n) };
+  let shifted = map(plus_ten, q3);
+  let composed = .(n: I32) -> I32 { double(plus_ten(n)) };
+  line("map(+10, [1, 2, 3])", show_queue(shifted));
+  line("map(id, q3)", show_queue(map(.(n: I32) { n }, q3)));
+  line("map(double, map(+10, q3))", show_queue(map(double, shifted)));
+  line("map(double after +10, q3)", show_queue(map(composed, q3)));
   line("reverse([1, 2, 3])", show_queue(reverse(q3)));
   line("concat([1, 2, 3], [4, 5])", show_queue(concat(q3, from_list([* 4, 5 *]))));
+  let middle = from_list([* 4[I32], 5 *]);
+  line("empty ++ q3", show_queue(e ++ q3));
+  line("q3 ++ empty", show_queue(q3 ++ e));
+  line("(q3 ++ middle) ++ [7]", show_queue((q3 ++ middle) ++ s));
+  line("q3 ++ (middle ++ [7])", show_queue(q3 ++ (middle ++ s)));
   line("well_formed([1, 2, 3])", show_bool(well_formed(q3)));
   line("(singleton(7) >> 8) >> 9", show_queue((s >> 8) >> 9));
   line("([1, 2, 3] >> 4) ^?", show_opt((q3 >> 4) ^?));

@@ -21,10 +21,10 @@ import shared/option/macros/macro_util {
 pub type Lookup_bool = . | .;
 
 /// Runtime `true` value captured by `contains`.
-pub fn true() -> Lookup_bool { __left__[.][.](()) }
+pub pure fn true() -> Lookup_bool { __left__[.][.](()) }
 
 /// Runtime `false` value captured by `contains`.
-pub fn false() -> Lookup_bool { __right__[.][.](()) }
+pub pure fn false() -> Lookup_bool { __right__[.][.](()) }
 
 pure fn bool_fn_type(ct: __Comptime__) -> __Type__ { __reflect_type__(ct)[. -> Lookup_bool] }
 

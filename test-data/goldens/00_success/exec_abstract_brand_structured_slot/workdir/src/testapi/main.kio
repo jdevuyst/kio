@@ -10,12 +10,8 @@ pub type { Maybe[A]: . | A { pub mk; pub get } }
 
 pub type { Either[E][A]: E | A { pub mk; pub get } }
 
-// Exercises a polymorphic-fn dictionary whose stored function applies
-// the abstract arity-2 binder `F` to a STRUCTURED argument `Maybe(A)`
-// (mentioning the per-call binder A) alongside a bare binder `C`: the
-// carrier slot is `F(Maybe(A), C)`, not a flat `F(A, C)`. The abstract
-// carrier must round-trip a value whose first argument is itself a
-// concrete type-constructor application.
+// The first argument of F[Maybe[A]][C] contains the type parameter A.
+// The dictionary must preserve both that nesting and the separate argument C.
 pub type { Sid[**F]: [A][C] F[Maybe[A]][C] -> F[Maybe[A]][C] { pub mk; pub get } }
 
 // `Either`'s instance: identity on the carrier (the value round-trips the

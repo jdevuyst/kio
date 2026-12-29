@@ -1,9 +1,69 @@
 mod host/m;
 
-import host { type Input; fn bar; fn baz; fn condition; fn foo }
-import macros/control { macro if }
+import __intrinsics__;
+
+import host { type Bool; type Input; fn bar; fn baz; fn condition; fn foo }
+import macros/control { macro if; op_macro _ && .__; op_macro _ || .__ }
 
 equiv stuck_if_ne(x: Input) {
   if (condition(x)) { foo() } else { bar() };
   if (condition(x)) { foo() } else { baz() };
+}
+
+equiv always_denied(excluded: Bool, allowed: Bool) {
+  if (excluded || .t) { .f } else { allowed };
+  .f[Bool];
+}
+
+equiv false_right_operand(enabled: Bool) {
+  enabled && .f;
+  .f[Bool];
+}
+
+fn test_input(x: Input) -> Bool { condition(x) }
+
+equiv parameter_and_host_condition(condition: Input -> Bool, x: Input) {
+  if (condition(x)) { foo() } else { bar() };
+  if (test_input(x)) { foo() } else { bar() };
+}
+
+fn call_host(b: Bool) {
+  if (b) { foo() } else { bar() };
+}
+
+equiv parameter_and_host_action(b: Bool, foo: . -> .) {
+  if (b) { foo() } else { bar() };
+  call_host(b);
+}
+
+fn pick_host(b: Bool) -> . -> . {
+  if (b) { foo } else { bar };
+}
+
+equiv returned_action(b: Bool, foo: . -> .) {
+  if (b) { foo } else { bar };
+  pick_host(b);
+}
+
+host fn observe(v: Bool) -> Bool;
+
+fn positive() -> Bool { observe(.t) }
+
+fn negative() -> Bool { observe(.f) }
+
+equiv through_helpers(b: Bool) {
+  if (b) { positive() } else { .f };
+  if (b) { negative() } else { .f };
+}
+
+host fn marked[A]() -> Bool;
+
+equiv distinct_type_arguments(b: Bool) {
+  if (b) { marked[Input]() } else { .f };
+  if (b) { marked[Bool]() } else { .f };
+}
+
+equiv returned_thunk(b: Bool) {
+  __if_then_else__[Bool][. -> Bool](b, .()() -> Bool { .t }, .()() -> Bool { .f });
+  .() -> Bool { .f };
 }

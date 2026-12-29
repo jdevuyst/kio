@@ -112,7 +112,7 @@ Keep evidence at the boundary it proves. Golden-owned code does not read, copy,
 grep, patch, import, or native-compile generated host-backend files; it may pass
 an output directory opaquely to the fixed runner. A specified Kio' artifact is
 the explicit phase exception when its validation/reload/dynamic-load boundary
-is the subject, and harness-owned phase checks remain allowed. Public generated
+is the subject, and harness-owned phase checks remain allowed.
 Public ABI evidence belongs first in a fixed independent runner protocol and
 cross-implementation golden. Only a backend-specific host fact that runner
 cannot naturally demonstrate belongs in a `HOST_INTERFACE` emission; durable

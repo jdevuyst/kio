@@ -64,7 +64,7 @@ The high-signal classes to verify:
   Distinguish a declaration from an import or a use. Illustrative names,
   type parameters and lambda bindings need no matching top-level item.
   When the prose attributes a name to the wrong package, correct the prose.
-- **`equiv` laws quoted verbatim.** When a case study shows an `equiv` block in a `text` fence claiming it is the package's law, the block must match the package's source. A reworded or simplified law is a `⊄` violation — it misrepresents what `kio test` actually discharges.
+- **`equiv` laws quoted verbatim.** When a case study shows an `equiv` block in a `text` fence claiming it is the package's law, the block must match the package's source. Include fences nested in lists. Remove only the Markdown indentation before comparing. A reworded or simplified law is a `⊄` violation — it misrepresents what `kio test` actually discharges.
 
 ## 4. The POC's headline public surface is covered
 

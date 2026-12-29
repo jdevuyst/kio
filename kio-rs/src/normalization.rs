@@ -128,6 +128,8 @@ pub(crate) use artifact::{
 use metrics::ReflectionMetricKind;
 pub use metrics::{EvalFunctionHotspot, EvalMetrics, EvalMetricsSnapshot};
 pub use ownership::EvalRef;
+#[cfg(all(feature = "surface", feature = "cli"))]
+pub(crate) use render::render_equiv_groups;
 #[cfg(test)]
 pub(crate) use render::value_to_repl_string;
 #[cfg(feature = "repl-core")]

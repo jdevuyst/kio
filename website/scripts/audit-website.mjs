@@ -324,9 +324,6 @@ function checkHelloExample() {
         add(`generated hello example data is missing ${expected}`)
       }
     }
-    if (generated.indexOf('src/hello.kio') > generated.indexOf('hello.pkg.kio')) {
-      add('homepage hello example should present src/hello.kio before hello.pkg.kio')
-    }
   }
 }
 

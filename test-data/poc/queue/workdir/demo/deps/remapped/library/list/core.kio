@@ -30,15 +30,15 @@ pub type List[A] = _rehost_gmgjhdhecpgdgphcgf.List[A];
 /// `nil[A]` is the empty list; `cons(head, tail)` prepends one element;
 /// `singleton(x)` is the one-element list. All three are O(1) and
 /// pure.
-pub fn nil[A] -> List[A] { List.mk(widen_sum(())[. | (A & List[A])]) }
+pub pure fn nil[A] -> List[A] { List.mk(widen_sum(())[. | (A & List[A])]) }
 
 /// Prepends one element to a cons-list spine in O(1).
-pub fn cons[A](head: A, tail: List[A]) -> List[A] {
+pub pure fn cons[A](head: A, tail: List[A]) -> List[A] {
   List.mk(widen_sum((head, tail))[. | (A & List[A])]);
 }
 
 /// Builds the one-element structure while preserving the module representation invariant.
-pub fn singleton[A](x: A) -> List[A] { cons(x, nil[A]) }
+pub pure fn singleton[A](x: A) -> List[A] { cons(x, nil[A]) }
 
 // =====================================================================
 // One-step destructor
@@ -48,7 +48,7 @@ pub fn singleton[A](x: A) -> List[A] { cons(x, nil[A]) }
 /// for a cons cell. `list.kio` matches on this to decide whether to
 /// continue or stop. This is the single seam every
 /// spine-walk crosses to advance one element.
-pub fn uncons[A](xs: List[A]) -> . | (A & List[A]) { List.get(xs) }
+pub pure fn uncons[A](xs: List[A]) -> . | (A & List[A]) { List.get(xs) }
 
 // =====================================================================
 // O(1) shape accessors
@@ -57,7 +57,7 @@ pub fn uncons[A](xs: List[A]) -> . | (A & List[A]) { List.get(xs) }
 /// `tail(xs)` drops the first element, returning `nil` for the empty
 /// list (a total tail — the common library convention). Both are O(1):
 /// they look only at the outermost cell.
-pub fn head[A](xs: List[A]) -> A | . {
+pub pure fn head[A](xs: List[A]) -> A | . {
   match (uncons(xs)) {
     (
       , .(pair: A & List[A]) {
@@ -71,7 +71,7 @@ pub fn head[A](xs: List[A]) -> A | . {
 }
 
 /// Drops the first list element, returning empty when the input is empty.
-pub fn tail[A](xs: List[A]) -> List[A] {
+pub pure fn tail[A](xs: List[A]) -> List[A] {
   match (uncons(xs)) {
     (
       , .(pair: A & List[A]) {
@@ -93,22 +93,22 @@ pub fn tail[A](xs: List[A]) -> List[A] {
 // makes them `equiv`-checkable on concrete spines.
 /// `length_step(carry, inc, _x)` counts one more element by applying
 /// the caller's increment function to the running count.
-pub fn length_step[A][N](carry: N, inc: N -> N, _x: A) -> N { inc(carry) }
+pub pure fn length_step[A][N](carry: N, inc: N -> N, _x: A) -> N { inc(carry) }
 
 /// `reverse_step(carry, x)` conses the current element onto the
 /// accumulator — folding this over the spine reverses the list.
-pub fn reverse_step[A](carry: List[A], x: A) -> List[A] { cons(x, carry) }
+pub pure fn reverse_step[A](carry: List[A], x: A) -> List[A] { cons(x, carry) }
 
 /// `map_step(carry, f, x)` conses `f(x)` onto the accumulator. Folded
 /// left-to-right it builds the mapped list in reverse, so the
 /// loop-driven `map` reverses once more to restore order.
-pub fn map_step[A][B](carry: List[B], f: A -> B, x: A) -> List[B] { cons(f(x), carry) }
+pub pure fn map_step[A][B](carry: List[B], f: A -> B, x: A) -> List[B] { cons(f(x), carry) }
 
 /// `append_step(carry, x)` conses onto the accumulator — used to push a
 /// reversed prefix back onto a suffix, the two-pass `append`. Identical
 /// to `reverse_step`; named separately so each walk reads in its own
 /// vocabulary at the callsite.
-pub fn append_step[A](carry: List[A], x: A) -> List[A] { cons(x, carry) }
+pub pure fn append_step[A](carry: List[A], x: A) -> List[A] { cons(x, carry) }
 
 // =====================================================================
 // Pure structural laws (`equiv`) that discharge without the host loop
@@ -161,7 +161,7 @@ equiv singleton_is_cons_nil[A](x: A) {
   cons(x, nil[A]);
 }
 
-fn fold_result[A][B](default: B, present: A -> B, result: A | .) -> B {
+pure fn fold_result[A][B](default: B, present: A -> B, result: A | .) -> B {
   match (result) {
     (.(value: A) { present(value) }, .(_empty: .) { default });
   };

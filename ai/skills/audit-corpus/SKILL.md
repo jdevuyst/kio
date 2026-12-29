@@ -379,7 +379,9 @@ Refresh must preserve invalid entries and report the offending path.
 In an isolated copy, rename a scripted host and verify that it stays in
 coverage. Remove its marker and require a failure. A comment mentioning
 the protocol must not satisfy the runner check. Inspect the actual
-invocation and the exact eight-module public bridge.
+invocation and the exact eight-module public bridge. Check that the script
+runs `kio test` in the staged loader package. Testing only the guest
+leaves the loader’s laws unchecked.
 
 - **Every `SKIP_DYN_LOAD_PRIME` reason still holds.** The skip file must state its reason; a reason that no longer applies (the vocabulary grew, the case's shape changed) is a finding — remove the skip and let the lint demand the marker.
 - **Stress exclusions preserve semantic coverage.** Apply [Stress and semantic coverage](../../../TESTING.md#stress-and-semantic-coverage): an excessive-cost reason needs bounded measurement evidence, retained full stress coverage on applicable backends, and named compact dynamic cases covering the same semantic shapes. Check those cases actually run through the differential and assert the relevant results; a smaller input alone does not prove deep-stack safety. Flag an exclusion that conceals an interpreter defect, loses distinct semantic checks, or leaves independently maintained copies drifting apart. Do not flag a justified stress-only exclusion merely because the compact and stress workloads differ.
@@ -562,6 +564,14 @@ ls test-data/poc/<topic>/WORKED_EXAMPLE 2>/dev/null  # zero exit ⇒ worked-exam
 
 A POC without a `WORKED_EXAMPLE` marker is audited against the library contract; a POC with one is audited against the worked-example contract.
 
+Check [purity](../../../test-data/poc/README.md#purity-in-reusable-libraries)
+in library POCs and starter dependencies. This includes the macro library
+as a starter dependency even though it has a `WORKED_EXAMPLE` marker.
+For each unmarked ordinary function in the library, trace the references
+that prevent `pure`. Check uncertain cases with `kio check` in a disposable
+copy, marking eligible helpers first. A host type or a callback parameter
+alone is no reason to omit `pure`.
+
 ### POC 1. Header comment
 
 Every POC's headline source starts with a header comment that names its flavor. For library POCs, this is the copyable root library module or modules that define the public API (`core.kio`, `list.kio`, `result.kio`, `optics.kio`, and so on). For worked examples, this is the demonstrative entry module.
@@ -629,11 +639,13 @@ Apply [`test-data/poc/README.md` § General-purpose abstraction ownership](../..
 
 Record each candidate's source owner, public API/literal, dependency or consumer evidence, and disposition. Reclassification needs a concrete domain-role or ownership argument, not a rename. For a change strengthening this policy or audit, require the README's corpus-wide remediation/reclassification condition; the known examples are not an exhaustive inventory. This is a manual semantic check, not a new name-based lint or registry.
 
-The shared contract sets size guardrails:
+Use these ranges to identify libraries that warrant a closer look:
 
-- 3 to 6 `op _ … _ { impl …, };` operator declarations.
+- 3 to 6 operator declarations such as `pub op _ => _ { impl entry }`.
 - 20 to 40 top-level `fn` declarations.
-- One nominal type or `type` alias for the data structure itself (one optional small domain-specific helper type is allowed; this allowance does not permit a duplicate public general-purpose abstraction or a local named Option for routine absence).
+- One main data type and usually at most one small helper type. Check each
+  additional helper's role. The general-purpose ownership rule above applies
+  regardless of the count.
 - 15 to 30 `equiv` blocks (see § POC 5 below).
 - Primary library source size 400 to 800 lines (1000 ceiling for tree-backed structures like `vec` / `dict`).
 
@@ -641,11 +653,14 @@ Use the per-file line counts and per-package totals from POC 2 to find
 candidates. Inspect grouped declarations and distinguish private helpers
 from public functions before judging the size of a library.
 
-A count outside the guardrails is a finding, but not a hard one — the contract says "stop when the next entry wouldn't add anything new." A module 50 lines over the ceiling on a single justified addition is fine; a module hitting the floor because half the obvious operations are missing is a finding.
+Report outliers and explain whether the size serves the example. A
+tree operation may justify extra code. A small library may be missing
+a basic operation. Check what an adopter can do with the public API.
 
 ### POC 5. `equiv` blocks discharging the module's laws
 
-This is the load-bearing piece. The POC corpus is the only place that exercises `equiv`-driven law discharge at library scale; the modules are simultaneously the corpus's `kio test` coverage. Every library POC must use `equiv` where the data structure's algebra naturally admits laws:
+For each reusable library, identify the laws its operations should satisfy.
+Check that the library uses `equiv` for laws that normalization can establish.
 
 - **Functor laws** when the structure carries a `map` (`map(id) ≡ id`, `map(f . g) ≡ map(f) . map(g)`).
 - **Monad laws** when the structure carries a `bind` / `>>=` (left identity, right identity, associativity).
@@ -653,11 +668,22 @@ This is the load-bearing piece. The POC corpus is the only place that exercises 
 - **Structure-specific identities** — `reverse . reverse ≡ id` on lists; FIFO discipline on queues; a successful vec update reads back the replacement at its index; last-write-wins on dicts; lens get-set / set-get / set-set on optics; prism review-preview round-trip on optics.
 - **Round-trip laws** when the module provides paired conversions (`to_sum . from_sum ≡ id`, `to_list . from_list ≡ id` on small concrete spines).
 
-The audit's check: for each non-trivial library fn (typically anything beyond the constructors and primitive accessors), is the most obvious law on it stated as an `equiv` block? A library missing the functor laws on its `map`, or the monad laws on its `bind`, is a clear finding — those are exactly the laws an adopter most needs to trust.
+For each nontrivial operation, find the corresponding check. Report missing
+laws, including missing identity or composition checks for `map`. Follow the
+implementation before concluding that a law cannot reduce. For a sum, try
+both constructors with arbitrary payloads. For a recursive structure, a
+small concrete input can expose the reduction.
 
-Concrete-spine restatements (when a law doesn't discharge on a fully-opaque parameter — typically because the reduction needs to walk a recursive structure) are admissible per `test-data/poc/README.md`'s `equiv` discipline note; the audit checks the law is stated *somewhere*, not the precise statement style.
+If an opaque host call prevents the two sides from reducing to the same
+form even on a concrete input, identify that call.
+Check the property in the runtime example against independently calculated
+results. For example, mapping once with a composed function and twice with
+its components must produce the same expected sequence. A single example of
+`map` cannot check composition. Report runtime examples separately from
+laws established by `kio test`.
 
-A blanket absence of `equiv` blocks (a library POC with 0 of them) is the most severe finding — the module then provides no machine-checked guarantee of its own behavior.
+Treat a library with no `equiv` blocks as the most severe finding in this
+section. `kio test` checks no laws for that library.
 
 ### POC 6. `kio test` exits cleanly on every POC that uses `equiv`
 
@@ -667,31 +693,36 @@ An observed non-zero exit — runtime panic, type error surfaced only at `kio te
 
 A POC package without any `equiv` block is skipped by this check — § POC 5 already flags the absence for library POCs. A POC carrying a `WORKED_EXAMPLE` marker is included if its owned source contains an `equiv` block; the worked-example carve-out exempts the module from API-surface guardrails, not from the discharge-must-succeed contract.
 
-**Goldens are out of scope for this check.** The goldens corpus contains `.kio` files with `equiv` blocks under `test-data/goldens/00_success/test_equiv_*/`, `14_type_error/equiv_*/`, and `50_test_failure/equiv_*/`, but those cases already invoke `kio test` from their own `run.sh` files (the test harness asserts the expected exit code per bucket — 0 for `00_success`, 14 for `14_type_error`, 50 for `50_test_failure`). Re-running `kio test` from the audit would duplicate that coverage with no extra signal.
+**Goldens are out of scope for this check.** In the goldens corpus,
+a `run.test-only` marker or a case script can select `kio test`. Check
+the case's own verdict and report before repeating that work.
 
 ### POC 7. Demonstrative `main`
 
 `main` is the worked tour an adopter reads first. The audit checks:
 
 - `main` is not a no-op (`pub fn main() { () }` and equivalents).
-- `main`'s output uses both the named-function API and the operator DSL — adopters see both call styles.
+- For a library, `main` demonstrates both named functions and operators.
+  For a `WORKED_EXAMPLE`, it demonstrates the language mechanism the case describes.
 - `main`'s output is captured in `expected.stdout` (the harness asserts byte-for-byte agreement).
 - The output threads concrete values through the API in a way that reads as a worked example — concrete pairs, lists, dicts, the operators applied to them, output separated for readability.
 
-The optics POC's demo `main` (in `test-data/poc/optics/workdir/demo/src/testapi/main.kio`) is the shape to compare against. A no-op `main`, or a `main` that exercises only one call style, is a finding.
+The optics POC's demo `main` (in `test-data/poc/optics/workdir/demo/src/testapi/main.kio`) is the shape to compare against. Flag a no-op `main` in either kind of example. Flag a missing call style in a library demo.
 
-### POC 8. `run.sh` chains all three commands
+### POC 8. Check, test, build and run
 
-Every POC's `run.sh` must chain `kio check` + `kio test` + per-backend build + run, in that order, with the first two redirected so `expected.stdout` snapshots only `main`'s output.
+Trace the commands in each POC's `run.sh` and compare them with the
+case log. Check the working directory at each step.
 
-```sh
-grep -c 'kio.*check'                test-data/poc/<topic>/run.sh   # expect ≥1
-grep -c 'kio.*test'                 test-data/poc/<topic>/run.sh   # expect ≥1
-grep -c '"$KIO_BIN" build'          test-data/poc/<topic>/run.sh   # expect ≥1
-grep -c '"$KIO_RUNNER"'             test-data/poc/<topic>/run.sh   # expect ≥1
-```
+1. In the root package, follow `"$KIO_BIN" check` and `"$KIO_BIN" test`.
+2. If the program lives in a separate demo package, check that the
+   script repeats both commands there.
+3. Verify that `"$KIO_BIN" build` builds the program for the selected target.
+4. Follow the output directory into `"$KIO_RUNNER"` and check the
+   program's output against `expected.stdout`.
 
-A POC missing any of the three commands is a finding — the corpus's whole point is that all three pass against every POC on every applicable emitter.
+Confirm that each failure reaches the harness and that status output
+from checking and testing stays out of the program's snapshot.
 
 ### POC 9. Path portability
 

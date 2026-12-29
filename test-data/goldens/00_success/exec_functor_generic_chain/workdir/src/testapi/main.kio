@@ -21,8 +21,8 @@ fn box_functor_endo_string() -> Functor_endo[Box][String] {
 fn use_chain() -> String {
   let d1 = box_functor_endo_string();
   let d2 = box_functor_endo_string();
-  let branded = Box.mk[String]("functor generic chain ok\n"[String]);
-  let chained = chain[Box][String](d1, d2, branded);
+  let wrapped = Box.mk[String]("functor generic chain ok\n"[String]);
+  let chained = chain[Box][String](d1, d2, wrapped);
   Box.get[String](chained);
 }
 

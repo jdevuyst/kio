@@ -102,10 +102,13 @@ document can be parsed. No failed check authorizes an edit.
 ### Try the examples as a reader would
 
 Apply the [Kiodoc example review](../../topics/docs.md#reviewing-kiodoc-markdown)
-to every example, including the [exit code checks](../../topics/docs.md#verify-documented-exit-codes)
+to every example, including the [output comparison](../../topics/docs.md#compare-expected-output),
+[exit code checks](../../topics/docs.md#verify-documented-exit-codes)
 and [annotation suggestions](../../topics/docs.md#suggest-useful-kiodoc-annotations).
 Use the post checks above for the Kiodoc results. Compare the visible
 walkthrough with the assembled examples and verify what each program does.
+For an `equiv` claim, follow the [module setup](../../topics/docs.md#reproduce-the-examples)
+and verify the result of that law with `kio test`.
 Keep proposed changes to visible code and hidden harnesses in the review.
 
 ### Verify every link before sign-off

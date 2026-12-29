@@ -361,6 +361,39 @@ fn diagnostic_captured_residual_depth_is_bounded() {
     }
 }
 
+#[cfg(all(feature = "surface", feature = "cli"))]
+#[test]
+fn equiv_display_bounds_captures_even_when_it_elides_the_wrapper() {
+    let pkg = lowered_package(&[(
+        "flags.kio",
+        "mod flags; host type Flag role(bool); pure fn save(b: Flag) -> . -> Flag { .() { b } }",
+    )]);
+    let module = &pkg.module("flags").expect("flags").module;
+    let ctx = EvalCtx::for_module(&pkg, module, "flags").expect("flags context");
+    let save = find_module_fn(module, "save").expect("save function");
+    let mut nested = Value::Atom("leaf".to_owned());
+    for _ in 0..32 {
+        nested = Value::Stuck(
+            EvalRef::new(Value::Atom("flags.check".to_owned())),
+            vec![nested].into(),
+        );
+    }
+    let mut bindings = Env::new();
+    bindings.insert("b".to_owned(), nested);
+    let thunk = eval(&save.body, &bindings, &ctx);
+    let result = Value::Stuck(
+        EvalRef::new(Value::Atom("__or__".to_owned())),
+        vec![Value::Atom("x".to_owned()), thunk].into(),
+    );
+    let text = &super::render_equiv_groups(module, &Env::new(), std::iter::once(&result))[0];
+    assert!(text.contains("x OR check("), "{text}");
+    assert!(
+        text.contains("captured value omitted: depth limit"),
+        "{text}"
+    );
+    assert!(!text.contains("leaf"), "{text}");
+}
+
 #[test]
 fn diagnostic_capture_depth_limit_leaves_ordinary_values_unchanged() {
     let mut nested = Value::Atom("leaf".to_owned());

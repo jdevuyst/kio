@@ -61,7 +61,7 @@ fn inc(n: I32) -> I32 { add(n, 1) }
 
 fn dbl(n: I32) -> I32 { mul(n, 2) }
 
-fn opt_list() -> List[Option[I32]] { [* some(1), none[_], some(2), none[_], some(3) *] }
+pure fn opt_list() -> List[Option[I32]] { [* some(1), none[_], some(2), none[_], some(3) *] }
 
 fn int_list() -> List[I32] { [* 1, 2, 3, 4 *] }
 

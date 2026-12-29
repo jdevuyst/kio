@@ -65,15 +65,17 @@ pure fn function_result(_ct: __Comptime__, view: Function_view) -> __Type__ {
 }
 
 /// Builds the unit type representation.
-pub fn rep_unit() -> Type_rep { Type_rep.mk(__left__[Rep_unit][Type_rep_tail1](Rep_unit.mk(()))) }
+pub pure fn rep_unit() -> Type_rep {
+  Type_rep.mk(__left__[Rep_unit][Type_rep_tail1](Rep_unit.mk(())));
+}
 
 /// Builds the bottom type representation.
-pub fn rep_bottom() -> Type_rep {
+pub pure fn rep_bottom() -> Type_rep {
   Type_rep.mk(__right__[Rep_unit][Type_rep_tail1](__left__[Rep_bottom][Type_rep_tail2](Rep_bottom.mk(()))));
 }
 
 /// Builds a product type representation from left and right children.
-pub fn rep_product(left: Type_rep, right: Type_rep) -> Type_rep {
+pub pure fn rep_product(left: Type_rep, right: Type_rep) -> Type_rep {
   Type_rep.mk (
     , __right__[Rep_unit][Type_rep_tail1] (
         , __right__[Rep_bottom][Type_rep_tail2] (
@@ -84,7 +86,7 @@ pub fn rep_product(left: Type_rep, right: Type_rep) -> Type_rep {
 }
 
 /// Builds a sum type representation from left and right children.
-pub fn rep_sum(left: Type_rep, right: Type_rep) -> Type_rep {
+pub pure fn rep_sum(left: Type_rep, right: Type_rep) -> Type_rep {
   Type_rep.mk (
     , __right__[Rep_unit][Type_rep_tail1] (
         , __right__[Rep_bottom][Type_rep_tail2] (
@@ -97,7 +99,7 @@ pub fn rep_sum(left: Type_rep, right: Type_rep) -> Type_rep {
 }
 
 /// Builds a function type representation from parameter and result children.
-pub fn rep_function(param: Type_rep, result: Type_rep) -> Type_rep {
+pub pure fn rep_function(param: Type_rep, result: Type_rep) -> Type_rep {
   Type_rep.mk (
     , __right__[Rep_unit][Type_rep_tail1] (
         , __right__[Rep_bottom][Type_rep_tail2] (
@@ -112,7 +114,7 @@ pub fn rep_function(param: Type_rep, result: Type_rep) -> Type_rep {
 }
 
 /// Builds the opaque type representation.
-pub fn rep_opaque() -> Type_rep {
+pub pure fn rep_opaque() -> Type_rep {
   Type_rep.mk(__right__[Rep_unit][Type_rep_tail1](__right__[Rep_bottom][Type_rep_tail2](__right__[Rep_product][Type_rep_tail3](__right__[Rep_sum][Type_rep_tail4](__right__[Rep_function][Rep_opaque](Rep_opaque.mk(())))))));
 }
 

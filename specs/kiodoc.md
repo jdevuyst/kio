@@ -1243,6 +1243,18 @@ assertions in either, both, or neither category.
 renderers and enforces their pairing with snippets. It does not
 compare those bodies against runtime output.
 
+When checking a snippet’s runtime output, compare `{stdout}` and
+`{stderr}` separately as sequences of text lines.
+Use the lines between the opening and closing markers of each output
+fence. LF and CRLF both end a line. The last line can also end at the
+end of the stream. Preserve all other characters, including spaces,
+tabs and a lone carriage return. Count every blank line.
+
+A fence containing `55` matches `55`, `55\n` and `55\r\n`. It does
+not match `55\n\n`. To expect that output, leave a blank line after
+`55`. An empty fence expects no output. A fence with one blank line
+expects one line ending.
+
 ## Accumulating harnesses
 
 A harness carrying the `accumulate` flag on its declaration

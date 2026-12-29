@@ -1,3 +1,2 @@
-Deep recursive `derive!` stack over the same candidate tuple. Normal
-CI treats this as correctness coverage; manual debug runs expose
-recursion depth, shared subgoal reuse, and candidate scans.
+Resolve a deeply nested instance by applying recursive rules from
+one tuple of candidates.

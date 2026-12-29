@@ -32,6 +32,7 @@ guestwork=$(mktemp -d "${TMPDIR:?}/guestwork.XXXXXXXX")
 cp -R "$CASE_DIR/workdir/guest/." "$guestwork/"
 ( cd "$guestwork" && "$KIO_BIN" build kio-prime ) >&2
 
+( cd "$work" && "$KIO_BIN" test >/dev/null )
 ( cd "$work" && "$KIO_BIN" build "$KIO_TARGET" ) >&2
 
 "$KIO_ENCODE_PRIME" "$guestwork/out/kio-prime" > "$guestwork/named-sources.stdin"
